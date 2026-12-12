@@ -1,0 +1,1415 @@
+(() => {
+  const KEY_LS = 'dispatch_api_key';
+  const THEME_LS = 'dispatch_panel_theme_v6';
+  const THEME_LS_PREV = 'dispatch_panel_theme_v5';
+  const REMOVED_BGS = new Set(['/assets/anon-hood.jpg', '/assets/mask-br.jpg']);
+
+  let svgUidCounter = 0;
+  function makeLogoSvg(id) {
+    const u = 'lg' + (++svgUidCounter);
+    switch (id) {
+      case 'anon-j':
+        return `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <polygon points="20,2.5 37.5,20 20,37.5 2.5,20" fill="#070A08" stroke="#00C247" stroke-width="1.5"/>
+          <path d="M20 7.2C14.3 7.2 11.2 11.8 11.7 18.4C12.2 24.4 15.3 29.8 20 32.8C24.7 29.8 27.8 24.4 28.3 18.4C28.8 11.8 25.7 7.2 20 7.2Z" fill="#0D120F" stroke="#F5C814" stroke-width="1.25"/>
+          <path d="M13.6 15.8Q16.2 13.7 18.6 15.3M21.4 15.3Q23.8 13.7 26.4 15.8" stroke="#00C247" stroke-width="1.45" stroke-linecap="round"/>
+          <path d="M14.1 17.7Q16.2 16.5 18.3 17.7Q16.2 18.8 14.1 17.7ZM21.7 17.7Q23.8 16.5 25.9 17.7Q23.8 18.8 21.7 17.7Z" fill="#F3F7FF"/>
+          <path d="M20 22.8C18.5 22 16.5 24 14.2 22.7C15.6 25 18.4 24.9 20 23.9C21.6 24.9 24.4 25 25.8 22.7C23.5 24 21.5 22 20 22.8Z" fill="#F5C814"/>
+          <path d="M20 26L21.3 30.6L20 32.3L18.7 30.6Z" fill="#00C247"/>
+          <path d="M21.5 9.2V12.8C21.5 13.9 20.8 14.5 19.7 14.5C19 14.5 18.4 14.2 18.1 13.6L19 13.1C19.2 13.4 19.4 13.5 19.7 13.5C20.2 13.5 20.4 13.2 20.4 12.7V9.2H21.5Z" fill="#F5C814"/>
+        </svg>`;
+      case 'hood-anon':
+        return `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <clipPath id="${u}h"><path d="M20 9.5C14.8 9.5 12 13.7 12.5 19.8C13 25.4 15.8 30.4 20 33.2C24.2 30.4 27 25.4 27.5 19.8C28 13.7 25.2 9.5 20 9.5Z"/></clipPath>
+          </defs>
+          <path d="M6.5 36C6.5 26 8.5 16 12.2 9.5C14.8 5.2 17.4 3.5 20 3.5C22.6 3.5 25.2 5.2 27.8 9.5C31.5 16 33.5 26 33.5 36Z" fill="#090D0B" stroke="#00C247" stroke-width="1.5" stroke-linejoin="round"/>
+          <path d="M9.8 34.5C10.2 25.5 11.6 17.5 14.4 11.8C16.2 8.2 18.1 6.8 20 6.8C21.9 6.8 23.8 8.2 25.6 11.8C28.4 17.5 29.8 25.5 30.2 34.5" stroke="#F5C814" stroke-width="1" stroke-opacity="0.7"/>
+          <g clip-path="url(#${u}h)">
+            <rect width="40" height="40" fill="#009C3B"/>
+            <polygon points="8,8 32,8 32,18 8,24" fill="#F5C814"/>
+            <polygon points="8,21.5 32,15.5 32,19 8,25" fill="#F3F7FF"/>
+          </g>
+          <path d="M14.2 17.4Q16.5 15.4 18.7 16.9M21.3 16.9Q23.5 15.4 25.8 17.4" stroke="#040605" stroke-width="1.45" stroke-linecap="round"/>
+          <path d="M14.6 19.2Q16.5 18 18.4 19.2Q16.5 20.2 14.6 19.2ZM21.6 19.2Q23.5 18 25.4 19.2Q23.5 20.2 21.6 19.2Z" fill="#040605"/>
+          <path d="M20 24C18.6 23.2 16.8 25.1 14.7 23.9C16 26.1 18.6 26 20 25C21.4 26 24 26.1 25.3 23.9C23.2 25.1 21.4 23.2 20 24Z" fill="#040605"/>
+          <path d="M20 26.8L21.3 31.2L20 32.8L18.7 31.2Z" fill="#040605"/>
+        </svg>`;
+      case 'br-escudo':
+        return `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect x="2.5" y="5" width="35" height="30" rx="4" fill="#008A33" stroke="rgba(255,255,255,0.22)" stroke-width="1.2"/>
+          <polygon points="20,8.2 34.4,20 20,31.8 5.6,20" fill="#F5C814"/>
+          <circle cx="20" cy="20" r="7.4" fill="#0A2B6E"/>
+          <path d="M12.9 18.4C17.4 16.8 22.8 17.5 27.1 20.4" stroke="#F4F8FF" stroke-width="2.1" stroke-linecap="round"/>
+          <circle cx="20" cy="23.4" r="0.85" fill="#F4F8FF"/>
+          <circle cx="17.8" cy="22.1" r="0.7" fill="#F4F8FF"/>
+          <circle cx="22.2" cy="22.1" r="0.7" fill="#F4F8FF"/>
+          <circle cx="20" cy="20.7" r="0.75" fill="#F4F8FF"/>
+          <path d="M22.2 11.4V18.8C22.2 20.6 21 21.7 19.1 21.7C17.8 21.7 16.8 21.1 16.3 20.2L17.9 19.2C18.2 19.7 18.6 19.9 19.1 19.9C19.9 19.9 20.3 19.5 20.3 18.6V11.4H22.2Z" fill="#F5C814" stroke="#060807" stroke-width="0.9" stroke-linejoin="round"/>
+        </svg>`;
+      case 'globo-ordem':
+        return `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="20" cy="20" r="16.5" stroke="#00C247" stroke-width="1.4" stroke-dasharray="6 3"/>
+          <line x1="20" y1="1.5" x2="20" y2="6.5" stroke="#F5C814" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="20" y1="33.5" x2="20" y2="38.5" stroke="#F5C814" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="1.5" y1="20" x2="6.5" y2="20" stroke="#F5C814" stroke-width="1.5" stroke-linecap="round"/>
+          <line x1="33.5" y1="20" x2="38.5" y2="20" stroke="#F5C814" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="20" cy="20" r="11.6" fill="#0A2B6E" stroke="#F5C814" stroke-width="1.3"/>
+          <path d="M8.8 18.2C15.4 15.6 24.4 16.6 31.1 21" stroke="#F4F8FF" stroke-width="3.2"/>
+          <path d="M10.4 18C16.2 15.9 23.8 16.8 29.7 20.4" stroke="#009C3B" stroke-width="1" stroke-dasharray="2.2 1.8"/>
+          <circle cx="22.8" cy="13.8" r="1.1" fill="#F5C814"/>
+          <circle cx="20" cy="25.6" r="1.1" fill="#F4F8FF"/>
+          <circle cx="17.3" cy="23.6" r="0.95" fill="#F4F8FF"/>
+          <circle cx="22.7" cy="23.6" r="0.95" fill="#F4F8FF"/>
+          <circle cx="20" cy="22" r="1" fill="#F4F8FF"/>
+          <circle cx="21.5" cy="24.5" r="0.7" fill="#F4F8FF"/>
+        </svg>`;
+      case 'losango-j':
+        return `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <polygon points="20,2.5 37.5,20 20,37.5 2.5,20" fill="rgba(0,194,71,0.14)" stroke="#00C247" stroke-width="1.8"/>
+          <polygon points="20,7 33,20 20,33 7,20" fill="rgba(10,43,110,0.45)" stroke="#F5C814" stroke-width="1.3"/>
+          <path d="M23.5 12.2V23.4C23.5 26.2 21.5 27.9 18.5 27.9C16.5 27.9 14.9 27 14 25.5L16.5 23.9C17 24.7 17.6 25.2 18.5 25.2C19.8 25.2 20.5 24.4 20.5 23V12.2H23.5Z" fill="#F4F8FF"/>
+        </svg>`;
+      case 'anon-br':
+      default:
+        return `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <clipPath id="${u}c">
+              <path d="M20 3.6C12.7 3.6 8.6 9.5 9.2 17.9C9.8 25.6 13.9 32.3 20 36.4C26.1 32.3 30.2 25.6 30.8 17.9C31.4 9.5 27.3 3.6 20 3.6Z"/>
+            </clipPath>
+            <linearGradient id="${u}s" x1="8" y1="20" x2="26" y2="20" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#000000" stop-opacity="0.52"/>
+              <stop offset="48%" stop-color="#000000" stop-opacity="0.08"/>
+              <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <g clip-path="url(#${u}c)">
+            <rect width="40" height="40" fill="#009C3B"/>
+            <polygon points="4,0 38,0 38,14.5 4,24" fill="#F5C814"/>
+            <polygon points="4,18.8 38,9.2 38,15.2 4,25" fill="#F4F7F5"/>
+            <rect width="40" height="40" fill="url(#${u}s)"/>
+          </g>
+          <path d="M20 3.6C12.7 3.6 8.6 9.5 9.2 17.9C9.8 25.6 13.9 32.3 20 36.4C26.1 32.3 30.2 25.6 30.8 17.9C31.4 9.5 27.3 3.6 20 3.6Z" stroke="rgba(255,255,255,0.2)" stroke-width="0.9"/>
+          <path d="M11.6 14.3Q15 11.1 18.2 13.6M21.8 13.6Q25 11.1 28.4 14.3" stroke="#040605" stroke-width="1.9" stroke-linecap="round"/>
+          <path d="M12.3 16.5Q15.2 14.8 18.1 16.5Q15.2 17.9 12.3 16.5ZM21.9 16.5Q24.8 14.8 27.7 16.5Q24.8 17.9 21.9 16.5Z" fill="#040605"/>
+          <path d="M19.2 18.8L20 21.2L20.8 18.8" stroke="#040605" stroke-width="0.9" stroke-opacity="0.45" stroke-linecap="round"/>
+          <path d="M20 22.8C18.2 21.8 15.6 24.4 12.5 22.6C14.5 25.6 18 25.5 20 24.1C22 25.5 25.5 25.6 27.5 22.6C24.4 24.4 21.8 21.8 20 22.8Z" fill="#040605"/>
+          <path d="M17.2 25.9Q20 27.1 22.8 25.9" stroke="#040605" stroke-width="1.15" stroke-linecap="round"/>
+          <path d="M20 26.9L21.8 32.9L20 35.4L18.2 32.9Z" fill="#040605"/>
+        </svg>`;
+    }
+  }
+
+  const LOGO_PRESETS = [
+    { id: 'anon-br', label: 'Anônimo BR' },
+    { id: 'anon-j', label: 'Anônimo (J)' },
+    { id: 'hood-anon', label: 'Capuz BR' },
+    { id: 'br-escudo', label: 'Bandeira J' },
+    { id: 'globo-ordem', label: 'Globo BR' },
+    { id: 'losango-j', label: 'Losango J' },
+  ];
+
+  const SYMBOL_PACKS = {
+    'anon-br': {
+      disparo: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><polygon points="10,2 18,10 10,18 2,10"/><path d="M11 6.2L7.6 10.6H10.2L9 13.8L12.4 9.4H9.8L11 6.2Z" fill="currentColor" stroke="none"/></svg>`,
+      fila: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3.5 5.5H13.5M3.5 10H16.5M3.5 14.5H11"/><circle cx="15.5" cy="14.5" r="1.6" fill="#F5C814" stroke="none"/></svg>`,
+      rastro: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10" cy="10" r="6.5"/><path d="M10 1.8V4.6M10 15.4V18.2M1.8 10H4.6M15.4 10H18.2"/><circle cx="10" cy="10" r="1.6" fill="currentColor" stroke="none"/></svg>`,
+      canal: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.2C6.4 2.2 4.5 5.2 4.8 9.2C5.1 13 7 16.2 10 18C13 16.2 14.9 13 15.2 9.2C15.5 5.2 13.6 2.2 10 2.2Z"/><path d="M6.8 8.3H8.7M11.3 8.3H13.2"/><path d="M7.1 12.1C8.3 13 9.4 12.6 10 12C10.6 12.6 11.7 13 12.9 12.1"/><path d="M10 13.8V16"/></svg>`,
+    },
+    'bandeira': {
+      disparo: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><polygon points="10,2.5 18,10 10,17.5 2,10"/><circle cx="10" cy="10" r="2.7" fill="#F5C814" stroke="none"/></svg>`,
+      fila: `<svg viewBox="0 0 20 20" fill="none"><rect x="2.5" y="4" width="15" height="3" rx="1" fill="#00C247"/><rect x="2.5" y="8.5" width="15" height="3" rx="1" fill="#F5C814"/><rect x="2.5" y="13" width="11" height="3" rx="1" fill="#2563EB"/></svg>`,
+      rastro: `<svg viewBox="0 0 20 20" fill="currentColor"><path d="M10 2.2L11 5.1L14 5.2L11.6 7L12.5 9.9L10 8.2L7.5 9.9L8.4 7L6 5.2L9 5.1Z"/><circle cx="10" cy="16.2" r="1.4"/><circle cx="5.5" cy="12.6" r="1.2"/><circle cx="14.5" cy="12.6" r="1.2"/></svg>`,
+      canal: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7.2"/><path d="M3.2 8.8C7.4 7.3 12.6 7.8 16.8 10.6"/><circle cx="10" cy="12.6" r="1.2" fill="#F5C814" stroke="none"/></svg>`,
+    },
+    'tatico': {
+      disparo: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10H16M11.5 5.5L16.5 10L11.5 14.5"/></svg>`,
+      fila: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3.5" width="14" height="3.5" rx="1"/><rect x="3" y="9" width="14" height="3.5" rx="1"/><path d="M3 16H11"/></svg>`,
+      rastro: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14.5L7.5 10L11 13L17 6"/><path d="M13.5 6H17V9.5"/></svg>`,
+      canal: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><path d="M11.5 11.5H14V14H17M14 17H17"/></svg>`,
+    },
+    'limpo': { disparo: '', fila: '', rastro: '', canal: '' },
+  };
+
+  const DEFAULT_THEME = {
+    bgSrc: '/assets/yuba-dispatch.webp',
+    fit: 'contain',
+    zoom: 100,
+    posX: 50,
+    posY: 50,
+    bright: 100,
+    scrim: 14,
+    layout: 'split',
+    theme: 'br-brutal',
+    customAccent: '',
+    panelAlpha: 90,
+    panelBlur: 18,
+    radius: 8,
+    title: 'DISPATCH',
+    tag: '(J) · YUBA',
+    motto: 'ORDEM E PROGRESSO',
+    logoPreset: 'anon-br',
+    customLogo: '',
+    logoFrame: 'tatico',
+    logoSize: 36,
+    symbolPack: 'anon-br',
+    mottoStyle: 'flag-tricolor',
+    stageOverlay: 'checker',
+    flagBar: 'brasil',
+    updatedAt: 0,
+  };
+
+  const THEME_ACCENTS = {
+    'br-brutal': { hex: '#00C247', ink: '#031509' },
+    'ouro-yuba': { hex: '#F5C814', ink: '#120F02' },
+    'nocturne': { hex: '#18C964', ink: '#03170B' },
+    'aco-br': { hex: '#E8ECEF', ink: '#07080A' },
+  };
+
+  let themeCfg = { ...DEFAULT_THEME };
+  let allLogs = [];
+  let logFilter = 'all';
+  let checkerFilter = 'all';
+  let lastCampaign = null;
+  let lastCampProcessed = -1;
+  let liveDirectPending = null;
+  let countdownTimer = null;
+  let connectedMeRaw = '';
+  let pollTimer = null;
+  let toastTimer = null;
+  let logoutConfirmArmed = false;
+  let logoutConfirmTimer = null;
+
+  const $ = (id) => document.getElementById(id);
+  const tokenInput = $('token');
+  const quickToken = $('quickToken');
+  const keyGate = $('keyGate');
+  const keyStateLabel = $('keyStateLabel');
+  const banner = $('banner');
+  const bannerText = $('bannerText');
+  const bannerAction = $('bannerAction');
+  const livePill = $('livePill');
+  const liveText = $('liveText');
+  const waLine = $('waLine');
+  const qrBox = $('qrBox');
+  const qrImg = $('qrImg');
+  const statusEl = $('status');
+  const campStatus = $('campStatus');
+  const prog = $('prog');
+  const progPct = $('progPct');
+  const logsBody = $('logsBody');
+  const stageFeedList = $('stageFeedList');
+  const stageFeedMeta = $('stageFeedMeta');
+  const checkerList = $('checkerList');
+  const chkBeacon = $('chkBeacon');
+  const chkBeaconText = $('chkBeaconText');
+  const chkCountdown = $('chkCountdown');
+  const chkActiveBar = $('chkActiveBar');
+  const chkActiveText = $('chkActiveText');
+  const chkActivePct = $('chkActivePct');
+  const chkActiveFill = $('chkActiveFill');
+  const chkFootMeta = $('chkFootMeta');
+  const tabRastroCount = $('tabRastroCount');
+  const tabCanalDot = $('tabCanalDot');
+  const tabFilaDot = $('tabFilaDot');
+  const rastroSummary = $('rastroSummary');
+  const toastEl = $('toast');
+
+  function showToast(msg, kind = '') {
+    toastEl.textContent = msg;
+    toastEl.className = 'toast show ' + kind;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.className = 'toast'; }, 2800);
+  }
+
+  function escapeHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function hexToRgb(hex) {
+    const clean = String(hex || '').replace('#', '');
+    if (clean.length !== 6) return '0, 194, 71';
+    const n = parseInt(clean, 16);
+    return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+  }
+
+  function contrastInk(hex) {
+    const clean = String(hex || '').replace('#', '');
+    if (clean.length !== 6) return '#031509';
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return lum > 0.54 ? '#050806' : '#F4F6F5';
+  }
+
+  function buildFlagWordsHtml(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return '';
+    const parts = clean.split(/\s+/);
+    if (parts.length >= 3) {
+      const first = escapeHtml(parts[0]);
+      const mid = escapeHtml(parts.slice(1, -1).join(' '));
+      const last = escapeHtml(parts[parts.length - 1]);
+      return `<span class="motto-g">${first}</span><span class="motto-y">${mid}</span><span class="motto-b">${last}</span>`;
+    }
+    if (parts.length === 2) {
+      return `<span class="motto-g">${escapeHtml(parts[0])}</span><span class="motto-y">${escapeHtml(parts[1])}</span>`;
+    }
+    const word = clean;
+    const a = Math.max(1, Math.ceil(word.length / 3));
+    const b = Math.max(a + 1, Math.ceil((word.length * 2) / 3));
+    return `<span class="motto-g">${escapeHtml(word.slice(0, a))}</span><span class="motto-y">${escapeHtml(word.slice(a, b))}</span><span class="motto-b">${escapeHtml(word.slice(b))}</span>`;
+  }
+
+  function updateFaviconFromLogo() {
+    const fav = $('dynFavicon');
+    if (!fav) return;
+    if (themeCfg.customLogo) {
+      fav.href = themeCfg.customLogo;
+      return;
+    }
+    const rawSvg = makeLogoSvg(themeCfg.logoPreset || 'anon-br');
+    const wrapped = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="8" fill="#050706"/>${rawSvg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')}</svg>`;
+    fav.href = 'data:image/svg+xml,' + encodeURIComponent(wrapped);
+  }
+
+  function renderLogoVisuals() {
+    const html = themeCfg.customLogo
+      ? `<img src="${themeCfg.customLogo}" alt="Logo" />`
+      : makeLogoSvg(themeCfg.logoPreset || 'anon-br');
+    $('brandMarkInner').innerHTML = html;
+    $('stageSigilLogo').innerHTML = themeCfg.customLogo
+      ? `<img src="${themeCfg.customLogo}" alt="" />`
+      : makeLogoSvg(themeCfg.logoPreset || 'anon-br');
+    $('btnClearCustomLogo').style.display = themeCfg.customLogo ? '' : 'none';
+    updateFaviconFromLogo();
+  }
+
+  function renderSymbols() {
+    const pack = SYMBOL_PACKS[themeCfg.symbolPack] || SYMBOL_PACKS['anon-br'];
+    document.querySelectorAll('[data-sym]').forEach((el) => {
+      el.innerHTML = pack[el.dataset.sym] || '';
+    });
+  }
+
+  const logoGrid = $('logoPickerGrid');
+  logoGrid.innerHTML = LOGO_PRESETS.map((p) => `
+    <button class="logo-card" type="button" data-logo-preset="${p.id}" aria-pressed="false">
+      <span class="logo-card-preview">${makeLogoSvg(p.id)}</span>
+      <span>${p.label}</span>
+    </button>
+  `).join('');
+
+  function sanitizeTheme(cfg) {
+    const merged = { ...DEFAULT_THEME, ...(cfg || {}) };
+    if (REMOVED_BGS.has(merged.bgSrc)) merged.bgSrc = DEFAULT_THEME.bgSrc;
+    if (!LOGO_PRESETS.some((p) => p.id === merged.logoPreset)) merged.logoPreset = DEFAULT_THEME.logoPreset;
+    if (!SYMBOL_PACKS[merged.symbolPack]) merged.symbolPack = DEFAULT_THEME.symbolPack;
+    return merged;
+  }
+
+  function applyTheme(cfg, persistLocal = true) {
+    themeCfg = sanitizeTheme(cfg);
+    const root = document.documentElement;
+    root.setAttribute('data-theme', themeCfg.theme);
+    root.setAttribute('data-layout', themeCfg.layout);
+    root.setAttribute('data-fit', themeCfg.fit);
+    root.setAttribute('data-logo-frame', themeCfg.logoFrame);
+    root.setAttribute('data-flag-bar', themeCfg.flagBar);
+    root.setAttribute('data-motto-style', themeCfg.mottoStyle);
+    root.setAttribute('data-symbols', themeCfg.symbolPack);
+    root.setAttribute('data-stage-overlay', themeCfg.stageOverlay);
+
+    const accentHex = themeCfg.customAccent || (THEME_ACCENTS[themeCfg.theme]?.hex || '#00C247');
+    const accentInk = themeCfg.customAccent ? contrastInk(themeCfg.customAccent) : (THEME_ACCENTS[themeCfg.theme]?.ink || '#031509');
+
+    root.style.setProperty('--accent', accentHex);
+    root.style.setProperty('--accent-rgb', hexToRgb(accentHex));
+    root.style.setProperty('--accent-ink', accentInk);
+    root.style.setProperty('--logo-size', themeCfg.logoSize + 'px');
+    root.style.setProperty('--art-fit', themeCfg.fit);
+    root.style.setProperty('--art-x', themeCfg.posX + '%');
+    root.style.setProperty('--art-y', themeCfg.posY + '%');
+    root.style.setProperty('--art-zoom', (themeCfg.zoom / 100).toFixed(2));
+    root.style.setProperty('--art-bright', (themeCfg.bright / 100).toFixed(2));
+    root.style.setProperty('--art-scrim', (themeCfg.scrim / 100).toFixed(2));
+    root.style.setProperty('--panel-alpha', (themeCfg.panelAlpha / 100).toFixed(2));
+    root.style.setProperty('--panel-blur', themeCfg.panelBlur + 'px');
+    root.style.setProperty('--radius', themeCfg.radius + 'px');
+    root.style.setProperty('--radius-sm', Math.max(2, themeCfg.radius - 2) + 'px');
+    root.style.setProperty('--radius-lg', (themeCfg.radius + 2) + 'px');
+
+    const stageImg = $('stageImg');
+    const globalBgImg = $('globalBgImg');
+    if (!themeCfg.bgSrc || themeCfg.bgSrc === 'none') {
+      stageImg.dataset.empty = '1';
+      globalBgImg.dataset.empty = '1';
+      stageImg.removeAttribute('src');
+      globalBgImg.removeAttribute('src');
+    } else {
+      stageImg.dataset.empty = '0';
+      globalBgImg.dataset.empty = '0';
+      if (stageImg.getAttribute('src') !== themeCfg.bgSrc) stageImg.src = themeCfg.bgSrc;
+      if (globalBgImg.getAttribute('src') !== themeCfg.bgSrc) globalBgImg.src = themeCfg.bgSrc;
+    }
+
+    const t = (themeCfg.title || 'DISPATCH').trim();
+    const tag = (themeCfg.tag || '').trim();
+    const motto = (themeCfg.motto || '').trim();
+    const wordsHtml = buildFlagWordsHtml(motto);
+
+    $('brandTitleEl').textContent = t;
+    $('stageEmptyTitle').textContent = t;
+    $('brandTagEl').textContent = tag;
+    $('brandTagEl').style.display = tag ? '' : 'none';
+    $('stageSigilTag').textContent = tag || t;
+    $('stageRibbonTag').textContent = tag || t;
+
+    const mottoEl = $('brandMottoEl');
+    if (motto) {
+      mottoEl.style.display = '';
+      mottoEl.setAttribute('aria-label', motto);
+      mottoEl.innerHTML = `<span class="motto-words">${wordsHtml}</span>`;
+      $('stageSigilMotto').innerHTML = wordsHtml;
+      $('stageRibbonMotto').innerHTML = wordsHtml;
+    } else {
+      mottoEl.style.display = 'none';
+      $('stageSigilMotto').innerHTML = '';
+      $('stageRibbonMotto').innerHTML = '';
+    }
+    document.title = motto ? `${t} — ${motto}` : t;
+
+    renderLogoVisuals();
+    renderSymbols();
+
+    $('rngLogoSize').value = themeCfg.logoSize;
+    $('valLogoSize').textContent = themeCfg.logoSize + 'px';
+    $('rngZoom').value = themeCfg.zoom;
+    $('valZoom').textContent = themeCfg.zoom + '%';
+    $('rngPosX').value = themeCfg.posX;
+    $('valPosX').textContent = themeCfg.posX + '%';
+    $('rngPosY').value = themeCfg.posY;
+    $('valPosY').textContent = themeCfg.posY + '%';
+    $('rngBright').value = themeCfg.bright;
+    $('valBright').textContent = themeCfg.bright + '%';
+    $('rngScrim').value = themeCfg.scrim;
+    $('valScrim').textContent = themeCfg.scrim + '%';
+    $('rngAlpha').value = themeCfg.panelAlpha;
+    $('valAlpha').textContent = themeCfg.panelAlpha + '%';
+    $('rngBlur').value = themeCfg.panelBlur;
+    $('valBlur').textContent = themeCfg.panelBlur + 'px';
+    $('customAccent').value = accentHex;
+    $('cfgTitle').value = themeCfg.title;
+    $('cfgTag').value = themeCfg.tag;
+    $('cfgMotto').value = themeCfg.motto;
+
+    document.querySelectorAll('[data-logo-preset]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(!themeCfg.customLogo && b.dataset.logoPreset === themeCfg.logoPreset));
+    });
+    document.querySelectorAll('[data-logo-frame-opt]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.logoFrameOpt === themeCfg.logoFrame));
+    });
+    document.querySelectorAll('[data-symbol-opt]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.symbolOpt === themeCfg.symbolPack));
+    });
+    document.querySelectorAll('[data-motto-style-opt]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.mottoStyleOpt === themeCfg.mottoStyle));
+    });
+    document.querySelectorAll('[data-stage-overlay-opt]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.stageOverlayOpt === themeCfg.stageOverlay));
+    });
+    document.querySelectorAll('[data-flag-bar-opt]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.flagBarOpt === themeCfg.flagBar));
+    });
+    document.querySelectorAll('[data-bg-preset]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.bgPreset === themeCfg.bgSrc));
+    });
+    document.querySelectorAll('[data-fit-opt]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.fitOpt === themeCfg.fit));
+    });
+    document.querySelectorAll('[data-layout-opt]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.layoutOpt === themeCfg.layout));
+    });
+    document.querySelectorAll('[data-theme-opt]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.themeOpt === themeCfg.theme && !themeCfg.customAccent));
+    });
+    document.querySelectorAll('[data-radius-opt]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(Number(b.dataset.radiusOpt) === Number(themeCfg.radius)));
+    });
+
+    if (persistLocal) {
+      themeCfg.updatedAt = Date.now();
+      try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+    }
+  }
+
+  try {
+    let localSaved = JSON.parse(localStorage.getItem(THEME_LS) || 'null');
+    if (!localSaved) {
+      const prev = JSON.parse(localStorage.getItem(THEME_LS_PREV) || 'null');
+      if (prev) {
+        localSaved = { ...prev, stageOverlay: 'checker' };
+      }
+    }
+    applyTheme(localSaved || DEFAULT_THEME, false);
+  } catch {
+    applyTheme(DEFAULT_THEME, false);
+  }
+
+  window.addEventListener('storage', (e) => {
+    if (e.key === THEME_LS && e.newValue) {
+      try { applyTheme(JSON.parse(e.newValue), false); } catch {}
+    }
+  });
+
+  async function loadServerThemeIfNeeded() {
+    try {
+      const r = await fetch('/v1/panel-config');
+      if (!r.ok) return;
+      const data = await r.json();
+      if (data?.config) {
+        const localRaw = localStorage.getItem(THEME_LS);
+        const localTs = localRaw ? Number(JSON.parse(localRaw)?.updatedAt || 0) : 0;
+        const srvTs = Number(data.config.updatedAt || 0);
+        if (!localRaw || srvTs > localTs) {
+          applyTheme(data.config, false);
+          try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+        }
+      }
+    } catch {}
+  }
+
+  function switchTab(name) {
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.setAttribute('aria-selected', String(btn.dataset.tab === name));
+    });
+    document.querySelectorAll('.view').forEach((v) => {
+      v.classList.toggle('active', v.id === 'view-' + name);
+    });
+  }
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+  $('btnJumpRastro').addEventListener('click', () => switchTab('rastro'));
+  $('btnChkRastro').addEventListener('click', () => switchTab('rastro'));
+  document.querySelectorAll('[data-chk-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      checkerFilter = btn.dataset.chkFilter;
+      document.querySelectorAll('[data-chk-filter]').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b === btn));
+      });
+      renderChecker();
+    });
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('customizerDrawer').classList.contains('open')) {
+      closeDrawer();
+      return;
+    }
+    if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+      e.preventDefault();
+      const tabs = ['disparo', 'fila', 'rastro', 'canal'];
+      switchTab(tabs[Number(e.key) - 1]);
+    }
+  });
+
+  $('btnPeekArt').addEventListener('click', () => {
+    const next = !document.body.classList.contains('peek-art');
+    document.body.classList.toggle('peek-art', next);
+    $('btnPeekArt').setAttribute('aria-pressed', String(next));
+  });
+
+  function openDrawer() {
+    $('drawerScrim').classList.add('open');
+    $('customizerDrawer').classList.add('open');
+    $('customizerDrawer').setAttribute('aria-hidden', 'false');
+    $('btnCustomize').setAttribute('aria-expanded', 'true');
+  }
+  function closeDrawer() {
+    if ($('customizerDrawer').contains(document.activeElement)) $('btnCustomize').focus();
+    $('drawerScrim').classList.remove('open');
+    $('customizerDrawer').classList.remove('open');
+    $('customizerDrawer').setAttribute('aria-hidden', 'true');
+    $('btnCustomize').setAttribute('aria-expanded', 'false');
+  }
+  $('btnCustomize').addEventListener('click', () => {
+    if ($('customizerDrawer').classList.contains('open')) closeDrawer();
+    else openDrawer();
+  });
+  $('btnCloseDrawer').addEventListener('click', closeDrawer);
+  $('drawerScrim').addEventListener('click', closeDrawer);
+
+  document.querySelectorAll('[data-logo-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, logoPreset: btn.dataset.logoPreset, customLogo: '' }));
+  });
+  document.querySelectorAll('[data-logo-frame-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, logoFrame: btn.dataset.logoFrameOpt }));
+  });
+  document.querySelectorAll('[data-symbol-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, symbolPack: btn.dataset.symbolOpt }));
+  });
+  document.querySelectorAll('[data-motto-style-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, mottoStyle: btn.dataset.mottoStyleOpt }));
+  });
+  document.querySelectorAll('[data-stage-overlay-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, stageOverlay: btn.dataset.stageOverlayOpt }));
+  });
+  document.querySelectorAll('[data-flag-bar-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, flagBar: btn.dataset.flagBarOpt }));
+  });
+  $('rngLogoSize').addEventListener('input', (e) => applyTheme({ ...themeCfg, logoSize: Number(e.target.value) }));
+
+  $('logoFileUpload').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (file.type === 'image/svg+xml') {
+        applyTheme({ ...themeCfg, customLogo: reader.result });
+        showToast('Logo SVG aplicada.', 'ok');
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 256;
+        const ratio = Math.min(1, maxDim / img.naturalWidth, maxDim / img.naturalHeight);
+        const w = Math.max(1, Math.round(img.naturalWidth * ratio));
+        const h = Math.max(1, Math.round(img.naturalHeight * ratio));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL('image/png');
+        applyTheme({ ...themeCfg, customLogo: dataUrl });
+        showToast('Logo própria aplicada.', 'ok');
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  });
+
+  $('btnClearCustomLogo').addEventListener('click', () => {
+    applyTheme({ ...themeCfg, customLogo: '' });
+    showToast('Logo voltou para o vetor selecionado.', 'ok');
+  });
+
+  document.querySelectorAll('[data-bg-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, bgSrc: btn.dataset.bgPreset }));
+  });
+  document.querySelectorAll('[data-fit-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, fit: btn.dataset.fitOpt }));
+  });
+  document.querySelectorAll('[data-layout-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, layout: btn.dataset.layoutOpt }));
+  });
+  document.querySelectorAll('[data-theme-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, theme: btn.dataset.themeOpt, customAccent: '' }));
+  });
+  document.querySelectorAll('[data-radius-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, radius: Number(btn.dataset.radiusOpt) }));
+  });
+
+  $('rngZoom').addEventListener('input', (e) => applyTheme({ ...themeCfg, zoom: Number(e.target.value) }));
+  $('rngPosX').addEventListener('input', (e) => applyTheme({ ...themeCfg, posX: Number(e.target.value) }));
+  $('rngPosY').addEventListener('input', (e) => applyTheme({ ...themeCfg, posY: Number(e.target.value) }));
+  $('rngBright').addEventListener('input', (e) => applyTheme({ ...themeCfg, bright: Number(e.target.value) }));
+  $('rngScrim').addEventListener('input', (e) => applyTheme({ ...themeCfg, scrim: Number(e.target.value) }));
+  $('rngAlpha').addEventListener('input', (e) => applyTheme({ ...themeCfg, panelAlpha: Number(e.target.value) }));
+  $('rngBlur').addEventListener('input', (e) => applyTheme({ ...themeCfg, panelBlur: Number(e.target.value) }));
+  $('customAccent').addEventListener('input', (e) => applyTheme({ ...themeCfg, customAccent: e.target.value }));
+  $('cfgTitle').addEventListener('input', (e) => applyTheme({ ...themeCfg, title: e.target.value }));
+  $('cfgTag').addEventListener('input', (e) => applyTheme({ ...themeCfg, tag: e.target.value }));
+  $('cfgMotto').addEventListener('input', (e) => applyTheme({ ...themeCfg, motto: e.target.value }));
+
+  $('btnApplyBgUrl').addEventListener('click', () => {
+    const u = $('bgUrlInput').value.trim();
+    if (!u) return;
+    applyTheme({ ...themeCfg, bgSrc: u });
+    showToast('Imagem aplicada pela URL.', 'ok');
+  });
+
+  $('bgFileUpload').addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 1920;
+        const maxH = 1200;
+        let w = img.naturalWidth;
+        let h = img.naturalHeight;
+        const ratio = Math.min(1, maxW / w, maxH / h);
+        w = Math.round(w * ratio);
+        h = Math.round(h * ratio);
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        let dataUrl = canvas.toDataURL('image/webp', 0.88);
+        if (!dataUrl.startsWith('data:image/webp')) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        }
+        applyTheme({ ...themeCfg, bgSrc: dataUrl });
+        showToast('Imagem carregada no painel.', 'ok');
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  });
+
+  $('btnResetTheme').addEventListener('click', () => {
+    localStorage.removeItem(THEME_LS);
+    applyTheme(DEFAULT_THEME, true);
+    showToast('Visual restaurado para o padrão Anônimo BR.', 'ok');
+  });
+
+  $('btnSaveServerTheme').addEventListener('click', async () => {
+    if (!getKey()) {
+      showToast('Insira a API Key para salvar na VPS.', 'err');
+      keyGate.classList.add('open');
+      quickToken.focus();
+      return;
+    }
+    const btn = $('btnSaveServerTheme');
+    btn.disabled = true;
+    themeCfg.updatedAt = Date.now();
+    try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+    try {
+      const r = await fetch('/v1/panel-config', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({ config: themeCfg }),
+      });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        showToast('Personalização salva na VPS (sincronizada em todos os aparelhos).', 'ok');
+      } else {
+        showToast(data.error || 'Falha ao salvar na VPS.', 'err');
+      }
+    } catch {
+      showToast('Sem conexão com o servidor.', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  function getKey() { return (tokenInput.value || '').trim(); }
+  function setKey(val) {
+    const clean = String(val || '').trim();
+    tokenInput.value = clean;
+    quickToken.value = clean;
+    if (clean) localStorage.setItem(KEY_LS, clean);
+    else localStorage.removeItem(KEY_LS);
+    keyStateLabel.textContent = clean ? 'Configurada neste browser' : 'Não definida';
+    keyGate.classList.toggle('open', !clean);
+  }
+
+  setKey(localStorage.getItem(KEY_LS) || '');
+
+  $('btnQuickUnlock').addEventListener('click', () => {
+    const v = quickToken.value.trim();
+    if (!v) { showToast('Cole a chave antes de destravar.', 'err'); return; }
+    setKey(v);
+    showToast('Chave aplicada.', 'ok');
+    refreshAll();
+  });
+  quickToken.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('btnQuickUnlock').click();
+  });
+
+  $('btnSaveKey').addEventListener('click', () => {
+    setKey(tokenInput.value);
+    showToast('Chave salva neste navegador.', 'ok');
+    refreshAll();
+  });
+  $('btnClearKey').addEventListener('click', () => {
+    setKey('');
+    showToast('Chave removida do navegador.');
+  });
+  $('btnToggleKey').addEventListener('click', () => {
+    tokenInput.type = tokenInput.type === 'password' ? 'text' : 'password';
+  });
+
+  function tokenHeaders() {
+    const h = { 'Content-Type': 'application/json' };
+    const t = getKey();
+    if (t) h['X-Api-Key'] = t;
+    return h;
+  }
+
+  function setStatus(el, text, kind) {
+    el.textContent = text || '';
+    el.className = 'inline-status ' + (kind || '');
+  }
+
+  function cleanJid(jid) { return String(jid || '').split(':')[0].split('@')[0]; }
+
+  function normalizePhoneClient(raw) {
+    const d = String(raw || '').replace(/\D/g, '');
+    if (!d) return '';
+    if (d.length <= 11) return '55' + d;
+    return d;
+  }
+
+  function fmtTime(iso) {
+    try {
+      return new Date(iso).toLocaleString('pt-BR', {
+        day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+      });
+    } catch {
+      return iso || '';
+    }
+  }
+
+  function fmtShortTime(iso) {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleTimeString('pt-BR', {
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+      });
+    } catch {
+      return '';
+    }
+  }
+
+  function fmtInterval(sec) {
+    if (sec >= 60 && sec % 60 === 0) return (sec / 60) + ' min';
+    return sec + 's';
+  }
+
+  function setMetric(id, text, kind = '') {
+    const a = $(id);
+    const b = $(id + 'W');
+    if (a) { a.textContent = text; a.className = 'metric-val ' + kind; }
+    if (b) { b.textContent = text; b.className = 'metric-val ' + kind; }
+  }
+
+  function setBanner(text, kind, ctaText = '', ctaFn = null, pillOverride = '') {
+    bannerText.textContent = text;
+    banner.className = 'alert-strip ' + (kind || 'warn');
+    livePill.className = 'status-chip ' + (kind || 'warn');
+    liveText.textContent =
+      pillOverride ||
+      (kind === 'ok' ? 'online' :
+      kind === 'err' ? 'offline' :
+      kind === 'warn' ? 'aguardando' : 'lendo');
+
+    if (ctaText && ctaFn) {
+      bannerAction.textContent = ctaText;
+      bannerAction.style.display = 'inline-block';
+      bannerAction.onclick = ctaFn;
+    } else {
+      bannerAction.style.display = 'none';
+      bannerAction.onclick = null;
+    }
+  }
+
+  $('phone').addEventListener('input', () => {
+    const norm = normalizePhoneClient($('phone').value);
+    const preview = $('phonePreview');
+    if (!norm) {
+      preview.textContent = 'DDI + DDD + número';
+      preview.className = 'field-meta';
+      return;
+    }
+    const me = cleanJid(connectedMeRaw);
+    if (me && norm === me) {
+      preview.textContent = 'Mesmo número da sessão (use outro destino)';
+      preview.className = 'field-meta warn';
+    } else {
+      preview.textContent = 'Envio para: +' + norm;
+      preview.className = 'field-meta ok';
+    }
+  });
+
+  $('message').addEventListener('input', () => {
+    const n = $('message').value.length;
+    $('msgChars').textContent = n + (n === 1 ? ' caractere' : ' caracteres');
+  });
+  $('message').addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      $('btnSend').click();
+    }
+  });
+  $('btnClearDirect').addEventListener('click', () => {
+    $('phone').value = '';
+    $('message').value = '';
+    $('phonePreview').textContent = 'DDI + DDD + número';
+    $('phonePreview').className = 'field-meta';
+    $('msgChars').textContent = '0 caracteres';
+    setStatus(statusEl, '', '');
+  });
+
+  function updateQueuePreview() {
+    const lines = $('phones').value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean);
+    $('listCount').textContent = lines.length + (lines.length === 1 ? ' destino' : ' destinos');
+    const unit = $('unit').value;
+    let iv = Number($('interval').value || 60);
+    if (!Number.isFinite(iv) || iv < 1) iv = 60;
+    let sec = unit === 'minutes' ? iv * 60 : Math.max(60, iv);
+    if (lines.length > 1) {
+      const totalMin = Math.ceil(((lines.length - 1) * sec) / 60);
+      $('etaLabel').textContent = `~${totalMin} min estimados`;
+    } else {
+      $('etaLabel').textContent = 'Intervalo mínimo 60s';
+    }
+  }
+  $('phones').addEventListener('input', updateQueuePreview);
+  $('interval').addEventListener('input', updateQueuePreview);
+  $('unit').addEventListener('change', updateQueuePreview);
+
+  $('btnDedup').addEventListener('click', () => {
+    const lines = $('phones').value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean);
+    const unique = Array.from(new Set(lines));
+    const removed = lines.length - unique.length;
+    $('phones').value = unique.join('\n');
+    updateQueuePreview();
+    showToast(removed > 0 ? `${removed} duplicado(s) removido(s).` : 'Nenhum duplicado na lista.', 'ok');
+  });
+
+  async function refreshHealth() {
+    try {
+      const r = await fetch('/health');
+      const data = await r.json();
+      if (!r.ok) {
+        setBanner('Servidor respondeu erro. Tente atualizar.', 'err');
+        setMetric('mChannel', 'Erro', 'err');
+        return data;
+      }
+      const wa = data.whatsapp || {};
+      connectedMeRaw = wa.me || '';
+      $('waTransportLabel').textContent = (data.transport || 'whatsapp').toUpperCase();
+
+      if (wa.ready) {
+        const meNum = cleanJid(wa.me);
+        setBanner('Sessão WhatsApp conectada' + (meNum ? ' — ' + meNum : ''), 'ok', '', null, 'online');
+        setMetric('mChannel', meNum || 'Conectado', 'ok');
+        tabCanalDot.classList.remove('show');
+      } else if (wa.hasQr || wa.status === 'qr') {
+        setBanner('Escaneie o QR para ativar o WhatsApp.', 'warn', 'Ver QR', () => switchTab('canal'), 'falta QR');
+        setMetric('mChannel', 'Pedindo QR', 'warn');
+        tabCanalDot.classList.add('show');
+      } else if (wa.status === 'starting' || wa.status === 'connecting') {
+        setBanner('Iniciando sessão do WhatsApp...', 'warn', 'Abrir Canal', () => switchTab('canal'), 'iniciando');
+        setMetric('mChannel', 'Iniciando', 'warn');
+        tabCanalDot.classList.add('show');
+      } else {
+        setBanner('WhatsApp desconectado (' + (wa.status || 'offline') + ').', 'err', 'Abrir Canal', () => switchTab('canal'), 'offline');
+        setMetric('mChannel', 'Desconectado', 'err');
+        tabCanalDot.classList.add('show');
+      }
+      return data;
+    } catch {
+      setBanner('Sem resposta da API. Verifique se o container está ativo.', 'err');
+      setMetric('mChannel', 'Offline', 'err');
+      return null;
+    }
+  }
+
+  async function refreshWa() {
+    if (!getKey()) {
+      setStatus(waLine, 'Informe a API Key para consultar o QR e a sessão.', 'warn');
+      qrBox.style.display = 'none';
+      keyGate.classList.add('open');
+      return;
+    }
+    try {
+      const r = await fetch('/v1/whatsapp/status', { headers: tokenHeaders() });
+      const data = await r.json();
+      if (r.status === 401) {
+        setStatus(waLine, 'API Key recusada pelo servidor.', 'err');
+        keyGate.classList.add('open');
+        qrBox.style.display = 'none';
+        return;
+      }
+      if (!r.ok) {
+        setStatus(waLine, data.error || 'Sem resposta do canal.', 'err');
+        qrBox.style.display = 'none';
+        return;
+      }
+      keyGate.classList.remove('open');
+      if (data.ready) {
+        const num = cleanJid(data.me?.id);
+        setStatus(waLine, 'Conectado' + (num ? ' — ' + num : ''), 'ok');
+        qrBox.style.display = 'none';
+      } else if (data.qrDataUrl) {
+        setStatus(waLine, 'Aguardando leitura do QR Code', 'warn');
+        qrImg.src = data.qrDataUrl;
+        qrBox.style.display = 'block';
+      } else {
+        setStatus(waLine, 'Estado: ' + (data.status || 'iniciando') + (data.lastError ? ' — ' + data.lastError : ''), 'warn');
+        qrBox.style.display = 'none';
+      }
+    } catch {
+      setStatus(waLine, 'Falha de rede ao consultar o canal.', 'err');
+    }
+  }
+
+  function updateCheckerCountdown() {
+    const camp = lastCampaign;
+    if (camp && camp.running && camp.nextSendAt) {
+      const left = Math.max(0, Math.ceil((new Date(camp.nextSendAt).getTime() - Date.now()) / 1000));
+      chkCountdown.textContent = left > 0 ? `próx ${left}s` : 'disparando...';
+      chkCountdown.style.display = '';
+      if (chkActiveBar.style.display !== 'none' && !camp.currentPhone && !liveDirectPending) {
+        chkActiveText.textContent = left > 0 ? `Aguardando ${left}s (${camp.index}/${camp.total})` : `Disparando (${camp.index + 1}/${camp.total})`;
+      }
+    } else {
+      chkCountdown.style.display = 'none';
+    }
+  }
+
+  function ensureCountdownLoop(active) {
+    if (active && !countdownTimer) {
+      countdownTimer = setInterval(updateCheckerCountdown, 1000);
+    } else if (!active && countdownTimer) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+  }
+
+  function renderChecker() {
+    const camp = lastCampaign;
+    const okCount = allLogs.filter((i) => i.ok).length;
+    const failCount = allLogs.length - okCount;
+    const campRunning = !!(camp && camp.running);
+    const procCount = (liveDirectPending ? 1 : 0) + (campRunning ? Number(camp.remaining || 0) : 0);
+    const allCount = okCount + failCount + procCount;
+
+    $('chkCountOk').textContent = String(okCount);
+    $('chkCountFail').textContent = String(failCount);
+    $('chkCountProc').textContent = String(procCount);
+    $('chkCountAll').textContent = String(allCount);
+
+    const busy = campRunning || !!liveDirectPending;
+    chkBeacon.classList.toggle('is-busy', busy);
+    chkBeaconText.textContent = liveDirectPending ? 'send' : campRunning ? 'fila' : 'live';
+
+    if (campRunning) {
+      const pct = camp.total ? Math.round((camp.index / camp.total) * 100) : 0;
+      chkActiveBar.style.display = '';
+      chkActiveFill.style.width = pct + '%';
+      chkActivePct.textContent = pct + '%';
+      chkActiveText.textContent = camp.currentPhone
+        ? `Enviando ${camp.currentPhone}...`
+        : `Fila ${camp.index}/${camp.total}`;
+    } else if (liveDirectPending) {
+      chkActiveBar.style.display = '';
+      chkActiveFill.style.width = '100%';
+      chkActivePct.textContent = '...';
+      chkActiveText.textContent = `Enviando ${liveDirectPending.phone}...`;
+    } else {
+      chkActiveBar.style.display = 'none';
+    }
+    ensureCountdownLoop(campRunning && !!camp.nextSendAt);
+    updateCheckerCountdown();
+
+    const rows = [];
+    if (liveDirectPending) {
+      rows.push({
+        state: 'send',
+        group: 'processing',
+        phone: liveDirectPending.phone,
+        time: fmtShortTime(liveDirectPending.at),
+        sub: 'enviando disparo direto...',
+      });
+    }
+    if (campRunning && Array.isArray(camp.items)) {
+      const sending = camp.items.filter((i) => i.status === 'sending');
+      const queued = camp.items.filter((i) => i.status === 'queued').slice(0, 8);
+      sending.forEach((it) => {
+        rows.push({
+          state: 'send',
+          group: 'processing',
+          phone: it.phone || it.raw,
+          time: fmtShortTime(it.at),
+          sub: `enviando agora (#${it.seq || '?'})`,
+        });
+      });
+      queued.forEach((it) => {
+        rows.push({
+          state: 'queue',
+          group: 'processing',
+          phone: it.phone || it.raw,
+          time: `#${it.seq || ''}`,
+          sub: 'na fila aguardando ritmo',
+        });
+      });
+    }
+
+    allLogs.slice(0, 40).forEach((l) => {
+      const errReason = !l.ok ? String(l.response || 'falha no envio') : '';
+      rows.push({
+        state: l.ok ? 'ok' : 'fail',
+        group: l.ok ? 'ok' : 'failed',
+        phone: l.phone || '',
+        time: fmtShortTime(l.at),
+        sub: l.ok ? (l.message || 'entregue') : errReason,
+      });
+    });
+
+    const visible = rows.filter((r) => {
+      if (checkerFilter === 'all') return true;
+      return r.group === checkerFilter;
+    });
+
+    const rate = allLogs.length ? Math.round((okCount / allLogs.length) * 100) : 0;
+    chkFootMeta.textContent = allLogs.length
+      ? `taxa OK ${rate}% · ${allLogs.length} log(s)`
+      : (busy ? 'processando...' : 'pronto · 0 registros');
+
+    if (!visible.length) {
+      const emptyMsg =
+        checkerFilter === 'all'
+          ? '&gt; aguardando disparos_'
+          : `&gt; nenhum item em ${checkerFilter.toUpperCase()}_`;
+      const emptySub =
+        checkerFilter === 'all'
+          ? 'Envios diretos e fila aparecem aqui ao vivo com status OK, FAIL e PROC.'
+          : 'Clique em ALL acima para ver o fluxo completo.';
+      checkerList.innerHTML = `<div class="chk-empty"><div class="chk-empty-line">${emptyMsg}</div><div class="chk-empty-sub">${emptySub}</div></div>`;
+      return;
+    }
+
+    const tagLabel = { ok: '✓ OK', fail: '✕ FAIL', send: '◌ SEND', queue: '… QUEUE' };
+    checkerList.innerHTML = visible.map((r) => `
+      <div class="chk-row is-${r.state}">
+        <div class="chk-row-top">
+          <span class="chk-tag ${r.state}">${tagLabel[r.state]}</span>
+          <button class="chk-num" type="button" data-chk-pick="${escapeHtml(r.phone)}" title="Carregar no disparo direto">${escapeHtml(r.phone)}</button>
+          <span class="chk-time">${escapeHtml(r.time)}</span>
+        </div>
+        ${r.sub ? `<div class="chk-sub">${escapeHtml(r.sub)}</div>` : ''}
+      </div>
+    `).join('');
+
+    checkerList.querySelectorAll('[data-chk-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        $('phone').value = btn.dataset.chkPick;
+        $('phone').dispatchEvent(new Event('input'));
+        switchTab('disparo');
+        $('message').focus();
+        showToast('Número carregado no disparo direto.');
+      });
+    });
+  }
+
+  function renderLogs() {
+    const q = ($('logSearch').value || '').trim().toLowerCase();
+    const okTotal = allLogs.filter((i) => i.ok).length;
+    const errTotal = allLogs.length - okTotal;
+    setMetric('mSent', String(okTotal), okTotal > 0 ? 'ok' : '');
+    setMetric('mFailed', String(errTotal), errTotal > 0 ? 'err' : '');
+    tabRastroCount.textContent = String(allLogs.length);
+    renderChecker();
+
+    if (!allLogs.length) {
+      stageFeedList.innerHTML = '<div class="stage-feed-empty">Nenhum disparo registrado nesta sessão ainda.</div>';
+      stageFeedMeta.textContent = '0 registros';
+    } else {
+      const top6 = allLogs.slice(0, 6);
+      stageFeedMeta.textContent = `${okTotal} OK · ${errTotal} falha(s)`;
+      stageFeedList.innerHTML = top6.map((i) => `
+        <div class="stage-feed-item ${i.ok ? '' : 'is-err'}">
+          <span class="stage-feed-time">${escapeHtml(fmtTime(i.at))}</span>
+          <button class="stage-feed-phone" type="button" data-stage-pick="${escapeHtml(i.phone)}" title="Usar no disparo direto">${escapeHtml(i.phone)}</button>
+          <span class="stage-feed-msg">${escapeHtml(i.message)}</span>
+          <span class="badge-pill ${i.ok ? 'ok' : 'err'}">${i.ok ? 'OK' : 'Falha'}</span>
+        </div>`).join('');
+      stageFeedList.querySelectorAll('[data-stage-pick]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          $('phone').value = btn.dataset.stagePick;
+          $('phone').dispatchEvent(new Event('input'));
+          switchTab('disparo');
+          $('message').focus();
+          showToast('Número carregado no disparo direto.');
+        });
+      });
+    }
+
+    const filtered = allLogs.filter((i) => {
+      if (logFilter === 'ok' && !i.ok) return false;
+      if (logFilter === 'err' && i.ok) return false;
+      if (q) {
+        const hay = `${i.phone || ''} ${i.message || ''} ${i.provider || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    rastroSummary.textContent = `${filtered.length} de ${allLogs.length}`;
+
+    if (!filtered.length) {
+      logsBody.innerHTML = '<tr><td colspan="4" style="color:var(--ink-3)">Nenhum registro encontrado para este filtro.</td></tr>';
+      return;
+    }
+    logsBody.innerHTML = filtered.map((i) => `
+      <tr>
+        <td class="td-time">${escapeHtml(fmtTime(i.at))}</td>
+        <td class="td-phone">
+          <button class="phone-pick" type="button" data-pick-phone="${escapeHtml(i.phone)}" title="Usar no disparo direto">${escapeHtml(i.phone)}</button>
+        </td>
+        <td><span class="badge-pill ${i.ok ? 'ok' : 'err'}">${i.ok ? 'OK' : 'Falha'}</span></td>
+        <td class="td-msg">${escapeHtml(i.message)}</td>
+      </tr>`).join('');
+
+    logsBody.querySelectorAll('[data-pick-phone]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        $('phone').value = btn.dataset.pickPhone;
+        $('phone').dispatchEvent(new Event('input'));
+        switchTab('disparo');
+        $('message').focus();
+        showToast('Número carregado no disparo direto.');
+      });
+    });
+  }
+
+  document.querySelectorAll('[data-log-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      logFilter = btn.dataset.logFilter;
+      document.querySelectorAll('[data-log-filter]').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b === btn));
+      });
+      renderLogs();
+    });
+  });
+  $('logSearch').addEventListener('input', renderLogs);
+
+  async function loadLogs() {
+    if (!getKey()) return;
+    try {
+      const r = await fetch('/v1/logs', { headers: tokenHeaders() });
+      const data = await r.json();
+      if (!r.ok) return;
+      allLogs = data.items || [];
+      renderLogs();
+    } catch {}
+  }
+
+  function renderCampaign(s) {
+    if (!s) return;
+    lastCampaign = s;
+    const pct = s.total ? Math.round((s.index / s.total) * 100) : 0;
+    prog.style.width = pct + '%';
+    progPct.textContent = pct + '%';
+
+    if (s.running) {
+      tabFilaDot.classList.add('show');
+      setMetric('mQueue', `${s.index}/${s.total} (${fmtInterval(s.intervalSec)})`, 'warn');
+      setStatus(
+        campStatus,
+        `Em andamento: ${s.index}/${s.total} (OK ${s.sent}, Falha ${s.failed}) — ritmo ${fmtInterval(s.intervalSec)}` +
+          (s.currentPhone ? ` — enviando: ${s.currentPhone}` : s.lastPhone ? ` — último: ${s.lastPhone}` : '') +
+          (s.lastError ? ` — erro: ${s.lastError}` : ''),
+        'warn'
+      );
+    } else if (s.total > 0 && s.index >= s.total) {
+      tabFilaDot.classList.remove('show');
+      setMetric('mQueue', `Concluída ${s.sent}/${s.total}`, 'ok');
+      setStatus(campStatus, `Fila concluída: ${s.sent} enviados, ${s.failed} falhas de ${s.total}.`, 'ok');
+    } else if (s.total > 0 && s.index > 0) {
+      tabFilaDot.classList.remove('show');
+      setMetric('mQueue', `Pausada ${s.index}/${s.total}`, 'warn');
+      setStatus(campStatus, `Fila interrompida em ${s.index}/${s.total}.`, 'warn');
+    } else {
+      tabFilaDot.classList.remove('show');
+      setMetric('mQueue', 'Parada (60s)', '');
+      setStatus(campStatus, 'Fila parada.', '');
+    }
+    renderChecker();
+  }
+
+  function startCampaignPoll() {
+    if (pollTimer) return;
+    pollTimer = setInterval(async () => {
+      const d = await refreshCampaign();
+      if (d) {
+        const processed = Number(d.sent || 0) + Number(d.failed || 0);
+        if (processed !== lastCampProcessed) {
+          lastCampProcessed = processed;
+          await loadLogs();
+        }
+        if (!d.running) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+          await loadLogs();
+        }
+      }
+    }, 2000);
+  }
+
+  async function refreshCampaign() {
+    if (!getKey()) return null;
+    try {
+      const r = await fetch('/v1/campaign', { headers: tokenHeaders() });
+      const data = await r.json();
+      if (!r.ok) return null;
+      renderCampaign(data);
+      if (data.running) startCampaignPoll();
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  async function refreshAll() {
+    await refreshHealth();
+    await refreshWa();
+    await refreshCampaign();
+    await loadLogs();
+  }
+
+  $('btnSend').addEventListener('click', async () => {
+    const phone = $('phone').value.trim();
+    const message = $('message').value.trim();
+    if (!getKey()) {
+      setStatus(statusEl, 'Informe a API Key primeiro.', 'err');
+      keyGate.classList.add('open');
+      quickToken.focus();
+      return;
+    }
+    if (!phone || !message) {
+      setStatus(statusEl, 'Preencha número e mensagem.', 'err');
+      return;
+    }
+    const btn = $('btnSend');
+    btn.disabled = true;
+    setStatus(statusEl, 'Enviando...', '');
+    liveDirectPending = {
+      phone: normalizePhoneClient(phone) || phone,
+      at: new Date().toISOString(),
+      message,
+    };
+    renderChecker();
+    try {
+      const r = await fetch('/v1/messages', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({ phone, message }),
+      });
+      const data = await r.json();
+      liveDirectPending = null;
+      if (r.ok && data.ok) {
+        setStatus(statusEl, 'Entregue para ' + data.phone, 'ok');
+        showToast('Mensagem entregue para ' + data.phone, 'ok');
+        await loadLogs();
+      } else {
+        setStatus(statusEl, data.error || ('Erro HTTP ' + r.status), 'err');
+        showToast(data.error || 'Falha no envio.', 'err');
+        await loadLogs();
+      }
+    } catch {
+      liveDirectPending = null;
+      renderChecker();
+      setStatus(statusEl, 'Sem resposta do servidor.', 'err');
+      await refreshHealth();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btnStart').addEventListener('click', async () => {
+    if (!getKey()) {
+      setStatus(campStatus, 'Informe a API Key primeiro.', 'err');
+      keyGate.classList.add('open');
+      quickToken.focus();
+      return;
+    }
+    const phones = $('phones').value.trim();
+    let message = $('campMessage').value.trim() || $('message').value.trim();
+    let interval = Number($('interval').value || 60);
+    const unit = $('unit').value;
+    if (unit === 'seconds' && interval < 60) interval = 60;
+    if (!phones || !message) {
+      setStatus(campStatus, 'Informe a lista de destinos e a mensagem.', 'err');
+      return;
+    }
+    try {
+      const r = await fetch('/v1/campaign/start', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({ phones, message, interval, unit }),
+      });
+      const data = await r.json();
+      if (!r.ok) {
+        setStatus(campStatus, data.error || 'Não foi possível iniciar a fila.', 'err');
+        return;
+      }
+      lastCampProcessed = -1;
+      renderCampaign(data);
+      showToast('Fila iniciada.', 'ok');
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      startCampaignPoll();
+    } catch {
+      setStatus(campStatus, 'Erro de conexão ao iniciar fila.', 'err');
+    }
+  });
+
+  $('btnStop').addEventListener('click', async () => {
+    try {
+      const r = await fetch('/v1/campaign/stop', { method: 'POST', headers: tokenHeaders() });
+      const data = await r.json();
+      renderCampaign(data);
+      showToast('Fila interrompida.');
+      await loadLogs();
+    } catch {
+      setStatus(campStatus, 'Erro ao parar fila.', 'err');
+    }
+  });
+
+  $('btnLogout').addEventListener('click', async () => {
+    const btn = $('btnLogout');
+    if (!logoutConfirmArmed) {
+      logoutConfirmArmed = true;
+      btn.textContent = 'Confirmar desconexão?';
+      clearTimeout(logoutConfirmTimer);
+      logoutConfirmTimer = setTimeout(() => {
+        logoutConfirmArmed = false;
+        btn.textContent = 'Desconectar sessão';
+      }, 4000);
+      return;
+    }
+    logoutConfirmArmed = false;
+    clearTimeout(logoutConfirmTimer);
+    btn.textContent = 'Desconectar sessão';
+    try {
+      await fetch('/v1/whatsapp/logout', { method: 'POST', headers: tokenHeaders() });
+      showToast('Sessão WhatsApp desconectada.');
+      await refreshWa();
+      await refreshHealth();
+    } catch {
+      setStatus(waLine, 'Falha ao desconectar sessão.', 'err');
+    }
+  });
+
+  $('btnWa').addEventListener('click', refreshWa);
+  $('btnRefresh').addEventListener('click', refreshCampaign);
+  $('btnLogs').addEventListener('click', loadLogs);
+
+  const origin = location.origin;
+  $('apiUrlSend').textContent = `POST ${origin}/v1/messages`;
+  $('apiUrlCamp').textContent = `POST ${origin}/v1/campaign/start`;
+  $('apiUrlHealth').textContent = `GET ${origin}/health`;
+  document.querySelectorAll('[data-copy-target]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const text = $(btn.dataset.copyTarget)?.textContent || '';
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('Endpoint copiado.', 'ok');
+      } catch {
+        showToast('Copie manualmente da caixa.');
+      }
+    });
+  });
+
+  loadServerThemeIfNeeded();
+  refreshAll();
+  setInterval(refreshHealth, 8000);
+  setInterval(refreshWa, 5000);
+})();
