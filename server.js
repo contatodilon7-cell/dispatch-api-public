@@ -721,6 +721,8 @@ function getWorkspaceVoiceEngineConfig(workspaceId) {
     customApiKey: String(saved.customApiKey || process.env.VOICE_CUSTOM_KEY || '').trim(),
     elevenLabsKey: String(saved.elevenLabsKey || process.env.ELEVENLABS_API_KEY || '').trim(),
     fishAudioKey: String(saved.fishAudioKey || process.env.FISH_AUDIO_API_KEY || '').trim(),
+    // Opt-in only: old installs had fallbackToNeural:true which silently swapped clones for stock Edge voices
+    fallbackToNeural: saved.fallbackToNeural === true,
   };
 }
 
@@ -738,11 +740,11 @@ async function getWorkspaceVoiceEnginePublicStatus(workspaceId) {
     elevenLabsKeyHint: cfg.elevenLabsKey ? maskSecret(cfg.elevenLabsKey) : '',
     hasFishAudioKey: Boolean(cfg.fishAudioKey),
     fishAudioKeyHint: cfg.fishAudioKey ? maskSecret(cfg.fishAudioKey) : '',
-    defaultMicProfile: cfg.defaultMicProfile || 'whatsapp_real',
+    defaultMicProfile: cfg.defaultMicProfile || 'celular_limpo',
     defaultStyle: cfg.defaultStyle || 'natural',
     defaultLang: cfg.defaultLang || 'auto',
     defaultDeliveryMode: cfg.defaultDeliveryMode || 'audio_plus_links',
-    fallbackToNeural: cfg.fallbackToNeural !== false,
+    fallbackToNeural: cfg.fallbackToNeural === true,
     ffmpegAvailable: ffmpegOk,
   };
 }
@@ -756,7 +758,7 @@ function normalizeVoiceDispatchOptions(raw, engineCfg = DEFAULT_VOICE_ENGINE_CON
     voiceId: String(raw.voiceId || 'edge:pt-BR-AntonioNeural').trim().slice(0, 80) || 'edge:pt-BR-AntonioNeural',
     targetLang: String(raw.targetLang || engineCfg.defaultLang || 'auto').trim().slice(0, 20) || 'auto',
     style: VOICE_STYLES[raw.style] ? raw.style : (engineCfg.defaultStyle || 'natural'),
-    micProfile: MIC_PROFILES[raw.micProfile] ? raw.micProfile : (engineCfg.defaultMicProfile || 'whatsapp_real'),
+    micProfile: MIC_PROFILES[raw.micProfile] ? raw.micProfile : (engineCfg.defaultMicProfile || 'celular_limpo'),
     autoTranslate: Boolean(raw.autoTranslate),
     speed: Math.max(0.80, Math.min(1.25, Number(raw.speed || 1.0) || 1.0)),
     pitchSemitones: Math.max(-4, Math.min(4, Number(raw.pitchSemitones ?? raw.pitch ?? 0) || 0)),
@@ -2660,7 +2662,7 @@ app.post('/v1/voices/config', requireAuth, async (req, res) => {
       defaultDeliveryMode: ['audio_only', 'audio_plus_links', 'audio_plus_text'].includes(String(body.defaultDeliveryMode))
         ? String(body.defaultDeliveryMode)
         : (prev.defaultDeliveryMode || 'audio_plus_links'),
-      fallbackToNeural: body.fallbackToNeural !== undefined ? Boolean(body.fallbackToNeural) : (prev.fallbackToNeural !== false),
+      fallbackToNeural: body.fallbackToNeural !== undefined ? Boolean(body.fallbackToNeural) : (prev.fallbackToNeural === true),
     };
     if (body.clearHfToken) next.hfToken = '';
     if (body.clearCustomKey) next.customApiKey = '';

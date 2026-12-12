@@ -12,14 +12,14 @@
     micProfiles: [],
     engine: {
       engineMode: 'auto_opensource',
-      defaultMicProfile: 'whatsapp_real',
+      defaultMicProfile: 'celular_limpo',
       defaultStyle: 'natural',
       defaultLang: 'auto',
       defaultDeliveryMode: 'audio_plus_links',
-      fallbackToNeural: true,
+      fallbackToNeural: false,
       ffmpegAvailable: false,
     },
-    genderFilter: 'all',
+    genderFilter: 'cloned',
     lastSynth: null,
   };
 
@@ -114,14 +114,25 @@
       { id: 'campVoiceId', filter: 'all' },
       { id: 'whVoiceId', filter: 'all' },
     ];
+    const preferredClone = (voiceState.profiles || []).find((p) => String(p.voiceId || '').startsWith('clone:'))?.voiceId
+      || (voiceState.profiles || [])[0]?.voiceId
+      || '';
     for (const item of selects) {
       const el = $(item.id);
       if (!el) continue;
       const prev = el.value;
-      const defaultPick = (voiceState.profiles[0]?.voiceId) || 'edge:pt-BR-AntonioNeural';
-      el.innerHTML = buildVoiceOptionsHtml(prev || defaultPick, item.filter);
-      if (prev && [...el.options].some((o) => o.value === prev)) {
-        el.value = prev;
+      // Prefer keeping a previously selected CLONE; never silently stick on a catalog preset when clones exist
+      const keepPrev = prev && [...(el.options || [])].some(() => true) && (
+        String(prev).startsWith('clone:') || !preferredClone
+      ) ? prev : '';
+      const defaultPick = preferredClone || 'edge:pt-BR-AntonioNeural';
+      const selectedHint = (keepPrev && String(keepPrev).startsWith('clone:')) ? keepPrev
+        : (String(prev || '').startsWith('clone:') ? prev : defaultPick);
+      el.innerHTML = buildVoiceOptionsHtml(selectedHint, item.filter);
+      if (selectedHint && [...el.options].some((o) => o.value === selectedHint)) {
+        el.value = selectedHint;
+      } else if (preferredClone && [...el.options].some((o) => o.value === preferredClone)) {
+        el.value = preferredClone;
       } else if (el.options.length) {
         el.selectedIndex = 0;
       }
@@ -175,10 +186,11 @@
       return 'Fish Audio S1';
     }
     if (e.hasHfToken && (e.engineMode === 'chatterbox_hf' || e.engineMode === 'auto_opensource')) {
-      return 'Chatterbox HF + XTTS-v2';
+      return 'Chatterbox Multilingual + XTTS-v2';
     }
     if (e.engineMode === 'edge_neural') return 'Desligado (modo Catálogo)';
-    return 'Coqui XTTS-v2 Grátis (17 idiomas)';
+    if (e.engineMode === 'xtts_free') return 'Coqui XTTS-v2 Grátis (17 idiomas)';
+    return 'Chatterbox Multilingual → XTTS-v2 (clone real)';
   }
 
   function updateActiveVoiceBanner() {
@@ -325,7 +337,7 @@
     if ($('vsCfgElevenHint')) $('vsCfgElevenHint').textContent = e.hasElevenLabsKey ? `ativa: ${e.elevenLabsKeyHint}` : 'opcional (pago)';
     if ($('vsCfgDefaultMic')) $('vsCfgDefaultMic').value = e.defaultMicProfile || 'whatsapp_real';
     if ($('vsCfgDefaultDelivery')) $('vsCfgDefaultDelivery').value = e.defaultDeliveryMode || 'audio_plus_links';
-    if ($('vsCfgFallbackNeural')) $('vsCfgFallbackNeural').checked = e.fallbackToNeural !== false;
+    if ($('vsCfgFallbackNeural')) $('vsCfgFallbackNeural').checked = e.fallbackToNeural === true;
     toggleEngineExtraFields();
   }
 
@@ -346,11 +358,18 @@
     voiceState.styles = data.styles || [];
     voiceState.micProfiles = data.micProfiles || [];
     voiceState.engine = data.engine || voiceState.engine;
+    if ((voiceState.profiles || []).length) {
+      voiceState.genderFilter = 'cloned';
+      document.querySelectorAll('[data-vs-gender]').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b.dataset.vsGender === 'cloned'));
+      });
+    }
 
     populateAllVoiceSelects();
     renderClonedProfilesList();
     renderPresetCatalog();
     applyEngineConfigToForm();
+    updateActiveVoiceBanner();
   }
 
   // ---- Sub-tabs inside View Voz ----
@@ -455,10 +474,10 @@
         cBadge.textContent = '⚠ FALLBACK NEURAL (NÃO É SUA VOZ)';
       } else if (data.cloned) {
         cBadge.className = 'mini-tag ok';
-        cBadge.textContent = 'VOZ CLONADA REAL';
+        cBadge.textContent = `VOZ CLONADA REAL · ${data.engineLabel || data.engine || ''}`.trim();
       } else {
-        cBadge.className = 'mini-tag';
-        cBadge.textContent = 'VOZ PRONTA';
+        cBadge.className = 'mini-tag warn';
+        cBadge.textContent = 'VOZ DO CATÁLOGO (não é a amostra enviada)';
       }
     }
     if ($('vsResultMeta')) {
@@ -499,7 +518,25 @@
       return null;
     }
     const isClone = String(payload.voiceId || '').startsWith('clone:');
-    setSt($('vsSynthStatus'), isClone ? 'Clonando sua voz real (XTTS-v2 / Chatterbox ~5-20s) + filtro WhatsApp...' : statusMsg, 'warn');
+    const hasClones = (voiceState.profiles || []).length > 0;
+    if (!isClone && hasClones && !extra.forcePreset) {
+      setSt(
+        $('vsSynthStatus'),
+        'Selecione sua VOZ CLONADA no seletor (filtro "Clonadas"). Vozes do catálogo NÃO usam o áudio que você subiu.',
+        'err',
+      );
+      toast('Escolha a voz clonada — catálogo não usa sua amostra.', 'err');
+      switchVoiceSubTab('synth');
+      $('vsVoiceSelect')?.focus();
+      return null;
+    }
+    setSt(
+      $('vsSynthStatus'),
+      isClone
+        ? 'Clonando SUA voz real (Chatterbox Multilingual → XTTS-v2 · 5–25s). Não usa voz do catálogo...'
+        : statusMsg,
+      'warn',
+    );
     const btns = ['btnVsGenerate', 'btnVsSaveLib', 'btnVsSendNow'].map((id) => $(id)).filter(Boolean);
     btns.forEach((b) => { b.disabled = true; });
     try {

@@ -1,6 +1,6 @@
 {
   "name": "dispatch-api",
-  "version": "1.1.0",
+  "version": "3.2.1",
   "private": true,
   "type": "module",
   "description": "API propria de disparo com canal WhatsApp (QR)",

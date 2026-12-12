@@ -162,11 +162,12 @@ export const DEFAULT_VOICE_ENGINE_CONFIG = {
   customModel: 'chatterbox',
   elevenLabsKey: '',
   fishAudioKey: '',
-  defaultMicProfile: 'whatsapp_real',
+  defaultMicProfile: 'celular_limpo',
   defaultStyle: 'natural',
   defaultLang: 'auto',
   defaultDeliveryMode: 'audio_plus_links',
-  fallbackToNeural: true,
+  // NEVER silently swap a cloned voice for a stock Edge voice — that was the "voz errada" bug
+  fallbackToNeural: false,
 };
 
 const CHATTERBOX_SPACES = [
@@ -397,15 +398,15 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
     const outFile = path.join(tmp, 'ref.wav');
     fs.writeFileSync(inFile, inputBuffer);
 
-    // Strip edge silence gently without dynaudnorm pumping so voice cloner captures clean timbre
+    // Keep as much natural timbre as possible for zero-shot cloning (30s window)
     const filter = [
-      'highpass=f=75',
-      'lowpass=f=11500',
-      'silenceremove=start_periods=1:start_duration=0.10:start_threshold=-48dB:detection=peak',
+      'highpass=f=70',
+      'lowpass=f=12000',
+      'silenceremove=start_periods=1:start_duration=0.08:start_threshold=-50dB:detection=peak',
       'areverse',
-      'silenceremove=start_periods=1:start_duration=0.10:start_threshold=-48dB:detection=peak',
+      'silenceremove=start_periods=1:start_duration=0.08:start_threshold=-50dB:detection=peak',
       'areverse',
-      'loudnorm=I=-18:TP=-2.0:LRA=11',
+      'loudnorm=I=-19:TP=-2.5:LRA=12',
     ].join(',');
 
     let stderr = '';
@@ -413,13 +414,13 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
     try {
       const res = await runFfmpeg([
         '-y', '-i', inFile,
-        '-t', '22',
+        '-t', '30',
         '-af', filter,
         '-ac', '1',
         '-ar', '24000',
         '-c:a', 'pcm_s16le',
         outFile,
-      ], 30000);
+      ], 35000);
       stderr = res.stderr || '';
       const trimmedSize = fs.existsSync(outFile) ? fs.statSync(outFile).size : 0;
       if (trimmedSize < 48044) needFallback = true; // <1s left after silence trim (quiet mic)
@@ -431,20 +432,20 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
       // Fallback without silenceremove so quiet mic recordings are preserved cleanly
       const res2 = await runFfmpeg([
         '-y', '-i', inFile,
-        '-t', '22',
-        '-af', 'highpass=f=75,lowpass=f=11500,loudnorm=I=-18:TP=-2.0:LRA=11',
+        '-t', '30',
+        '-af', 'highpass=f=70,lowpass=f=12000,loudnorm=I=-19:TP=-2.5:LRA=12',
         '-ac', '1',
         '-ar', '24000',
         '-c:a', 'pcm_s16le',
         outFile,
-      ], 30000);
+      ], 35000);
       stderr = res2.stderr || '';
     }
 
     const wavBuffer = fs.readFileSync(outFile);
     const pcmLen = Math.max(0, wavBuffer.length - 44);
     const durationSec = Math.max(1, Math.round(pcmLen / (24000 * 2) * 10) / 10) || Math.round(parseDurationFromFfmpegStderr(stderr));
-    const quality = durationSec >= 10 ? 'otima' : durationSec >= 5 ? 'boa' : 'curta';
+    const quality = durationSec >= 12 ? 'otima' : durationSec >= 6 ? 'boa' : 'curta';
     return {
       wavBuffer,
       durationSec,
@@ -1067,48 +1068,65 @@ async function synthesizeWithXttsSpaces({
   text,
   langMeta,
   refWavBuffer,
+  refHash = '',
   publicBaseUrl = '',
   speed = 1.0,
 }) {
-  if (!publicBaseUrl || !/^https?:\/\//i.test(publicBaseUrl)) {
-    return { ok: false, error: 'URL pública do painel indisponível para XTTS-v2.' };
-  }
   const xttsLang = langMeta?.xtts || 'Portuguese';
-  const clampedSpeed = Math.max(0.85, Math.min(1.20, Number(speed) || 1.0));
-  const token = registerTempVoiceRef(refWavBuffer, 150_000);
-  const refUrl = `${publicBaseUrl.replace(/\/+$/, '')}/v1/voices/temp-ref/${token}.wav`;
+  const clampedSpeed = Math.max(0.85, Math.min(1.15, Number(speed) || 1.0));
+  const hash = refHash || crypto.createHash('sha256').update(refWavBuffer).digest('hex').slice(0, 20);
+
+  // Prefer Gradio-local upload so HF never has to fetch our panel URL (that was causing stock demo voices).
+  // Keep panel temp-ref URL only as a last-resort mirror for spaces that reject uploaded paths.
+  let panelToken = '';
+  let panelRefUrl = '';
+  if (publicBaseUrl && /^https?:\/\//i.test(publicBaseUrl)) {
+    panelToken = registerTempVoiceRef(refWavBuffer, 180_000);
+    panelRefUrl = `${publicBaseUrl.replace(/\/+$/, '')}/v1/voices/temp-ref/${panelToken}.wav`;
+  }
 
   let lastError = '';
   try {
     for (const space of XTTS_CPU_SPACES) {
       try {
+        let refUrl = '';
+        try {
+          const uploadedPath = await uploadToGradioSpace(space, refWavBuffer, hash, '');
+          refUrl = `${space.baseUrl}/gradio_api/file=${uploadedPath}`;
+        } catch (upErr) {
+          if (!panelRefUrl) throw upErr;
+          refUrl = panelRefUrl;
+          lastError = `${space.id}: upload local falhou (${upErr.message}); tentando URL do painel`;
+        }
+
+        // Pass empty example name so the space MUST use our reference URL (never audio_1.wav demo)
         const payload = [
-          text.slice(0, 480),
+          text.slice(0, 420),
           refUrl,
-          null,
+          '',                      // example_audio_name — force empty, use ONLY our clone sample
           xttsLang,
-          0.72,                  // temperature
-          clampedSpeed,          // speed
-          true,                  // do_sample
-          5,                     // repetition_penalty
-          1,                     // length_penalty
-          24,                    // gpt_cond_len
-          50,                    // top_k
-          0.85,                  // top_p
-          true,                  // remove_silence_enabled
-          -45,                   // silence_threshold
-          300,                   // min_silence_len
-          100,                   // keep_silence
+          0.62,                    // temperature (lower = more stable clone timbre)
+          clampedSpeed,            // speed
+          true,                    // do_sample
+          4.5,                     // repetition_penalty
+          1,                       // length_penalty
+          45,                      // gpt_cond_len (higher = stronger speaker conditioning)
+          40,                      // top_k
+          0.80,                    // top_p
+          true,                    // remove_silence_enabled
+          -45,                     // silence_threshold
+          300,                     // min_silence_len
+          100,                     // keep_silence
           'Native XTTS splitting',
-          225,                   // max_chars_per_segment
-          false,                 // enable_preprocessing
+          200,                     // max_chars_per_segment
+          false,                   // enable_preprocessing
         ];
-        const parsed = await runGradioQueueTask(space.baseUrl, 'voice_clone_synthesis', payload, { timeoutMs: 55000 });
+        const parsed = await runGradioQueueTask(space.baseUrl, 'voice_clone_synthesis', payload, { timeoutMs: 70000 });
         if (!parsed.ok) {
           throw new Error(parsed.error);
         }
         const audioUrl = parsed.file.url || `${space.baseUrl}/gradio_api/file=${parsed.file.path}`;
-        const dlRes = await fetch(audioUrl, { signal: AbortSignal.timeout(25000) });
+        const dlRes = await fetch(audioUrl, { signal: AbortSignal.timeout(30000) });
         if (!dlRes.ok) throw new Error(`Download XTTS HTTP ${dlRes.status}`);
         const buf = Buffer.from(await dlRes.arrayBuffer());
         if (buf.length < 1024) throw new Error('XTTS retornou áudio vazio.');
@@ -1125,7 +1143,7 @@ async function synthesizeWithXttsSpaces({
     }
     return { ok: false, error: lastError || 'Espelhos XTTS-v2 ocupados no momento.' };
   } finally {
-    releaseTempVoiceRef(token);
+    if (panelToken) releaseTempVoiceRef(panelToken);
   }
 }
 
@@ -1363,13 +1381,15 @@ export async function synthesizeVoiceMessage({
   const workingText = spokenWithoutUrls || rawInput;
   const langMeta = resolveLangMeta(targetLang, workingText);
   const styleMeta = VOICE_STYLES[style] || VOICE_STYLES.natural;
-  const effMic = MIC_PROFILES[micProfile] ? micProfile : (engineConfig?.defaultMicProfile || 'whatsapp_real');
+  const isCloned = Boolean(voiceProfile && voiceProfile.id);
+  // Cloned voices keep timbre better with a gentler mic curve; stock presets can stay "WhatsApp Real"
+  const requestedMic = MIC_PROFILES[micProfile] ? micProfile : (engineConfig?.defaultMicProfile || 'celular_limpo');
+  const effMic = isCloned && requestedMic === 'whatsapp_real' ? 'celular_limpo' : requestedMic;
   const effSpeed = Math.max(0.80, Math.min(1.25, Number(speed || styleMeta.tempo || 1.0)));
   const effPitch = Math.max(-4, Math.min(4, Number(pitchSemitones ?? 0)));
   const effExag = exaggeration !== null && exaggeration !== undefined && exaggeration !== ''
     ? Math.max(0.15, Math.min(1.2, Number(exaggeration)))
     : styleMeta.exaggeration;
-  const isCloned = Boolean(voiceProfile && voiceProfile.id);
 
   // Companion text logic (keeps links out of spoken audio and delivers them cleanly right after PTT!)
   let companionText = '';
@@ -1404,7 +1424,7 @@ export async function synthesizeVoiceMessage({
   const cacheHash = crypto
     .createHash('sha256')
     .update(JSON.stringify({
-      v: 2,
+      v: 3, // bump: clone-first chain + no silent Edge fallback + gentler mic
       refFingerprint,
       spokenScript,
       lang: langMeta.id,
@@ -1414,6 +1434,7 @@ export async function synthesizeVoiceMessage({
       pitch: effPitch,
       exag: effExag,
       mode: engineConfig?.engineMode || 'auto_opensource',
+      cloned: isCloned,
     }))
     .digest('hex')
     .slice(0, 28);
@@ -1496,17 +1517,18 @@ export async function synthesizeVoiceMessage({
       }
     }
 
-    // 4) Chatterbox Multilingual ZeroGPU (V3 -> V2) — try immediately if HF token set, or once in auto mode
+    // 4) Chatterbox Multilingual FIRST (direct Gradio upload = real clone timbre in PT/ES/EN/…)
+    //    Always try in auto / chatterbox modes — with or without HF token.
     const hfToken = String(engineConfig?.hfToken || '').trim();
-    if (!synth && mode !== 'edge_neural' && mode !== 'xtts_free' && (mode === 'chatterbox_hf' || hfToken)) {
+    if (!synth && mode !== 'edge_neural' && mode !== 'xtts_free' && (mode === 'auto_opensource' || mode === 'chatterbox_hf' || mode === 'self_hosted')) {
       const cb = await synthesizeWithChatterbox({
         text: spokenScript,
         langMeta,
         refWavBuffer,
         refHash,
-        exaggeration: effExag,
-        temperature: styleMeta.temperature,
-        cfgWeight: styleMeta.cfgWeight,
+        exaggeration: Math.min(0.75, Math.max(0.25, effExag)),
+        temperature: Math.min(0.75, Number(styleMeta.temperature || 0.7)),
+        cfgWeight: Math.max(0.35, Number(styleMeta.cfgWeight || 0.5)),
         hfToken,
       });
       if (cb.ok) {
@@ -1516,12 +1538,13 @@ export async function synthesizeVoiceMessage({
       }
     }
 
-    // 5) Free Zero-Quota Cross-Lingual Coqui XTTS-v2 Mirrors (works without HF token & preserves cloned voice in 17 languages!)
+    // 5) Free Cross-Lingual Coqui XTTS-v2 (Gradio upload of OUR sample — never demo audio_1.wav)
     if (!synth && (mode === 'auto_opensource' || mode === 'xtts_free' || mode === 'chatterbox_hf')) {
       const xtts = await synthesizeWithXttsSpaces({
         text: spokenScript,
         langMeta,
         refWavBuffer,
+        refHash,
         publicBaseUrl,
         speed: effSpeed,
       });
@@ -1532,31 +1555,12 @@ export async function synthesizeVoiceMessage({
       }
     }
 
-    // 6) Last-resort anonymous Chatterbox attempt if XTTS mirrors failed and no HF token was set
-    if (!synth && mode === 'auto_opensource' && !hfToken) {
-      const cbAnon = await synthesizeWithChatterbox({
-        text: spokenScript,
-        langMeta,
-        refWavBuffer,
-        refHash,
-        exaggeration: effExag,
-        temperature: styleMeta.temperature,
-        cfgWeight: styleMeta.cfgWeight,
-        hfToken: '',
-      });
-      if (cbAnon.ok) {
-        synth = cbAnon;
-      } else {
-        cloneErrors.push(`Chatterbox anônimo: ${cbAnon.error}`);
-      }
-    }
-
     fallbackNote = cloneErrors.join(' · ');
 
-    // Strict clone protection: NEVER silently swap to a stock Edge voice unless allowNeuralFallback is explicitly true!
+    // Strict clone protection: NEVER silently swap to a stock Edge voice unless allowNeuralFallback / fallbackToNeural is ON
     const canFallback = allowNeuralFallback !== undefined
       ? Boolean(allowNeuralFallback)
-      : (engineConfig?.fallbackToNeural !== false);
+      : Boolean(engineConfig?.fallbackToNeural);
 
     if (!synth) {
       if (!canFallback) {
