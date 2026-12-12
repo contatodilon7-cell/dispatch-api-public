@@ -1834,7 +1834,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.3.2',
+    version: '3.3.3',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2263,6 +2263,35 @@ app.post('/v1/auth/change-password', requireAuth, (req, res) => {
     suppressExternalAlert: true,
   });
   return res.json({ ok: true, message: 'Senha atualizada com sucesso.' });
+});
+
+app.post('/v1/auth/claim-login', requireAuth, (req, res) => {
+  if (req.ctx.impersonating?.active) {
+    return res.status(403).json({ ok: false, error: 'Saia do modo suporte antes de gravar o acesso do cliente.' });
+  }
+  if (req.ctx.user.role !== 'client' || req.ctx.user.id === 'api') {
+    return res.status(403).json({ ok: false, error: 'Esta conta já tem acesso próprio.' });
+  }
+  const email = String(req.body?.email || '').trim();
+  const password = String(req.body?.password || '');
+  try {
+    const user = store.claimUserLogin(req.ctx.user.id, email, password);
+    sec.recordEvent(req, {
+      category: 'auth_ok',
+      severity: 'info',
+      ruleId: 'LOGIN_CLAIMED',
+      score: 0,
+      workspaceId: req.ctx.workspace.id,
+      userEmail: user.email,
+      payloadSnippet: 'Cliente gravou e-mail e senha depois da chave',
+      actionTaken: 'logged',
+      acknowledged: true,
+      suppressExternalAlert: true,
+    });
+    return res.json({ ok: true, user });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Não foi possível gravar o acesso.' });
+  }
 });
 
 app.post('/v1/workspace/rotate-api-key', requireAuth, (req, res) => {

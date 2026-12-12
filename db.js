@@ -107,6 +107,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       password_hash TEXT NOT NULL,
       active INTEGER NOT NULL DEFAULT 1,
       last_login_at TEXT NOT NULL DEFAULT '',
+      login_claimed INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
 
@@ -551,6 +552,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     addColIfMissing('users', 'totp_secret', "totp_secret TEXT NOT NULL DEFAULT ''");
     addColIfMissing('users', 'totp_enabled', 'totp_enabled INTEGER NOT NULL DEFAULT 0');
     addColIfMissing('users', 'totp_backup_codes_json', "totp_backup_codes_json TEXT NOT NULL DEFAULT '[]'");
+    addColIfMissing('users', 'login_claimed', 'login_claimed INTEGER NOT NULL DEFAULT 0');
 
     addColIfMissing('channels', 'daily_limit', 'daily_limit INTEGER NOT NULL DEFAULT 0');
     addColIfMissing('channels', 'consecutive_fails', 'consecutive_fails INTEGER NOT NULL DEFAULT 0');
@@ -750,6 +752,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       platformSet('legacy_migrated_v2', { at: now });
     }
 
+    db.prepare("UPDATE users SET login_claimed = 1 WHERE role = 'admin'").run();
+
     // Purge expired sessions on boot
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
 
@@ -866,7 +870,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         s.token_hash, s.expires_at, s.last_seen_at, s.ip AS session_ip,
         s.initial_ip, s.initial_country, s.initial_asn, s.ua_family, s.impersonate_workspace_id,
         s.device_label, s.auth_method,
-        u.id AS user_id, u.email, u.name AS user_name, u.role, u.active AS user_active, u.totp_enabled,
+        u.id AS user_id, u.email, u.name AS user_name, u.role, u.active AS user_active, u.totp_enabled, u.login_claimed,
         w.*
       FROM sessions s
       JOIN users u ON u.id = s.user_id
@@ -930,6 +934,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         name: row.user_name,
         role: row.role,
         totpEnabled: Boolean(row.totp_enabled),
+        loginClaimed: Boolean(row.login_claimed),
+        needsLoginSetup: row.role === 'client'
+          && !Number(row.login_claimed)
+          && String(row.auth_method || '').startsWith('apikey'),
         workspaceId: activeWs.id,
         realWorkspaceId: baseWs.id,
       },
@@ -1026,12 +1034,12 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const planCheck = checkWorkspacePlanStatus(ws);
     if (!planCheck.active) return null;
     const owner = db
-      .prepare('SELECT id, email, name, role, totp_enabled FROM users WHERE workspace_id = ? AND active = 1 ORDER BY role ASC, created_at ASC LIMIT 1')
+      .prepare('SELECT id, email, name, role, totp_enabled, login_claimed FROM users WHERE workspace_id = ? AND active = 1 ORDER BY role ASC, created_at ASC LIMIT 1')
       .get(ws.id);
     return {
       authType: 'apikey',
       user: owner
-        ? { id: owner.id, email: owner.email, name: owner.name, role: owner.role, totpEnabled: Boolean(owner.totp_enabled), workspaceId: ws.id, realWorkspaceId: ws.id }
+        ? { id: owner.id, email: owner.email, name: owner.name, role: owner.role, totpEnabled: Boolean(owner.totp_enabled), loginClaimed: Boolean(owner.login_claimed), workspaceId: ws.id, realWorkspaceId: ws.id }
         : { id: 'api', email: 'api@key', name: ws.name, role: ws.id === ADMIN_WORKSPACE_ID ? 'admin' : 'client', totpEnabled: false, workspaceId: ws.id, realWorkspaceId: ws.id },
       workspace: ws,
     };
@@ -1094,6 +1102,23 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   function updateUserPassword(userId, newPassword) {
     const hash = hashPassword(newPassword);
     db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
+  }
+
+  function claimUserLogin(userId, email, password) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanPass = String(password || '');
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Informe um e-mail válido.');
+    }
+    if (cleanPass.length < 6) throw new Error('A senha precisa ter ao menos 6 caracteres.');
+    const user = getUserById(userId);
+    if (!user || !user.active) throw new Error('Conta não encontrada.');
+    if (user.role !== 'client') throw new Error('Esta conta já tem acesso próprio.');
+    const other = getUserByEmail(cleanEmail);
+    if (other && other.id !== user.id) throw new Error('Este e-mail já está em outra conta.');
+    db.prepare('UPDATE users SET email = ?, password_hash = ?, login_claimed = 1 WHERE id = ?')
+      .run(cleanEmail, hashPassword(cleanPass), user.id);
+    return { id: user.id, email: cleanEmail, name: user.name, role: user.role };
   }
 
   function rotateWorkspaceApiKey(workspaceId) {
@@ -3922,6 +3947,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getUserByEmail,
     getUserById,
     updateUserPassword,
+    claimUserLogin,
     setUserTotpSecret,
     enableUserTotp,
     disableUserTotp,

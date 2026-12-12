@@ -83,6 +83,7 @@
     if ($('tab-seguranca')) $('tab-seguranca').classList.add('is-hidden');
     if ($('view-seguranca')) $('view-seguranca').classList.add('is-admin-hidden');
     $('accountModal')?.classList.remove('open');
+    $('claimLoginModal')?.classList.remove('open');
     syncWebKeyLoginPolicy(authState.allowWebKeyLogin);
   }
 
@@ -147,6 +148,8 @@
       isAdmin ? loadMasterAiConfig() : Promise.resolve(),
       isAdmin ? loadSecurityAll() : Promise.resolve(),
     ]);
+
+    maybeOpenClaimLogin(meData);
 
     if (secPollTimer) clearInterval(secPollTimer);
     if (isAdmin) {
@@ -276,7 +279,7 @@
       if ($('loginTotpCode')) $('loginTotpCode').value = '';
       const me = await apiFetch('/v1/auth/me');
       if (me.data?.authenticated) await handleLoggedIn(me.data);
-      toast('Acesso liberado.', 'ok');
+      if (!me.data?.user?.needsLoginSetup) toast('Acesso liberado.', 'ok');
     } catch {
       setSt($('loginStatus'), 'Erro de rede.', 'err');
     } finally {
@@ -325,6 +328,63 @@
     if ($('btn2faDisable')) $('btn2faDisable').style.display = on ? '' : 'none';
     if ($('acc2faSetupArea')) $('acc2faSetupArea').style.display = 'none';
   }
+
+  function maybeOpenClaimLogin(meData) {
+    const need = Boolean(meData?.user?.needsLoginSetup) && !meData?.impersonating?.active;
+    if (!need) {
+      $('claimLoginModal')?.classList.remove('open');
+      return;
+    }
+    setSt($('claimLoginStatus'), '', '');
+    $('claimLoginModal')?.classList.add('open');
+    $('claimEmail')?.focus();
+  }
+
+  $('claimLoginForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = ($('claimEmail')?.value || '').trim();
+    const password = $('claimPassword')?.value || '';
+    const password2 = $('claimPassword2')?.value || '';
+    if (!email || !password) {
+      setSt($('claimLoginStatus'), 'Preencha e-mail e senha.', 'err');
+      return;
+    }
+    if (password.length < 6) {
+      setSt($('claimLoginStatus'), 'A senha precisa ter ao menos 6 caracteres.', 'err');
+      return;
+    }
+    if (password !== password2) {
+      setSt($('claimLoginStatus'), 'As senhas não batem.', 'err');
+      return;
+    }
+    const btn = $('btnClaimLogin');
+    if (btn) btn.disabled = true;
+    setSt($('claimLoginStatus'), 'Salvando...', 'warn');
+    try {
+      const { res, data } = await apiFetch('/v1/auth/claim-login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      if (!res.ok || !data.ok) {
+        setSt($('claimLoginStatus'), data.error || 'Não foi possível gravar.', 'err');
+        return;
+      }
+      if ($('claimPassword')) $('claimPassword').value = '';
+      if ($('claimPassword2')) $('claimPassword2').value = '';
+      $('claimLoginModal')?.classList.remove('open');
+      if (authState.user) {
+        authState.user.email = data.user?.email || email;
+        authState.user.needsLoginSetup = false;
+        authState.user.loginClaimed = true;
+      }
+      fillAccountModal();
+      toast('Acesso gravado. Da próxima vez entre com e-mail e senha.', 'ok');
+    } catch {
+      setSt($('claimLoginStatus'), 'Sem conexão com o servidor.', 'err');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
 
   function openAccountModal() {
     fillAccountModal();

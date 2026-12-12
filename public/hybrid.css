@@ -1161,6 +1161,7 @@ body.auth-locked .auth-overlay { display: flex; }
   backdrop-filter: blur(8px);
 }
 .modal-backdrop.open { display: flex; }
+.modal-backdrop.is-front { z-index: 160; }
 .modal-box {
   width: 100%;
   max-width: 440px;
