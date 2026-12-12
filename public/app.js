@@ -1072,6 +1072,8 @@
     chkFootMeta.textContent = allLogs.length
       ? `taxa OK ${rate}% · ${allLogs.length} log(s)`
       : (busy ? 'processando...' : 'pronto · 0 registros');
+    const btnChkClear = $('btnChkClear');
+    if (btnChkClear) btnChkClear.style.display = allLogs.length ? '' : 'none';
 
     if (!visible.length) {
       const emptyMsg =
@@ -1153,6 +1155,14 @@
     });
 
     rastroSummary.textContent = `${filtered.length} de ${allLogs.length}`;
+    const btnClearLogs = $('btnClearLogs');
+    const rastroFootNote = $('rastroFootNote');
+    if (btnClearLogs) btnClearLogs.disabled = allLogs.length === 0;
+    if (rastroFootNote) {
+      rastroFootNote.textContent = allLogs.length
+        ? `${allLogs.length} registro(s) no histórico`
+        : 'Nenhum registro salvo';
+    }
 
     if (!filtered.length) {
       logsBody.innerHTML = '<tr><td colspan="4" style="color:var(--ink-3)">Nenhum registro encontrado para este filtro.</td></tr>';
@@ -1400,6 +1410,82 @@
   $('btnWa').addEventListener('click', refreshWa);
   $('btnRefresh').addEventListener('click', refreshCampaign);
   $('btnLogs').addEventListener('click', loadLogs);
+
+  let clearLogsArmed = false;
+  let clearLogsTimer = null;
+  let chkClearArmed = false;
+  let chkClearTimer = null;
+
+  function resetClearConfirmUI() {
+    clearLogsArmed = false;
+    chkClearArmed = false;
+    clearTimeout(clearLogsTimer);
+    clearTimeout(chkClearTimer);
+    const b1 = $('btnClearLogs');
+    if (b1) {
+      b1.textContent = 'Limpar histórico';
+      b1.classList.remove('is-armed');
+    }
+    const b2 = $('btnChkClear');
+    if (b2) b2.textContent = 'Limpar';
+  }
+
+  async function executeClearLogs() {
+    if (!getKey()) {
+      keyGate.classList.add('open');
+      quickToken.focus();
+      showToast('Informe a API Key para limpar o histórico.', 'err');
+      return;
+    }
+    resetClearConfirmUI();
+    const b1 = $('btnClearLogs');
+    if (b1) b1.disabled = true;
+    try {
+      let r = await fetch('/v1/logs', { method: 'DELETE', headers: tokenHeaders() });
+      if (r.status === 405 || r.status === 404) {
+        r = await fetch('/v1/logs/clear', { method: 'POST', headers: tokenHeaders() });
+      }
+      const data = await r.json().catch(() => ({}));
+      if (r.ok && data.ok) {
+        allLogs = [];
+        renderLogs();
+        showToast('Histórico limpo.', 'ok');
+      } else {
+        showToast(data.error || 'Falha ao limpar histórico.', 'err');
+        if (b1) b1.disabled = allLogs.length === 0;
+      }
+    } catch {
+      showToast('Erro de rede ao limpar histórico.', 'err');
+      if (b1) b1.disabled = allLogs.length === 0;
+    }
+  }
+
+  $('btnClearLogs')?.addEventListener('click', async () => {
+    const btn = $('btnClearLogs');
+    if (!allLogs.length) return;
+    if (!clearLogsArmed) {
+      clearLogsArmed = true;
+      btn.textContent = 'Confirmar limpeza?';
+      btn.classList.add('is-armed');
+      clearTimeout(clearLogsTimer);
+      clearLogsTimer = setTimeout(resetClearConfirmUI, 4000);
+      return;
+    }
+    await executeClearLogs();
+  });
+
+  $('btnChkClear')?.addEventListener('click', async () => {
+    const btn = $('btnChkClear');
+    if (!allLogs.length) return;
+    if (!chkClearArmed) {
+      chkClearArmed = true;
+      btn.textContent = 'Confirmar?';
+      clearTimeout(chkClearTimer);
+      chkClearTimer = setTimeout(resetClearConfirmUI, 4000);
+      return;
+    }
+    await executeClearLogs();
+  });
 
   const origin = location.origin;
   $('apiUrlSend').textContent = `POST ${origin}/v1/messages`;
