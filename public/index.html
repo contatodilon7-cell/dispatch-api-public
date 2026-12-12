@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Dispatch — Painel</title>
+  <title>Dispatch · J</title>
   <meta name="theme-color" content="#09090b" />
   <style>
     :root {
@@ -292,67 +292,67 @@
           </svg>
         </div>
         <div>
-          <h1>Dispatch</h1>
-          <p class="sub">chave · intervalo ≥ 60s · watchdog</p>
+          <h1>Dispatch <span style="color:var(--accent);font-weight:700">J</span></h1>
+          <p class="sub">ordem e progresso · intervalo ≥ 60s</p>
         </div>
       </div>
-      <div id="livePill" class="live warn"><span class="dot"></span><span id="liveText">checando…</span></div>
+      <div id="livePill" class="live warn"><span class="dot"></span><span id="liveText">lendo…</span></div>
     </div>
   </header>
 
   <div class="wrap">
-    <div id="banner" class="banner warn">Checando saude do sistema...</div>
+    <div id="banner" class="banner warn">Lendo o pulso do sistema...</div>
 
     <div class="layout">
       <div class="card span-2">
         <div class="card-head">
-          <h2><span class="step mute">🔑</span> Acesso</h2>
+          <h2><span class="step mute">J</span> Chave</h2>
         </div>
         <label for="token">API Key</label>
-        <input id="token" type="password" placeholder="cole a chave do arquivo KEY.txt" autocomplete="off" />
-        <p class="hint">Salva só neste navegador. Sem ela o painel não dispara.</p>
+        <input id="token" type="password" placeholder="cole a chave — KEY.txt" autocomplete="off" />
+        <p class="hint">Fica neste browser. Sem chave, sem disparo.</p>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <h2><span class="step">0</span> WhatsApp</h2>
+          <h2><span class="step">0</span> Canal</h2>
         </div>
-        <div id="waLine" class="warn">Checando canal...</div>
+        <div id="waLine" class="warn">Lendo o canal...</div>
         <div id="qrBox" class="qr-well">
           <p class="hint" style="margin-top:0">WhatsApp → Aparelhos conectados → Conectar um aparelho</p>
           <img id="qrImg" alt="QR WhatsApp" />
         </div>
         <div class="row" style="margin-top:12px">
           <button id="btnWa" class="secondary" type="button">Atualizar</button>
-          <button id="btnLogout" class="danger" type="button">Desconectar</button>
+          <button id="btnLogout" class="danger" type="button">Cortar sessão</button>
         </div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <h2><span class="step blue">1</span> Disparo único</h2>
+          <h2><span class="step blue">1</span> Um tiro</h2>
         </div>
-        <label for="phone">Telefone (DDI+DDD — outro número)</label>
+        <label for="phone">Destino (DDI+DDD — outro número)</label>
         <input id="phone" type="tel" placeholder="5511999999999" />
-        <label for="message">Mensagem</label>
-        <textarea id="message" placeholder="Mensagem de teste..."></textarea>
+        <label for="message">Texto</label>
+        <textarea id="message" placeholder="escreve e manda..."></textarea>
         <div class="row">
-          <button id="btnSend" type="button">Disparar agora</button>
+          <button id="btnSend" type="button">Disparar</button>
           <span id="status"></span>
         </div>
       </div>
 
       <div class="card span-2">
         <div class="card-head">
-          <h2><span class="step">2</span> Automático</h2>
+          <h2><span class="step">2</span> Fila</h2>
         </div>
-        <label for="phones">Lista de telefones (um por linha)</label>
+        <label for="phones">Lista (um por linha)</label>
         <textarea id="phones" style="min-height:110px" placeholder="5511...&#10;5521..."></textarea>
-        <label for="campMessage">Mensagem</label>
-        <textarea id="campMessage" placeholder="Se vazio, usa a mensagem do disparo único"></textarea>
+        <label for="campMessage">Texto</label>
+        <textarea id="campMessage" placeholder="vazio = usa o texto do tiro único"></textarea>
         <div class="grid2">
           <div>
-            <label for="interval">Intervalo (mínimo 60s)</label>
+            <label for="interval">Ritmo (mínimo 60s)</label>
             <input id="interval" type="number" min="60" value="60" />
           </div>
           <div>
@@ -363,28 +363,28 @@
             </select>
           </div>
         </div>
-        <p class="hint">O servidor recusa intervalo menor que 60 segundos.</p>
+        <p class="hint">Abaixo de 60s o servidor corta. Ordem e progresso.</p>
         <div class="row">
-          <button id="btnStart" type="button">Iniciar automático</button>
+          <button id="btnStart" type="button">Abrir fila</button>
           <button id="btnStop" class="danger" type="button">Parar</button>
-          <button id="btnRefresh" class="secondary" type="button">Atualizar status</button>
+          <button id="btnRefresh" class="secondary" type="button">Status</button>
         </div>
         <div class="bar"><i id="prog"></i></div>
-        <div id="campStatus" class="warn">Nenhuma campanha rodando.</div>
+        <div id="campStatus" class="warn">Fila quieta.</div>
       </div>
 
       <div class="card span-2">
         <div class="card-head">
-          <h2><span class="step mute">☰</span> Últimos disparos</h2>
+          <h2><span class="step mute">≡</span> Rastro</h2>
           <button id="btnLogs" class="secondary" type="button">Atualizar</button>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Quando</th><th>Telefone</th><th>Modo</th><th>Status</th><th>Mensagem</th></tr>
+              <tr><th>Quando</th><th>Destino</th><th>Modo</th><th>Status</th><th>Texto</th></tr>
             </thead>
             <tbody id="logsBody">
-              <tr><td colspan="5" style="color:var(--faint)">Nenhum envio ainda.</td></tr>
+              <tr><td colspan="5" style="color:var(--faint)">Nada no rastro ainda.</td></tr>
             </tbody>
           </table>
         </div>
@@ -392,8 +392,8 @@
     </div>
 
     <div class="foot">
-      <span>Dispatch API · painel local</span>
-      <span>protegido por X-Api-Key</span>
+      <span>Dispatch · J</span>
+      <span>ordem e progresso</span>
     </div>
   </div>
 
@@ -443,9 +443,9 @@
       banner.className = 'banner ' + (kind || 'warn');
       livePill.className = 'live ' + (kind || 'warn');
       liveText.textContent =
-        kind === 'ok' ? 'online' :
-        kind === 'err' ? 'offline' :
-        kind === 'warn' ? 'atenção' : 'checando…';
+        kind === 'ok' ? 'no ar' :
+        kind === 'err' ? 'caiu' :
+        kind === 'warn' ? 'espera' : 'lendo…';
     }
 
     async function refreshHealth() {
@@ -453,27 +453,27 @@
         const r = await fetch('/health');
         const data = await r.json();
         if (!r.ok) {
-          setBanner('API respondeu com erro. Tente atualizar a pagina.', 'err');
+          setBanner('Pulso ruim. Atualiza a página.', 'err');
           return data;
         }
         const wa = data.whatsapp || {};
         if (wa.ready) {
-          setBanner('Sistema ok · API no ar · WhatsApp conectado', 'ok');
+          setBanner('Ordem e progresso · Dispatch no ar · canal ligado', 'ok');
         } else if (wa.hasQr || wa.status === 'qr') {
-          setBanner('API no ar, mas WhatsApp precisa do QR. Escaneie abaixo.', 'warn');
+          setBanner('Dispatch no ar · falta o QR. Escaneia abaixo.', 'warn');
         } else {
-          setBanner('API no ar, WhatsApp offline (' + (wa.status || '?') + '). Reconecte.', 'err');
+          setBanner('Dispatch no ar · canal offline (' + (wa.status || '?') + '). Reconecta.', 'err');
         }
         return data;
       } catch {
-        setBanner('Sem contato com a API (link/tunel/servidor caiu). Avise pra subir de novo.', 'err');
+        setBanner('Sem pulso. Link ou servidor caiu — sobe de novo.', 'err');
         return null;
       }
     }
 
     async function refreshWa() {
       if (!tokenInput.value.trim()) {
-        setStatus(waLine, 'Cole a API Key primeiro', 'warn');
+        setStatus(waLine, 'Primeiro a chave', 'warn');
         qrBox.style.display = 'none';
         return;
       }
@@ -481,23 +481,23 @@
         const r = await fetch('/v1/whatsapp/status', { headers: tokenHeaders() });
         const data = await r.json();
         if (!r.ok) {
-          setStatus(waLine, data.error || 'Erro no status WhatsApp', 'err');
+          setStatus(waLine, data.error || 'Canal sem resposta', 'err');
           qrBox.style.display = 'none';
           return;
         }
         if (data.ready) {
-          setStatus(waLine, 'WhatsApp conectado' + (data.me?.id ? (' · ' + data.me.id) : ''), 'ok');
+          setStatus(waLine, 'Canal ligado' + (data.me?.id ? (' · ' + data.me.id) : ''), 'ok');
           qrBox.style.display = 'none';
         } else if (data.qrDataUrl) {
-          setStatus(waLine, 'Escaneie o QR com o WhatsApp do celular', 'warn');
+          setStatus(waLine, 'QR na mesa — escaneia no celular', 'warn');
           qrImg.src = data.qrDataUrl;
           qrBox.style.display = 'block';
         } else {
-          setStatus(waLine, 'Status: ' + (data.status || '...') + (data.lastError ? (' · ' + data.lastError) : ''), 'warn');
+          setStatus(waLine, 'Canal: ' + (data.status || '...') + (data.lastError ? (' · ' + data.lastError) : ''), 'warn');
           qrBox.style.display = 'none';
         }
       } catch {
-        setStatus(waLine, 'Sem conexao com a API', 'err');
+        setStatus(waLine, 'Sem pulso na API', 'err');
       }
     }
 
@@ -509,7 +509,7 @@
         if (!r.ok) { setStatus(statusEl, data.error || 'Erro ao ler logs', 'err'); return; }
         const items = data.items || [];
         if (!items.length) {
-          logsBody.innerHTML = '<tr><td colspan="5" style="color:var(--faint)">Nenhum envio ainda.</td></tr>';
+          logsBody.innerHTML = '<tr><td colspan="5" style="color:var(--faint)">Nada no rastro ainda.</td></tr>';
           return;
         }
         logsBody.innerHTML = items.map(i => `
@@ -532,17 +532,17 @@
       if (s.running) {
         setStatus(
           campStatus,
-          `Rodando: ${s.index}/${s.total} · ok ${s.sent} · falha ${s.failed} · intervalo ${fmtInterval(s.intervalSec)}` +
+          `Fila em marcha: ${s.index}/${s.total} · ok ${s.sent} · falha ${s.failed} · ritmo ${fmtInterval(s.intervalSec)}` +
             (s.lastPhone ? ` · ultimo ${s.lastPhone}` : '') +
             (s.lastError ? ` · erro: ${s.lastError}` : ''),
           'warn'
         );
       } else if (s.total > 0 && s.index >= s.total) {
-        setStatus(campStatus, `Finalizada: ${s.sent} ok, ${s.failed} falha de ${s.total}`, 'ok');
+        setStatus(campStatus, `Fila fechada: ${s.sent} ok, ${s.failed} falha de ${s.total}`, 'ok');
       } else if (s.total > 0 && s.index > 0) {
-        setStatus(campStatus, `Parada em ${s.index}/${s.total}`, 'warn');
+        setStatus(campStatus, `Fila parada em ${s.index}/${s.total}`, 'warn');
       } else {
-        setStatus(campStatus, 'Nenhuma campanha rodando.', '');
+        setStatus(campStatus, 'Fila quieta.', '');
       }
     }
 
@@ -576,11 +576,11 @@
     document.getElementById('btnSend').addEventListener('click', async () => {
       const phone = document.getElementById('phone').value.trim();
       const message = document.getElementById('message').value.trim();
-      if (!tokenInput.value.trim()) { setStatus(statusEl, 'Cole a API Key', 'err'); return; }
-      if (!phone || !message) { setStatus(statusEl, 'Preencha telefone e mensagem', 'err'); return; }
+      if (!tokenInput.value.trim()) { setStatus(statusEl, 'Falta a chave', 'err'); return; }
+      if (!phone || !message) { setStatus(statusEl, 'Destino e texto, os dois', 'err'); return; }
       const btn = document.getElementById('btnSend');
       btn.disabled = true;
-      setStatus(statusEl, 'Enviando...', '');
+      setStatus(statusEl, 'No caminho...', '');
       try {
         const r = await fetch('/v1/messages', {
           method: 'POST', headers: tokenHeaders(),
@@ -588,20 +588,20 @@
         });
         const data = await r.json();
         if (r.ok && data.ok) {
-          setStatus(statusEl, 'Enviado para ' + data.phone, 'ok');
+          setStatus(statusEl, 'Entregue · ' + data.phone, 'ok');
           await loadLogs();
         } else {
           setStatus(statusEl, data.error || ('Falha HTTP ' + r.status), 'err');
           await loadLogs();
         }
       } catch {
-        setStatus(statusEl, 'Erro de conexao com a API', 'err');
+        setStatus(statusEl, 'Sem pulso na API', 'err');
         await refreshHealth();
       } finally { btn.disabled = false; }
     });
 
     document.getElementById('btnStart').addEventListener('click', async () => {
-      if (!tokenInput.value.trim()) { setStatus(campStatus, 'Cole a API Key', 'err'); return; }
+      if (!tokenInput.value.trim()) { setStatus(campStatus, 'Falta a chave', 'err'); return; }
       const phones = document.getElementById('phones').value.trim();
       let message = document.getElementById('campMessage').value.trim();
       if (!message) message = document.getElementById('message').value.trim();
@@ -609,7 +609,7 @@
       if (interval < 60 && document.getElementById('unit').value === 'seconds') interval = 60;
       const unit = document.getElementById('unit').value;
       if (!phones || !message) {
-        setStatus(campStatus, 'Informe telefones e mensagem', 'err');
+        setStatus(campStatus, 'Lista e texto — ordem e progresso', 'err');
         return;
       }
       try {
@@ -619,7 +619,7 @@
         });
         const data = await r.json();
         if (!r.ok) {
-          setStatus(campStatus, data.error || 'Nao iniciou', 'err');
+          setStatus(campStatus, data.error || 'Fila não abriu', 'err');
           return;
         }
         renderCampaign(data);
