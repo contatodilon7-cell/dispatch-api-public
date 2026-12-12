@@ -264,7 +264,87 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     CREATE INDEX IF NOT EXISTS idx_wh_sched ON webhook_events(status, scheduled_for);
     CREATE INDEX IF NOT EXISTS idx_contacts_list ON contacts(workspace_id, list_id);
     CREATE INDEX IF NOT EXISTS idx_blacklist_ws ON blacklist(workspace_id, phone);
+
+    CREATE TABLE IF NOT EXISTS security_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      at TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'probe',
+      severity TEXT NOT NULL DEFAULT 'medium',
+      rule_id TEXT NOT NULL DEFAULT '',
+      score INTEGER NOT NULL DEFAULT 0,
+      ip TEXT NOT NULL DEFAULT '',
+      forwarded_for TEXT NOT NULL DEFAULT '',
+      method TEXT NOT NULL DEFAULT '',
+      path TEXT NOT NULL DEFAULT '',
+      user_agent TEXT NOT NULL DEFAULT '',
+      referer TEXT NOT NULL DEFAULT '',
+      accept_lang TEXT NOT NULL DEFAULT '',
+      country TEXT NOT NULL DEFAULT '',
+      region TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL DEFAULT '',
+      isp TEXT NOT NULL DEFAULT '',
+      asn TEXT NOT NULL DEFAULT '',
+      is_proxy INTEGER NOT NULL DEFAULT 0,
+      workspace_id TEXT NOT NULL DEFAULT '',
+      user_email TEXT NOT NULL DEFAULT '',
+      payload_snippet TEXT NOT NULL DEFAULT '',
+      headers_json TEXT NOT NULL DEFAULT '{}',
+      action_taken TEXT NOT NULL DEFAULT 'logged',
+      acknowledged INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS ip_bans (
+      ip TEXT PRIMARY KEY,
+      reason TEXT NOT NULL DEFAULT '',
+      rule_id TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'auto',
+      hits INTEGER NOT NULL DEFAULT 1,
+      score INTEGER NOT NULL DEFAULT 100,
+      expires_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      geo_summary TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS ip_whitelist (
+      ip TEXT PRIMARY KEY,
+      label TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ip_intel_cache (
+      ip TEXT PRIMARY KEY,
+      country TEXT NOT NULL DEFAULT '',
+      country_code TEXT NOT NULL DEFAULT '',
+      region TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL DEFAULT '',
+      isp TEXT NOT NULL DEFAULT '',
+      org TEXT NOT NULL DEFAULT '',
+      asn TEXT NOT NULL DEFAULT '',
+      is_proxy INTEGER NOT NULL DEFAULT 0,
+      fetched_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sec_events_at ON security_events(id DESC);
+    CREATE INDEX IF NOT EXISTS idx_sec_events_ip ON security_events(ip, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_sec_events_sev ON security_events(severity, acknowledged, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_sec_events_cat ON security_events(category, id DESC);
   `);
+
+  // Safe schema migrations for existing SQLite databases (preserves live sessions & data)
+  {
+    const sessionCols = new Set(db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name));
+    const addSessionCol = (col, ddl) => {
+      if (!sessionCols.has(col)) {
+        try { db.exec(`ALTER TABLE sessions ADD COLUMN ${ddl}`); } catch {}
+      }
+    };
+    addSessionCol('ip', "ip TEXT NOT NULL DEFAULT ''");
+    addSessionCol('user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
+    addSessionCol('device_label', "device_label TEXT NOT NULL DEFAULT ''");
+    addSessionCol('auth_method', "auth_method TEXT NOT NULL DEFAULT 'password'");
+    addSessionCol('last_seen_at', "last_seen_at TEXT NOT NULL DEFAULT ''");
+  }
 
   function kvGet(workspaceId, key) {
     const row = db
@@ -448,25 +528,37 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   const bootInfo = bootstrap();
 
   // ---- Auth & Sessions ----
-  function createSession(user) {
+  function createSession(user, meta = {}) {
     const rawToken = randomToken('sid_', 32);
     const tokenHash = sha256Hex(rawToken);
     const now = new Date();
+    const nowIso = now.toISOString();
     const expires = new Date(now.getTime() + 30 * 24 * 3600_000).toISOString();
     db.prepare(`
-      INSERT INTO sessions (token_hash, user_id, workspace_id, expires_at, created_at)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(tokenHash, user.id, user.workspace_id, expires, now.toISOString());
-    db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(now.toISOString(), user.id);
-    return { token: rawToken, expiresAt: expires };
+      INSERT INTO sessions (token_hash, user_id, workspace_id, expires_at, created_at, ip, user_agent, device_label, auth_method, last_seen_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      tokenHash,
+      user.id,
+      user.workspace_id,
+      expires,
+      nowIso,
+      String(meta.ip || '').slice(0, 64),
+      String(meta.userAgent || '').slice(0, 320),
+      String(meta.deviceLabel || '').slice(0, 80),
+      String(meta.authMethod || 'password').slice(0, 24),
+      nowIso
+    );
+    db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso, user.id);
+    return { token: rawToken, tokenHash, expiresAt: expires };
   }
 
-  function getSessionContext(rawToken) {
+  function getSessionContext(rawToken, clientIp = '') {
     if (!rawToken) return null;
     const tokenHash = sha256Hex(rawToken);
     const row = db.prepare(`
       SELECT
-        s.token_hash, s.expires_at,
+        s.token_hash, s.expires_at, s.last_seen_at, s.ip AS session_ip, s.device_label, s.auth_method,
         u.id AS user_id, u.email, u.name AS user_name, u.role, u.active AS user_active,
         w.*
       FROM sessions s
@@ -475,13 +567,27 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       WHERE s.token_hash = ?
     `).get(tokenHash);
     if (!row) return null;
-    if (row.expires_at < new Date().toISOString()) {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    if (row.expires_at < nowIso) {
       db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
       return null;
     }
     if (!row.user_active || row.status !== 'active') return null;
+
+    // Throttled session heartbeat update (max once per 60s)
+    const lastMs = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
+    if (!Number.isFinite(lastMs) || nowMs - lastMs > 60_000) {
+      try {
+        db.prepare('UPDATE sessions SET last_seen_at = ?, ip = CASE WHEN ? != \'\' THEN ? ELSE ip END WHERE token_hash = ?')
+          .run(nowIso, String(clientIp || '').slice(0, 64), String(clientIp || '').slice(0, 64), tokenHash);
+      } catch {}
+    }
+
     return {
       authType: 'session',
+      sessionHash: tokenHash,
+      sessionPrefix: tokenHash.slice(0, 12),
       user: {
         id: row.user_id,
         email: row.email,
@@ -496,6 +602,70 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   function deleteSession(rawToken) {
     if (!rawToken) return;
     db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256Hex(rawToken));
+  }
+
+  function listActiveSessions(currentSessionHash = '') {
+    const nowIso = new Date().toISOString();
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowIso);
+    const rows = db.prepare(`
+      SELECT
+        s.token_hash, s.ip, s.user_agent, s.device_label, s.auth_method, s.created_at, s.last_seen_at, s.expires_at,
+        u.id AS user_id, u.email, u.name AS user_name, u.role,
+        w.id AS workspace_id, w.name AS workspace_name, w.status AS workspace_status
+      FROM sessions s
+      JOIN users u ON u.id = s.user_id
+      JOIN workspaces w ON w.id = s.workspace_id
+      ORDER BY COALESCE(NULLIF(s.last_seen_at, ''), s.created_at) DESC
+      LIMIT 150
+    `).all();
+    return rows.map((r) => ({
+      id: r.token_hash.slice(0, 16),
+      isCurrent: Boolean(currentSessionHash && r.token_hash === currentSessionHash),
+      userId: r.user_id,
+      email: r.email,
+      userName: r.user_name,
+      role: r.role,
+      workspaceId: r.workspace_id,
+      workspaceName: r.workspace_name,
+      workspaceStatus: r.workspace_status,
+      ip: r.ip || '',
+      userAgent: r.user_agent || '',
+      deviceLabel: r.device_label || 'Navegador',
+      authMethod: r.auth_method || 'password',
+      createdAt: r.created_at,
+      lastSeenAt: r.last_seen_at || r.created_at,
+      expiresAt: r.expires_at,
+    }));
+  }
+
+  function revokeSessionByPrefix(prefix) {
+    const clean = String(prefix || '').replace(/[^a-f0-9]/gi, '').slice(0, 32);
+    if (clean.length < 8) return 0;
+    const res = db.prepare('DELETE FROM sessions WHERE token_hash LIKE ?').run(`${clean}%`);
+    return Number(res.changes || 0);
+  }
+
+  function revokeWorkspaceSessions(workspaceId) {
+    const res = db.prepare('DELETE FROM sessions WHERE workspace_id = ?').run(workspaceId);
+    return Number(res.changes || 0);
+  }
+
+  function revokeAllClientSessions() {
+    const res = db.prepare(`
+      DELETE FROM sessions
+      WHERE user_id IN (SELECT id FROM users WHERE role != 'admin')
+    `).run();
+    return Number(res.changes || 0);
+  }
+
+  function revokeOtherAdminSessions(keepTokenHash) {
+    if (!keepTokenHash) return 0;
+    const res = db.prepare(`
+      DELETE FROM sessions
+      WHERE token_hash != ?
+        AND user_id IN (SELECT id FROM users WHERE role = 'admin')
+    `).run(keepTokenHash);
+    return Number(res.changes || 0);
   }
 
   function getApiKeyContext(apiKey) {
@@ -1471,6 +1641,342 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     db.prepare('DELETE FROM webhook_events WHERE workspace_id = ?').run(workspaceId);
   }
 
+  // ---- Security Events, IP Bans, Whitelist & Geo Intel Cache ----
+  function mapSecurityEventRow(r) {
+    let headers = {};
+    try { headers = JSON.parse(r.headers_json || '{}'); } catch {}
+    return {
+      id: r.id,
+      at: r.at,
+      category: r.category,
+      severity: r.severity,
+      ruleId: r.rule_id,
+      score: Number(r.score || 0),
+      ip: r.ip,
+      forwardedFor: r.forwarded_for || '',
+      method: r.method || '',
+      path: r.path || '',
+      userAgent: r.user_agent || '',
+      referer: r.referer || '',
+      acceptLang: r.accept_lang || '',
+      country: r.country || '',
+      region: r.region || '',
+      city: r.city || '',
+      isp: r.isp || '',
+      asn: r.asn || '',
+      isProxy: Boolean(r.is_proxy),
+      workspaceId: r.workspace_id || '',
+      userEmail: r.user_email || '',
+      payloadSnippet: r.payload_snippet || '',
+      headers,
+      actionTaken: r.action_taken || 'logged',
+      acknowledged: Boolean(r.acknowledged),
+    };
+  }
+
+  function insertSecurityEvent(ev) {
+    const at = ev.at || new Date().toISOString();
+    const res = db.prepare(`
+      INSERT INTO security_events (
+        at, category, severity, rule_id, score, ip, forwarded_for,
+        method, path, user_agent, referer, accept_lang,
+        country, region, city, isp, asn, is_proxy,
+        workspace_id, user_email, payload_snippet, headers_json, action_taken, acknowledged
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      at,
+      String(ev.category || 'probe').slice(0, 32),
+      String(ev.severity || 'medium').slice(0, 16),
+      String(ev.ruleId || '').slice(0, 48),
+      Number(ev.score || 0),
+      String(ev.ip || '').slice(0, 64),
+      String(ev.forwardedFor || '').slice(0, 200),
+      String(ev.method || '').slice(0, 16),
+      String(ev.path || '').slice(0, 400),
+      String(ev.userAgent || '').slice(0, 360),
+      String(ev.referer || '').slice(0, 260),
+      String(ev.acceptLang || '').slice(0, 80),
+      String(ev.country || '').slice(0, 80),
+      String(ev.region || '').slice(0, 80),
+      String(ev.city || '').slice(0, 80),
+      String(ev.isp || '').slice(0, 140),
+      String(ev.asn || '').slice(0, 60),
+      ev.isProxy ? 1 : 0,
+      String(ev.workspaceId || '').slice(0, 64),
+      String(ev.userEmail || '').slice(0, 120),
+      String(ev.payloadSnippet || '').slice(0, 700),
+      JSON.stringify(ev.headers || {}).slice(0, 2000),
+      String(ev.actionTaken || 'logged').slice(0, 32),
+      ev.acknowledged ? 1 : 0
+    );
+
+    const insertedId = Number(res.lastInsertRowid || 0);
+    // Keep SQLite compact: trim older events beyond 2500 rows occasionally
+    if (insertedId > 0 && insertedId % 100 === 0) {
+      try {
+        db.prepare(`
+          DELETE FROM security_events
+          WHERE id <= (SELECT id FROM security_events ORDER BY id DESC LIMIT 1 OFFSET 2500)
+        `).run();
+      } catch {}
+    }
+
+    const row = db.prepare('SELECT * FROM security_events WHERE id = ?').get(insertedId);
+    return row ? mapSecurityEventRow(row) : null;
+  }
+
+  function backfillIpGeo(ip, intel) {
+    if (!ip || !intel) return;
+    const summary = [intel.country, intel.city, intel.isp].filter(Boolean).join(' · ').slice(0, 180);
+    try {
+      db.prepare(`
+        UPDATE security_events
+        SET country = ?, region = ?, city = ?, isp = ?, asn = ?, is_proxy = ?
+        WHERE ip = ? AND country = ''
+      `).run(
+        String(intel.country || '').slice(0, 80),
+        String(intel.region || '').slice(0, 80),
+        String(intel.city || '').slice(0, 80),
+        String(intel.isp || '').slice(0, 140),
+        String(intel.asn || '').slice(0, 60),
+        intel.isProxy ? 1 : 0,
+        ip
+      );
+      if (summary) {
+        db.prepare("UPDATE ip_bans SET geo_summary = ? WHERE ip = ? AND geo_summary = ''").run(summary, ip);
+      }
+    } catch {}
+  }
+
+  function listSecurityEvents({ category = '', severity = '', ip = '', limit = 100, onlyAlerts = false } = {}) {
+    const clauses = [];
+    const params = [];
+    if (category && category !== 'all') {
+      if (category === 'threats') {
+        clauses.push("category IN ('honeypot', 'probe', 'ban', 'tamper')");
+      } else if (category === 'auth') {
+        clauses.push("category IN ('auth_ok', 'auth_fail', 'lockdown')");
+      } else {
+        clauses.push('category = ?');
+        params.push(category);
+      }
+    }
+    if (severity && severity !== 'all') {
+      clauses.push('severity = ?');
+      params.push(severity);
+    }
+    if (ip) {
+      clauses.push('ip LIKE ?');
+      params.push(`%${String(ip).trim()}%`);
+    }
+    if (onlyAlerts) {
+      clauses.push("severity IN ('high', 'critical') AND acknowledged = 0");
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const lim = Math.min(300, Math.max(10, Number(limit) || 100));
+    params.push(lim);
+    return db
+      .prepare(`SELECT * FROM security_events ${where} ORDER BY id DESC LIMIT ?`)
+      .all(...params)
+      .map(mapSecurityEventRow);
+  }
+
+  function acknowledgeSecurityAlerts(eventId = null) {
+    if (eventId) {
+      db.prepare('UPDATE security_events SET acknowledged = 1 WHERE id = ?').run(Number(eventId));
+    } else {
+      db.prepare('UPDATE security_events SET acknowledged = 1 WHERE acknowledged = 0').run();
+    }
+  }
+
+  function clearSecurityEvents() {
+    db.prepare('DELETE FROM security_events').run();
+  }
+
+  function getIpBan(ip) {
+    const clean = String(ip || '').trim();
+    if (!clean) return null;
+    const row = db.prepare('SELECT * FROM ip_bans WHERE ip = ?').get(clean);
+    if (!row) return null;
+    if (row.expires_at && row.expires_at < new Date().toISOString()) {
+      db.prepare('DELETE FROM ip_bans WHERE ip = ?').run(clean);
+      return null;
+    }
+    return {
+      ip: row.ip,
+      reason: row.reason,
+      ruleId: row.rule_id,
+      source: row.source,
+      hits: Number(row.hits || 1),
+      score: Number(row.score || 100),
+      expiresAt: row.expires_at || '',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      geoSummary: row.geo_summary || '',
+    };
+  }
+
+  function listIpBans() {
+    const nowIso = new Date().toISOString();
+    db.prepare("DELETE FROM ip_bans WHERE expires_at != '' AND expires_at < ?").run(nowIso);
+    return db.prepare('SELECT * FROM ip_bans ORDER BY updated_at DESC LIMIT 300').all().map((r) => ({
+      ip: r.ip,
+      reason: r.reason,
+      ruleId: r.rule_id,
+      source: r.source,
+      hits: Number(r.hits || 1),
+      score: Number(r.score || 100),
+      expiresAt: r.expires_at || '',
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      geoSummary: r.geo_summary || '',
+    }));
+  }
+
+  function upsertIpBan({ ip, reason = 'Atividade suspeita', ruleId = 'MANUAL', source = 'auto', score = 100, durationHours = 168, geoSummary = '' }) {
+    const clean = String(ip || '').trim().slice(0, 64);
+    if (!clean) throw new Error('Informe um IP válido.');
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const dur = Number(durationHours);
+    const expiresAt = Number.isFinite(dur) && dur > 0 ? new Date(now.getTime() + dur * 3600_000).toISOString() : '';
+    db.prepare(`
+      INSERT INTO ip_bans (ip, reason, rule_id, source, hits, score, expires_at, created_at, updated_at, geo_summary)
+      VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+      ON CONFLICT(ip) DO UPDATE SET
+        reason = excluded.reason,
+        rule_id = excluded.rule_id,
+        source = CASE WHEN ip_bans.source = 'manual' AND excluded.source = 'auto' THEN 'manual' ELSE excluded.source END,
+        hits = ip_bans.hits + 1,
+        score = MAX(ip_bans.score, excluded.score),
+        expires_at = CASE WHEN ip_bans.expires_at = '' THEN '' ELSE excluded.expires_at END,
+        updated_at = excluded.updated_at,
+        geo_summary = CASE WHEN excluded.geo_summary != '' THEN excluded.geo_summary ELSE ip_bans.geo_summary END
+    `).run(clean, String(reason).slice(0, 220), String(ruleId).slice(0, 48), source, Number(score || 100), expiresAt, nowIso, nowIso, String(geoSummary || '').slice(0, 180));
+    return getIpBan(clean);
+  }
+
+  function removeIpBan(ip) {
+    db.prepare('DELETE FROM ip_bans WHERE ip = ?').run(String(ip || '').trim());
+  }
+
+  function isIpWhitelisted(ip) {
+    const clean = String(ip || '').trim();
+    if (!clean) return false;
+    return Boolean(db.prepare('SELECT 1 FROM ip_whitelist WHERE ip = ?').get(clean));
+  }
+
+  function listIpWhitelist() {
+    return db.prepare('SELECT * FROM ip_whitelist ORDER BY created_at DESC LIMIT 100').all().map((r) => ({
+      ip: r.ip,
+      label: r.label,
+      createdAt: r.created_at,
+    }));
+  }
+
+  function addIpWhitelist(ip, label = 'IP confiável') {
+    const clean = String(ip || '').trim().slice(0, 64);
+    if (!clean) throw new Error('Informe um IP válido.');
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO ip_whitelist (ip, label, created_at)
+      VALUES (?, ?, ?)
+      ON CONFLICT(ip) DO UPDATE SET label = excluded.label
+    `).run(clean, String(label || 'IP confiável').slice(0, 80), now);
+    // Also unban immediately if previously banned
+    db.prepare('DELETE FROM ip_bans WHERE ip = ?').run(clean);
+    return { ip: clean, label, createdAt: now };
+  }
+
+  function removeIpWhitelist(ip) {
+    db.prepare('DELETE FROM ip_whitelist WHERE ip = ?').run(String(ip || '').trim());
+  }
+
+  function getIpIntelCache(ip) {
+    const row = db.prepare('SELECT * FROM ip_intel_cache WHERE ip = ?').get(String(ip || '').trim());
+    if (!row) return null;
+    const ageMs = Date.now() - Date.parse(row.fetched_at || 0);
+    if (!Number.isFinite(ageMs) || ageMs > 24 * 3600_000) return null;
+    return {
+      ip: row.ip,
+      country: row.country,
+      countryCode: row.country_code,
+      region: row.region,
+      city: row.city,
+      isp: row.isp,
+      org: row.org,
+      asn: row.asn,
+      isProxy: Boolean(row.is_proxy),
+      fetchedAt: row.fetched_at,
+    };
+  }
+
+  function saveIpIntelCache(ip, intel) {
+    const clean = String(ip || '').trim().slice(0, 64);
+    if (!clean || !intel) return;
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO ip_intel_cache (ip, country, country_code, region, city, isp, org, asn, is_proxy, fetched_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(ip) DO UPDATE SET
+        country = excluded.country,
+        country_code = excluded.country_code,
+        region = excluded.region,
+        city = excluded.city,
+        isp = excluded.isp,
+        org = excluded.org,
+        asn = excluded.asn,
+        is_proxy = excluded.is_proxy,
+        fetched_at = excluded.fetched_at
+    `).run(
+      clean,
+      String(intel.country || '').slice(0, 80),
+      String(intel.countryCode || '').slice(0, 12),
+      String(intel.region || '').slice(0, 80),
+      String(intel.city || '').slice(0, 80),
+      String(intel.isp || '').slice(0, 140),
+      String(intel.org || '').slice(0, 140),
+      String(intel.asn || '').slice(0, 60),
+      intel.isProxy ? 1 : 0,
+      now
+    );
+    backfillIpGeo(clean, intel);
+  }
+
+  function getSecuritySummary() {
+    const since24h = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const nowIso = new Date().toISOString();
+    db.prepare("DELETE FROM ip_bans WHERE expires_at != '' AND expires_at < ?").run(nowIso);
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowIso);
+
+    const events24h = db.prepare('SELECT COUNT(*) AS n FROM security_events WHERE at >= ?').get(since24h)?.n || 0;
+    const honeypot24h = db.prepare("SELECT COUNT(*) AS n FROM security_events WHERE at >= ? AND category = 'honeypot'").get(since24h)?.n || 0;
+    const threats24h = db.prepare("SELECT COUNT(*) AS n FROM security_events WHERE at >= ? AND category IN ('honeypot','probe','tamper','ban')").get(since24h)?.n || 0;
+    const authFail24h = db.prepare("SELECT COUNT(*) AS n FROM security_events WHERE at >= ? AND category = 'auth_fail'").get(since24h)?.n || 0;
+    const unreadAlerts = db.prepare("SELECT COUNT(*) AS n FROM security_events WHERE severity IN ('high','critical') AND acknowledged = 0").get()?.n || 0;
+    const activeBans = db.prepare('SELECT COUNT(*) AS n FROM ip_bans').get()?.n || 0;
+    const activeSessions = db.prepare('SELECT COUNT(*) AS n FROM sessions').get()?.n || 0;
+    const topIps = db.prepare(`
+      SELECT ip, COUNT(*) AS hits, MAX(score) AS max_score, MAX(country) AS country, MAX(city) AS city, MAX(isp) AS isp, MAX(at) AS last_at
+      FROM security_events
+      WHERE at >= ? AND category IN ('honeypot','probe','auth_fail','tamper','ban')
+      GROUP BY ip
+      ORDER BY hits DESC, max_score DESC
+      LIMIT 8
+    `).all(since24h);
+
+    return {
+      events24h,
+      honeypot24h,
+      threats24h,
+      authFail24h,
+      unreadAlerts,
+      activeBans,
+      activeSessions,
+      topIps,
+    };
+  }
+
   return {
     db,
     dbPath,
@@ -1484,6 +1990,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     createSession,
     getSessionContext,
     deleteSession,
+    listActiveSessions,
+    revokeSessionByPrefix,
+    revokeWorkspaceSessions,
+    revokeAllClientSessions,
+    revokeOtherAdminSessions,
     getApiKeyContext,
     getWorkspaceById,
     getWorkspaceByWebhookToken,
@@ -1535,5 +2046,20 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getDueScheduledWebhookEvents,
     updateWebhookEvent,
     clearWebhookEvents,
+    insertSecurityEvent,
+    listSecurityEvents,
+    acknowledgeSecurityAlerts,
+    clearSecurityEvents,
+    getIpBan,
+    listIpBans,
+    upsertIpBan,
+    removeIpBan,
+    isIpWhitelisted,
+    listIpWhitelist,
+    addIpWhitelist,
+    removeIpWhitelist,
+    getIpIntelCache,
+    saveIpIntelCache,
+    getSecuritySummary,
   };
 }

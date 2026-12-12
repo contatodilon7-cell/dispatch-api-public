@@ -3,13 +3,16 @@
   const $ = (id) => document.getElementById(id);
   const core = () => window.DispatchCore;
 
-  let authState = { authenticated: false, user: null, workspace: null, aiQuota: null };
+  let authState = { authenticated: false, user: null, workspace: null, aiQuota: null, allowWebKeyLogin: true };
   let channelsCache = [];
   let maxChannelsCache = 1;
   let whConfigCache = null;
   let whPendingCsv = '';
   let activePlatformGuide = 'kiwify';
   let loginWithKeyMode = false;
+  let secCategoryFilter = 'all';
+  let secOverviewCache = null;
+  let secPollTimer = null;
 
   const PLATFORM_GUIDES = {
     kiwify: 'Na <strong>Kiwify</strong>: Apps → Webhooks → Criar Webhook → cole a URL acima e marque <code>pix_created</code>, <code>billet_created</code>, <code>cart_abandoned</code>, <code>order_approved</code> e <code>order_rejected</code>.',
@@ -40,15 +43,43 @@
   function setSt(el, msg, kind = '') { if (el) core()?.setStatus(el, msg, kind); }
 
   // ===== AUTH & LOGIN =====
-  function handleLoggedOut() {
-    authState = { authenticated: false, user: null, workspace: null, aiQuota: null };
+  function syncWebKeyLoginPolicy(allowed) {
+    authState.allowWebKeyLogin = allowed !== false;
+    const tabs = $('loginModeTabs');
+    if (tabs) tabs.style.display = authState.allowWebKeyLogin ? '' : 'none';
+    if (!authState.allowWebKeyLogin && loginWithKeyMode) {
+      setLoginMode(false, false);
+    }
+  }
+
+  function setLoginMode(useKey, focusInput = true) {
+    loginWithKeyMode = Boolean(useKey);
+    if ($('loginEmailFields')) $('loginEmailFields').style.display = loginWithKeyMode ? 'none' : '';
+    if ($('loginKeyFields')) $('loginKeyFields').style.display = loginWithKeyMode ? '' : 'none';
+    if ($('tabLoginEmail')) $('tabLoginEmail').setAttribute('aria-selected', String(!loginWithKeyMode));
+    if ($('tabLoginKey')) $('tabLoginKey').setAttribute('aria-selected', String(loginWithKeyMode));
+    if ($('btnToggleLoginMode')) $('btnToggleLoginMode').textContent = loginWithKeyMode ? 'Usar E-mail e Senha' : 'Usar API Key';
+    if ($('loginModeHint')) $('loginModeHint').textContent = loginWithKeyMode ? 'Acesso via chave da conta' : 'Sessão protegida por conta';
+    setSt($('loginStatus'), '', '');
+    if (focusInput) {
+      if (loginWithKeyMode) $('loginApiKey')?.focus();
+      else $('loginEmail')?.focus();
+    }
+  }
+
+  function handleLoggedOut(allowWebKeyLogin = authState.allowWebKeyLogin) {
+    authState = { authenticated: false, user: null, workspace: null, aiQuota: null, allowWebKeyLogin: allowWebKeyLogin !== false };
+    if (secPollTimer) { clearInterval(secPollTimer); secPollTimer = null; }
     core()?.setAuthed(false);
     document.body.classList.remove('auth-loading');
     document.body.classList.add('auth-locked');
     if ($('btnAccountMenu')) $('btnAccountMenu').style.display = 'none';
     if ($('tab-contas')) $('tab-contas').classList.add('is-hidden');
     if ($('view-contas')) $('view-contas').classList.add('is-admin-hidden');
+    if ($('tab-seguranca')) $('tab-seguranca').classList.add('is-hidden');
+    if ($('view-seguranca')) $('view-seguranca').classList.add('is-admin-hidden');
     $('accountModal')?.classList.remove('open');
+    syncWebKeyLoginPolicy(authState.allowWebKeyLogin);
   }
 
   async function handleLoggedIn(meData) {
@@ -57,6 +88,7 @@
       user: meData.user,
       workspace: meData.workspace,
       aiQuota: meData.aiQuota || null,
+      allowWebKeyLogin: meData.allowWebKeyLogin !== false,
     };
     const isAdmin = meData.user?.role === 'admin';
     core()?.setAuthed(true);
@@ -72,6 +104,8 @@
 
     if ($('tab-contas')) $('tab-contas').classList.toggle('is-hidden', !isAdmin);
     if ($('view-contas')) $('view-contas').classList.toggle('is-admin-hidden', !isAdmin);
+    if ($('tab-seguranca')) $('tab-seguranca').classList.toggle('is-hidden', !isAdmin);
+    if ($('view-seguranca')) $('view-seguranca').classList.toggle('is-admin-hidden', !isAdmin);
 
     fillAccountModal();
     await core()?.loadServerThemeIfNeeded();
@@ -83,7 +117,17 @@
       loadWebhookEvents(),
       isAdmin ? loadAdminWorkspaces() : Promise.resolve(),
       isAdmin ? loadMasterAiConfig() : Promise.resolve(),
+      isAdmin ? loadSecurityAll() : Promise.resolve(),
     ]);
+
+    if (secPollTimer) clearInterval(secPollTimer);
+    if (isAdmin) {
+      secPollTimer = setInterval(() => {
+        if (authState.authenticated && authState.user?.role === 'admin') {
+          loadSecurityOverviewAndEvents(true).catch(() => {});
+        }
+      }, 15000);
+    }
   }
 
   window.__onAuthExpired = () => {
@@ -98,20 +142,35 @@
         await handleLoggedIn(data);
         return;
       }
+      handleLoggedOut(data?.allowWebKeyLogin !== false);
+      return;
     } catch {}
-    handleLoggedOut();
+    handleLoggedOut(true);
   }
 
-  $('btnToggleLoginMode')?.addEventListener('click', () => {
-    loginWithKeyMode = !loginWithKeyMode;
-    $('loginEmailFields').style.display = loginWithKeyMode ? 'none' : '';
-    $('loginKeyFields').style.display = loginWithKeyMode ? '' : 'none';
-    $('btnToggleLoginMode').textContent = loginWithKeyMode ? 'Usar E-mail e Senha' : 'Usar API Key';
-    $('loginModeHint').textContent = loginWithKeyMode ? 'Acesso rápido via chave da conta' : 'Sessão protegida por conta';
-    setSt($('loginStatus'), '', '');
-    if (loginWithKeyMode) $('loginApiKey')?.focus();
-    else $('loginEmail')?.focus();
+  $('btnToggleLoginMode')?.addEventListener('click', () => setLoginMode(!loginWithKeyMode));
+  $('tabLoginEmail')?.addEventListener('click', () => setLoginMode(false));
+  $('tabLoginKey')?.addEventListener('click', () => setLoginMode(true));
+
+  $('btnToggleLoginPass')?.addEventListener('click', () => {
+    const inp = $('loginPassword');
+    if (!inp) return;
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+    inp.focus();
   });
+  $('btnToggleLoginKeyVis')?.addEventListener('click', () => {
+    const inp = $('loginApiKey');
+    if (!inp) return;
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+    inp.focus();
+  });
+
+  function setBtnLabel(btn, text) {
+    if (!btn) return;
+    const sp = btn.querySelector('span');
+    if (sp) sp.textContent = text;
+    else btn.textContent = text;
+  }
 
   $('loginForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -121,14 +180,19 @@
     }
     const email = ($('loginEmail')?.value || '').trim();
     const password = $('loginPassword')?.value || '';
+    const company_code = ($('loginCompanyCode')?.value || '').trim();
+    if (!email || !password) {
+      setSt($('loginStatus'), 'Preencha seu e-mail e senha.', 'err');
+      return;
+    }
     const btn = $('btnLoginSubmit');
     btn.disabled = true;
-    btn.textContent = 'Entrando...';
+    setBtnLabel(btn, 'Entrando...');
     setSt($('loginStatus'), '', '');
     try {
       const { res, data } = await apiFetch('/v1/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, company_code }),
       });
       if (!res.ok || !data.ok) {
         setSt($('loginStatus'), data.error || 'Falha no login.', 'err');
@@ -142,7 +206,7 @@
       setSt($('loginStatus'), 'Sem conexão com o servidor.', 'err');
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Entrar no painel';
+      setBtnLabel(btn, 'Entrar no painel');
     }
   });
 
@@ -154,6 +218,7 @@
     }
     const btn = $('btnLoginKeySubmit');
     btn.disabled = true;
+    setBtnLabel(btn, 'Validando...');
     setSt($('loginStatus'), 'Validando chave...', 'warn');
     try {
       const { res, data } = await apiFetch('/v1/auth/login-key', {
@@ -172,6 +237,7 @@
       setSt($('loginStatus'), 'Erro de rede.', 'err');
     } finally {
       btn.disabled = false;
+      setBtnLabel(btn, 'Entrar com API Key');
     }
   });
 
@@ -919,6 +985,442 @@
       } else {
         toast(data.error || 'Erro ao excluir.', 'err');
       }
+    }
+  });
+
+  // ===== ADMIN: SECURITY, HONEYPOT, ACCESS CONTROL & ALERTS =====
+  function renderSecuritySummary(summary, cfg) {
+    if (!summary) return;
+    if ($('secKpiEvents')) $('secKpiEvents').textContent = String(summary.events24h || 0);
+    if ($('secKpiTraps')) $('secKpiTraps').textContent = String(summary.honeypot24h || 0);
+    if ($('secKpiBans')) $('secKpiBans').textContent = String(summary.activeBans || 0);
+    if ($('secKpiSessions')) $('secKpiSessions').textContent = String(summary.activeSessions || 0);
+    if ($('secSessPill')) $('secSessPill').textContent = String(summary.activeSessions || 0);
+    if ($('secBanPill')) $('secBanPill').textContent = String(summary.activeBans || 0);
+
+    const unread = Number(summary.unreadAlerts || 0);
+    const tabCnt = $('tabSecCount');
+    if (tabCnt) {
+      tabCnt.textContent = String(unread);
+      tabCnt.style.display = unread > 0 ? '' : 'none';
+    }
+    const bar = $('secUnreadBar');
+    if (bar) {
+      bar.style.display = unread > 0 ? '' : 'none';
+      if ($('secUnreadText')) $('secUnreadText').textContent = `${unread} alerta(s) crítico(s) não lido(s)`;
+    }
+
+    if (cfg && $('secShieldBadge')) {
+      const locked = Boolean(cfg.lockdownMode);
+      $('secShieldBadge').className = 'sec-shield-pill ' + (locked ? 'lockdown' : 'ok');
+      $('secShieldBadge').textContent = locked ? 'LOCKDOWN ATIVO' : 'ESCUDO ATIVO';
+    }
+  }
+
+  function fillSecurityRulesForm(cfg, traps) {
+    if (cfg) {
+      if ($('secLockdownToggle')) $('secLockdownToggle').checked = Boolean(cfg.lockdownMode);
+      if ($('secAllowWebKeyToggle')) $('secAllowWebKeyToggle').checked = Boolean(cfg.allowWebKeyLogin);
+      if ($('secHoneypotToggle')) $('secHoneypotToggle').checked = Boolean(cfg.honeypotEnabled);
+      if ($('secAutoBanToggle')) $('secAutoBanToggle').checked = Boolean(cfg.honeypotAutoBan);
+      if ($('secMaxFailsInput')) $('secMaxFailsInput').value = String(cfg.bruteForceMaxFails ?? 5);
+      if ($('secTrapBanHours')) $('secTrapBanHours').value = String(cfg.honeypotBanHours ?? 168);
+      if ($('secTarpitMs')) $('secTarpitMs').value = String(cfg.honeypotTarpitMs ?? 950);
+      if ($('secAlertWaPhone')) $('secAlertWaPhone').value = cfg.alertWhatsappPhone || '';
+      if ($('secAlertWebhookUrl')) $('secAlertWebhookUrl').value = cfg.alertWebhookUrl || '';
+      if ($('secAlertMinSev')) $('secAlertMinSev').value = cfg.alertMinSeverity || 'high';
+    }
+    if (Array.isArray(traps) && $('secTrapsList')) {
+      $('secTrapsList').innerHTML = traps.map((t) => `<li>${esc(t)}</li>`).join('');
+    }
+  }
+
+  function renderSecurityEvents(events) {
+    const box = $('secEventsList');
+    if (!box) return;
+    if (!events || !events.length) {
+      box.innerHTML = '<div class="stage-feed-empty">Nenhum evento capturado neste filtro ainda.</div>';
+      return;
+    }
+    const sevClass = (s) => (s === 'critical' || s === 'high' ? 'err' : s === 'medium' ? 'warn' : 'ok');
+    const actLabels = {
+      auto_banned: 'AUTO-BAN',
+      tarpit: 'TARPIT',
+      blocked: 'BLOQUEADO',
+      revoked: 'REVOGADO',
+      whitelisted_warn: 'WHITELIST',
+      logged: 'REGISTRADO',
+    };
+    box.innerHTML = events.map((ev) => {
+      const geoParts = [ev.country, ev.city, ev.isp].filter(Boolean);
+      const geoTxt = geoParts.length ? geoParts.join(' · ') : 'Rede local / resolvendo';
+      const proxyTag = ev.isProxy ? '<span class="mini-tag err">VPN/PROXY</span>' : '';
+      const actLabel = actLabels[ev.actionTaken] || ev.actionTaken;
+      const actCls = ev.actionTaken === 'auto_banned' || ev.actionTaken === 'blocked' ? 'err' : ev.actionTaken === 'tarpit' ? 'warn' : '';
+      const canBan = ev.ip && ev.ip !== '127.0.0.1' && ev.ip !== secOverviewCache?.myIp;
+      const fpDump = JSON.stringify({
+        ip: ev.ip,
+        forwardedFor: ev.forwardedFor || undefined,
+        geo: geoParts.length ? { country: ev.country, region: ev.region, city: ev.city, isp: ev.isp, asn: ev.asn, proxy: ev.isProxy } : 'local',
+        userAgent: ev.userAgent,
+        referer: ev.referer || undefined,
+        acceptLang: ev.acceptLang || undefined,
+        headers: ev.headers,
+      }, null, 2);
+      return `
+        <div class="sec-event-card sev-${esc(ev.severity)}">
+          <div class="sec-ev-top">
+            <div class="sec-ev-badges">
+              <span class="mini-tag ${sevClass(ev.severity)}">${esc(String(ev.severity || '').toUpperCase())}</span>
+              <span class="mini-tag">${esc(ev.ruleId)}</span>
+              <span class="mini-tag ${actCls}">${esc(actLabel)}</span>
+              ${proxyTag}
+            </div>
+            <span class="td-time">${esc(fmtT(ev.at))}</span>
+          </div>
+          <div class="sec-ev-top">
+            <span class="sec-ev-ip">${esc(ev.ip)}</span>
+            <span class="sec-ev-geo">${esc(geoTxt)}${ev.asn ? ' · ' + esc(ev.asn) : ''}</span>
+          </div>
+          <div class="sec-ev-path">${esc(ev.method || 'GET')} ${esc(ev.path || '/')}${ev.userEmail ? ' · ' + esc(ev.userEmail) : ''}</div>
+          ${ev.payloadSnippet ? `<div class="sec-ev-snippet">${esc(ev.payloadSnippet)}</div>` : ''}
+          <div class="sec-ev-foot">
+            <details class="sec-ev-details" style="flex:1 1 200px">
+              <summary>Fingerprint &amp; headers (${esc((ev.userAgent || 'sem UA').slice(0, 48))})</summary>
+              <pre>${esc(fpDump)}</pre>
+            </details>
+            ${canBan ? `
+            <div class="item-row-actions">
+              <button class="btn btn-danger btn-sm" type="button" data-sec-ban-ip="${esc(ev.ip)}" data-sec-ban-rule="${esc(ev.ruleId)}">Banir IP</button>
+              <button class="btn btn-secondary btn-sm" type="button" data-sec-wl-ip="${esc(ev.ip)}">Whitelist</button>
+            </div>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderSecuritySessions(sessions) {
+    const box = $('secSessionsList');
+    if (!box) return;
+    if (!sessions || !sessions.length) {
+      box.innerHTML = '<div class="stage-feed-empty">Nenhuma sessão ativa encontrada.</div>';
+      return;
+    }
+    box.innerHTML = sessions.map((s) => `
+      <div class="item-row">
+        <div class="item-row-main">
+          <div class="item-row-title">
+            <span>${esc(s.workspaceName)}</span>
+            <span class="mini-tag ${s.role === 'admin' ? 'ok' : 'warn'}">${s.role === 'admin' ? 'ADMIN' : 'CLIENTE'}</span>
+            <span class="mini-tag">${esc(s.authMethod === 'apikey' ? 'API KEY' : 'E-MAIL')}</span>
+            ${s.isCurrent ? '<span class="mini-tag ok">ESTA SESSÃO</span>' : ''}
+          </div>
+          <div class="item-row-meta">
+            ${esc(s.email)} · IP <strong>${esc(s.ip || '—')}</strong> · ${esc(s.deviceLabel)}<br/>
+            Login: ${esc(fmtT(s.createdAt))} · Última atividade: ${esc(fmtT(s.lastSeenAt))}
+          </div>
+        </div>
+        ${s.isCurrent ? '' : `
+        <div class="item-row-actions">
+          <button class="btn btn-danger btn-sm" type="button" data-sec-kill-sess="${esc(s.id)}">Derrubar</button>
+        </div>`}
+      </div>
+    `).join('');
+  }
+
+  function renderSecurityBansAndWhitelist(bans, whitelist, myIp) {
+    if ($('secMyIpVal') && myIp) $('secMyIpVal').textContent = myIp;
+    const bansBox = $('secBansList');
+    if (bansBox) {
+      if (!bans || !bans.length) {
+        bansBox.innerHTML = '<div class="stage-feed-empty">Nenhum IP banido no momento.</div>';
+      } else {
+        bansBox.innerHTML = bans.map((b) => `
+          <div class="item-row is-danger">
+            <div class="item-row-main">
+              <div class="item-row-title">
+                <span class="mono">${esc(b.ip)}</span>
+                <span class="mini-tag err">${esc(b.source === 'manual' ? 'MANUAL' : 'AUTO')}</span>
+                <span class="mini-tag">${esc(b.ruleId)}</span>
+                <span class="mini-tag">${b.hits} hit(s)</span>
+              </div>
+              <div class="item-row-meta">
+                ${esc(b.reason)}${b.geoSummary ? ' · ' + esc(b.geoSummary) : ''}<br/>
+                Expira: ${b.expiresAt ? esc(fmtT(b.expiresAt)) : 'Permanente'}
+              </div>
+            </div>
+            <div class="item-row-actions">
+              <button class="btn btn-secondary btn-sm" type="button" data-sec-unban="${esc(b.ip)}">Desbanir</button>
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+
+    const wlBox = $('secWhitelistList');
+    if (wlBox) {
+      if (!whitelist || !whitelist.length) {
+        wlBox.innerHTML = '<div class="stage-feed-empty">Nenhum IP cadastrado na whitelist ainda.</div>';
+      } else {
+        wlBox.innerHTML = whitelist.map((w) => `
+          <div class="item-row">
+            <div class="item-row-main">
+              <div class="item-row-title">
+                <span class="mono">${esc(w.ip)}</span>
+                <span class="mini-tag ok">PROTEGIDO</span>
+              </div>
+              <div class="item-row-meta">${esc(w.label || 'IP confiável')} · Adicionado ${esc(fmtT(w.createdAt))}</div>
+            </div>
+            <div class="item-row-actions">
+              <button class="btn btn-danger btn-sm" type="button" data-sec-del-wl="${esc(w.ip)}">Remover</button>
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+  }
+
+  async function loadSecurityOverviewAndEvents(silent = false) {
+    const ipQ = encodeURIComponent(($('secIpSearch')?.value || '').trim());
+    const catQ = encodeURIComponent(secCategoryFilter);
+    const [ov, ev] = await Promise.all([
+      apiFetch('/v1/admin/security/overview'),
+      apiFetch(`/v1/admin/security/events?category=${catQ}&ip=${ipQ}&limit=100`),
+    ]);
+    if (ov.res.ok && ov.data.ok) {
+      secOverviewCache = ov.data;
+      renderSecuritySummary(ov.data.summary, ov.data.config);
+      if (!silent) fillSecurityRulesForm(ov.data.config, ov.data.traps);
+      if ($('secMyIpVal')) $('secMyIpVal').textContent = ov.data.myIp || '—';
+    }
+    if (ev.res.ok && ev.data.ok) {
+      renderSecurityEvents(ev.data.events || []);
+      if (ev.data.summary) renderSecuritySummary(ev.data.summary, secOverviewCache?.config);
+    }
+  }
+
+  async function loadSecuritySessions() {
+    const { res, data } = await apiFetch('/v1/admin/security/sessions');
+    if (res.ok && data.ok) {
+      renderSecuritySessions(data.sessions || []);
+      if ($('secSessPill')) $('secSessPill').textContent = String((data.sessions || []).length);
+      if ($('secKpiSessions')) $('secKpiSessions').textContent = String((data.sessions || []).length);
+    }
+  }
+
+  async function loadSecurityBans() {
+    const { res, data } = await apiFetch('/v1/admin/security/bans');
+    if (res.ok && data.ok) {
+      renderSecurityBansAndWhitelist(data.bans || [], data.whitelist || [], data.myIp || '');
+      if ($('secBanPill')) $('secBanPill').textContent = String((data.bans || []).length);
+      if ($('secKpiBans')) $('secKpiBans').textContent = String((data.bans || []).length);
+    }
+  }
+
+  async function loadSecurityAll() {
+    await Promise.all([
+      loadSecurityOverviewAndEvents(false),
+      loadSecuritySessions(),
+      loadSecurityBans(),
+    ]);
+  }
+
+  document.querySelectorAll('[data-sec-sub]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sub = btn.dataset.secSub;
+      document.querySelectorAll('[data-sec-sub]').forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
+      if ($('secPaneRadar')) $('secPaneRadar').style.display = sub === 'radar' ? '' : 'none';
+      if ($('secPaneSessions')) $('secPaneSessions').style.display = sub === 'sessions' ? '' : 'none';
+      if ($('secPaneBans')) $('secPaneBans').style.display = sub === 'bans' ? '' : 'none';
+      if ($('secPaneRules')) $('secPaneRules').style.display = sub === 'rules' ? '' : 'none';
+      if (sub === 'sessions') loadSecuritySessions();
+      if (sub === 'bans') loadSecurityBans();
+      if (sub === 'radar') loadSecurityOverviewAndEvents(true);
+    });
+  });
+
+  document.querySelectorAll('[data-sec-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      secCategoryFilter = btn.dataset.secCat || 'all';
+      document.querySelectorAll('[data-sec-cat]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      loadSecurityOverviewAndEvents(true);
+    });
+  });
+
+  let secSearchDebounce = null;
+  $('secIpSearch')?.addEventListener('input', () => {
+    clearTimeout(secSearchDebounce);
+    secSearchDebounce = setTimeout(() => loadSecurityOverviewAndEvents(true), 240);
+  });
+
+  $('btnReloadSecurity')?.addEventListener('click', () => {
+    loadSecurityAll();
+    toast('Telemetria de defesa atualizada.', 'ok');
+  });
+
+  $('btnSecAckAll')?.addEventListener('click', async () => {
+    const { res, data } = await apiFetch('/v1/admin/security/ack', { method: 'POST', body: '{}' });
+    if (res.ok && data.ok) {
+      renderSecuritySummary(data.summary, secOverviewCache?.config);
+      toast('Alertas marcados como lidos.', 'ok');
+    }
+  });
+
+  $('btnSecClearEvents')?.addEventListener('click', async () => {
+    if (!confirm('Limpar todo o histórico de eventos de segurança?')) return;
+    const { res, data } = await apiFetch('/v1/admin/security/events', { method: 'DELETE' });
+    if (res.ok && data.ok) {
+      renderSecuritySummary(data.summary, secOverviewCache?.config);
+      renderSecurityEvents([]);
+      toast('Log de segurança limpo.');
+    }
+  });
+
+  $('secEventsList')?.addEventListener('click', async (e) => {
+    const banBtn = e.target.closest('[data-sec-ban-ip]');
+    if (banBtn) {
+      const ip = banBtn.dataset.secBanIp;
+      const rule = banBtn.dataset.secBanRule || 'MANUAL';
+      const { res, data } = await apiFetch('/v1/admin/security/bans', {
+        method: 'POST',
+        body: JSON.stringify({ ip, reason: `Banido pelo radar (${rule})`, durationHours: 168 }),
+      });
+      if (res.ok && data.ok) {
+        toast(`IP ${ip} banido por 7 dias.`, 'ok');
+        await Promise.all([loadSecurityBans(), loadSecurityOverviewAndEvents(true)]);
+      } else {
+        toast(data.error || 'Erro ao banir IP.', 'err');
+      }
+      return;
+    }
+    const wlBtn = e.target.closest('[data-sec-wl-ip]');
+    if (wlBtn) {
+      const ip = wlBtn.dataset.secWlIp;
+      const { res } = await apiFetch('/v1/admin/security/whitelist', {
+        method: 'POST',
+        body: JSON.stringify({ ip, label: 'Liberado via Radar' }),
+      });
+      if (res.ok) {
+        toast(`IP ${ip} adicionado à Whitelist.`, 'ok');
+        await loadSecurityBans();
+      }
+    }
+  });
+
+  $('secSessionsList')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-sec-kill-sess]');
+    if (!btn) return;
+    const { res, data } = await apiFetch(`/v1/admin/security/sessions/${encodeURIComponent(btn.dataset.secKillSess)}`, { method: 'DELETE' });
+    if (res.ok && data.ok) {
+      renderSecuritySessions(data.sessions || []);
+      toast('Sessão encerrada na hora.', 'ok');
+      await loadSecurityOverviewAndEvents(true);
+    }
+  });
+
+  $('btnSecRevokeClients')?.addEventListener('click', async () => {
+    if (!confirm('Encerrar TODAS as sessões ativas de clientes agora?')) return;
+    const { res, data } = await apiFetch('/v1/admin/security/sessions/revoke-clients', { method: 'POST', body: '{}' });
+    if (res.ok && data.ok) {
+      renderSecuritySessions(data.sessions || []);
+      toast(`${data.removed || 0} sessão(ões) de cliente encerrada(s).`, 'ok');
+      await loadSecurityOverviewAndEvents(true);
+    }
+  });
+
+  $('btnSecWhitelistMe')?.addEventListener('click', async () => {
+    const { res, data } = await apiFetch('/v1/admin/security/whitelist', {
+      method: 'POST',
+      body: JSON.stringify({ label: 'IP Admin principal' }),
+    });
+    if (res.ok && data.ok) {
+      toast(`Seu IP (${data.item?.ip}) foi protegido na Whitelist.`, 'ok');
+      await loadSecurityBans();
+    }
+  });
+
+  $('btnSecAddBan')?.addEventListener('click', async () => {
+    const ip = ($('secBanIpInput')?.value || '').trim();
+    const durationHours = Number($('secBanDurSelect')?.value ?? 168);
+    const reason = ($('secBanReasonInput')?.value || 'Banido manualmente').trim();
+    setSt($('secBanStatus'), 'Banindo IP...', 'warn');
+    const { res, data } = await apiFetch('/v1/admin/security/bans', {
+      method: 'POST',
+      body: JSON.stringify({ ip, durationHours, reason }),
+    });
+    if (res.ok && data.ok) {
+      $('secBanIpInput').value = '';
+      setSt($('secBanStatus'), `IP ${ip} banido.`, 'ok');
+      toast(`IP ${ip} bloqueado no perímetro.`, 'ok');
+      await Promise.all([loadSecurityBans(), loadSecurityOverviewAndEvents(true)]);
+    } else {
+      setSt($('secBanStatus'), data.error || 'Erro ao banir IP.', 'err');
+    }
+  });
+
+  $('secBansList')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-sec-unban]');
+    if (!btn) return;
+    const { res } = await apiFetch(`/v1/admin/security/bans/${encodeURIComponent(btn.dataset.secUnban)}`, { method: 'DELETE' });
+    if (res.ok) {
+      toast(`IP ${btn.dataset.secUnban} desbanido.`, 'ok');
+      await Promise.all([loadSecurityBans(), loadSecurityOverviewAndEvents(true)]);
+    }
+  });
+
+  $('secWhitelistList')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-sec-del-wl]');
+    if (!btn) return;
+    const { res } = await apiFetch(`/v1/admin/security/whitelist/${encodeURIComponent(btn.dataset.secDelWl)}`, { method: 'DELETE' });
+    if (res.ok) {
+      toast('IP removido da Whitelist.');
+      await loadSecurityBans();
+    }
+  });
+
+  $('btnSecSaveCfg')?.addEventListener('click', async () => {
+    setSt($('secCfgStatus'), 'Salvando políticas...', 'warn');
+    const payload = {
+      lockdownMode: Boolean($('secLockdownToggle')?.checked),
+      allowWebKeyLogin: Boolean($('secAllowWebKeyToggle')?.checked),
+      honeypotEnabled: Boolean($('secHoneypotToggle')?.checked),
+      honeypotAutoBan: Boolean($('secAutoBanToggle')?.checked),
+      bruteForceMaxFails: Number($('secMaxFailsInput')?.value || 5),
+      honeypotBanHours: Number($('secTrapBanHours')?.value ?? 168),
+      honeypotTarpitMs: Number($('secTarpitMs')?.value ?? 950),
+      alertWhatsappPhone: ($('secAlertWaPhone')?.value || '').trim(),
+      alertWebhookUrl: ($('secAlertWebhookUrl')?.value || '').trim(),
+      alertMinSeverity: $('secAlertMinSev')?.value || 'high',
+    };
+    const { res, data } = await apiFetch('/v1/admin/security/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (res.ok && data.ok) {
+      setSt($('secCfgStatus'), 'Políticas de defesa salvas na VPS.', 'ok');
+      toast('Políticas de segurança atualizadas.', 'ok');
+      await loadSecurityAll();
+    } else {
+      setSt($('secCfgStatus'), data.error || 'Erro ao salvar.', 'err');
+    }
+  });
+
+  $('btnSecTestAlert')?.addEventListener('click', async () => {
+    setSt($('secCfgStatus'), 'Disparando teste de ratoeira e alerta...', 'warn');
+    const { res, data } = await apiFetch('/v1/admin/security/test-alert', {
+      method: 'POST',
+      body: JSON.stringify({ sampleIp: '198.51.100.42' }),
+    });
+    if (res.ok && data.ok) {
+      const waOk = data.delivery?.results?.whatsapp?.ok;
+      const whOk = data.delivery?.results?.webhook?.ok;
+      const extras = [waOk ? 'WhatsApp OK' : null, whOk ? 'Webhook OK' : null].filter(Boolean).join(' · ');
+      setSt($('secCfgStatus'), `Teste registrado no Radar!${extras ? ' (' + extras + ')' : ''}`, 'ok');
+      toast('Evento de teste capturado no Radar.', 'ok');
+      await loadSecurityOverviewAndEvents(true);
+    } else {
+      setSt($('secCfgStatus'), data.error || 'Erro no teste.', 'err');
     }
   });
 

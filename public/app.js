@@ -321,9 +321,15 @@
     return `<span class="motto-g">${escapeHtml(word.slice(0, a))}</span><span class="motto-y">${escapeHtml(word.slice(a, b))}</span><span class="motto-b">${escapeHtml(word.slice(b))}</span>`;
   }
 
+  const CLEAN_LOGIN_FAVICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' fill='none'%3E%3Crect width='40' height='40' rx='10' fill='%23070B09'/%3E%3Crect x='1' y='1' width='38' height='38' rx='9' stroke='%2300C247' stroke-opacity='.35'/%3E%3Cpath d='M11 11H21.5C26.75 11 30 14.55 30 20C30 25.45 26.75 29 21.5 29H11V11Z' stroke='%23F3F6F4' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M16.5 20H24.5M21.5 16.5L25 20L21.5 23.5' stroke='%2300C247' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E";
+
   function updateFaviconFromLogo() {
     const fav = $('dynFavicon');
     if (!fav) return;
+    if (!sessionAuthed) {
+      fav.href = CLEAN_LOGIN_FAVICON;
+      return;
+    }
     if (themeCfg.customLogo) {
       fav.href = themeCfg.customLogo;
       return;
@@ -341,7 +347,6 @@
     $('stageSigilLogo').innerHTML = themeCfg.customLogo
       ? `<img src="${themeCfg.customLogo}" alt="" />`
       : makeLogoSvg(themeCfg.logoPreset || 'anon-br');
-    if ($('authCardLogo')) $('authCardLogo').innerHTML = html;
     $('btnClearCustomLogo').style.display = themeCfg.customLogo ? '' : 'none';
     updateFaviconFromLogo();
   }
@@ -441,7 +446,7 @@
       $('stageSigilMotto').innerHTML = '';
       $('stageRibbonMotto').innerHTML = '';
     }
-    document.title = motto ? `${t} — ${motto}` : t;
+    document.title = sessionAuthed ? (motto ? `${t} — ${motto}` : t) : 'Dispatch · J & Yuba';
 
     renderLogoVisuals();
     renderSymbols();
@@ -2723,7 +2728,6 @@
   renderAiProviderModels(aiState.provider, true);
   renderAiStatusUI();
   updateQueuePreview();
-  loadServerThemeIfNeeded();
 
   window.DispatchCore = {
     setAuthed(val) {
@@ -2733,6 +2737,10 @@
         lastCampaign = null;
         selectedWaChannelId = '';
         renderLogs();
+        document.title = 'Dispatch · J & Yuba';
+        updateFaviconFromLogo();
+      } else {
+        applyTheme(themeCfg, false);
       }
     },
     setWorkspaceApiKey(k) {

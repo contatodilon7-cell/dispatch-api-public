@@ -27,6 +27,12 @@ import {
   computeScheduledTime,
   parseUniversalWebhook,
 } from './webhooks.js';
+import {
+  ACTIVE_HONEYPOT_PATHS_DISPLAY,
+  createSecurityEngine,
+  extractClientIp,
+  parseDeviceLabel,
+} from './security.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
@@ -51,6 +57,7 @@ function readConfig() {
 const legacyCfg0 = readConfig();
 const store = createDatabase({ dataDir: DATA_DIR, legacyConfig: legacyCfg0 });
 const waManager = createWhatsAppManager({ dataDir: DATA_DIR, store });
+const sec = createSecurityEngine({ store, waManager });
 
 // ---- Phone & CSV Helpers ----
 function normalizePhone(phone, prefix = '55') {
@@ -938,15 +945,32 @@ function clearSessionCookie(res) {
 }
 
 function resolveRequestAuth(req) {
+  const ip = extractClientIp(req);
   const cookies = parseCookies(req);
   if (cookies[SESSION_COOKIE]) {
-    const ctx = store.getSessionContext(cookies[SESSION_COOKIE]);
-    if (ctx) return ctx;
+    const ctx = store.getSessionContext(cookies[SESSION_COOKIE], ip);
+    if (ctx) {
+      const cfg = sec.getConfig();
+      if (cfg.lockdownMode && ctx.user.role !== 'admin') return null;
+      return ctx;
+    }
   }
   const gotKey = req.header('x-api-key') || req.header('x-panel-token') || req.query.key || '';
   if (gotKey) {
     const ctx = store.getApiKeyContext(gotKey);
-    if (ctx) return ctx;
+    if (ctx) {
+      const cfg = sec.getConfig();
+      if (cfg.lockdownMode && ctx.user.role !== 'admin') return null;
+      return ctx;
+    }
+    // Track invalid API key attempts for key-spray detection
+    const rate = sec.checkRateLimit('bad_key_log', ip, 12, 60_000);
+    if (rate.allowed) {
+      sec.recordAuthFailure(req, {
+        ruleId: 'KEY_FAIL',
+        payloadSnippet: `Invalid API key header/query on ${req.method} ${req.path}`,
+      });
+    }
   }
   return null;
 }
@@ -962,6 +986,16 @@ function requireAuth(req, res, next) {
 
 function requireAdmin(req, res, next) {
   if (!req.ctx || req.ctx.user.role !== 'admin') {
+    sec.recordEvent(req, {
+      category: 'tamper',
+      severity: 'high',
+      ruleId: 'ADMIN_ACCESS_DENIED',
+      score: 85,
+      workspaceId: req.ctx?.workspace?.id || '',
+      userEmail: req.ctx?.user?.email || '',
+      payloadSnippet: `Acesso não autorizado a rota admin: ${req.method} ${req.originalUrl}`,
+      actionTaken: 'blocked',
+    });
     return res.status(403).json({ ok: false, error: 'Acesso restrito ao administrador.' });
   }
   return next();
@@ -984,9 +1018,17 @@ function publicWorkspaceSummary(ws) {
 
 // ---- Express App ----
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use(sec.headersMiddleware);
+app.use(sec.banGateMiddleware);
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+app.use(sec.honeypotAndSensorMiddleware);
+
+app.get('/robots.txt', (_req, res) => {
+  res.type('text/plain').send('User-agent: *\nDisallow: /\n');
+});
 
 // Static bundled artwork store
 const ASSET_BUFFERS = new Map();
@@ -1010,9 +1052,10 @@ app.get('/assets/:name', (req, res, next) => {
   return res.send(item.buf);
 });
 
-app.use('/assets', express.static(path.join(ROOT, 'public', 'assets'), { maxAge: '7d', etag: true }));
+app.use('/assets', express.static(path.join(ROOT, 'public', 'assets'), { maxAge: '7d', etag: true, dotfiles: 'deny' }));
 app.use(
   express.static(path.join(ROOT, 'public'), {
+    dotfiles: 'deny',
     setHeaders(res, filePath) {
       if (/\.(html|css|js)$/i.test(filePath)) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -1024,13 +1067,8 @@ app.use(
 function buildHealthPayload(ctx) {
   const cfg = readConfig();
   if (!ctx) {
-    return {
-      ok: true,
-      service: 'dispatch-api',
-      version: '2.0.0',
-      authenticated: false,
-      transport: cfg.transport,
-    };
+    // Minimal surface before auth: exposes zero version/service/transport details to scanners
+    return { ok: true };
   }
   const wsId = ctx.workspace.id;
   const channels = waManager.listWorkspaceChannelsStatus(wsId);
@@ -1042,7 +1080,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '2.0.0',
+    version: '2.1.0',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -1081,6 +1119,52 @@ app.get('/v1/health', (req, res) => {
 
 // ---- Auth Endpoints ----
 app.post('/v1/auth/login', (req, res) => {
+  const ip = extractClientIp(req);
+  const secCfg = sec.getConfig();
+
+  // Bot honeypot field check (invisible to human browsers, filled by automated credential stuffers)
+  const botField = String(req.body?.company_code || req.body?.website_url || '').trim();
+  if (botField) {
+    let actionTaken = 'blocked';
+    if (secCfg.honeypotAutoBan && !sec.isProtectedIp(ip)) {
+      actionTaken = 'auto_banned';
+      store.upsertIpBan({
+        ip,
+        reason: 'Bot capturado no campo isca do login (company_code)',
+        ruleId: 'HONEYPOT_BOT_FIELD',
+        source: 'auto',
+        score: 100,
+        durationHours: secCfg.honeypotBanHours,
+      });
+    }
+    sec.recordEvent(req, {
+      category: 'honeypot',
+      severity: 'critical',
+      ruleId: 'HONEYPOT_BOT_FIELD',
+      score: 100,
+      ip,
+      userEmail: String(req.body?.email || '').trim().toLowerCase(),
+      payloadSnippet: `Bot preencheu campo oculto: ${botField.slice(0, 120)}`,
+      actionTaken,
+    });
+    return res.status(401).json({ ok: false, error: 'E-mail ou senha incorretos.' });
+  }
+
+  // Sliding rate limit on login attempts
+  const rl = sec.checkRateLimit('login_post', ip, 15, 60_000);
+  if (!rl.allowed && !sec.isProtectedIp(ip)) {
+    sec.recordEvent(req, {
+      category: 'probe',
+      severity: 'high',
+      ruleId: 'LOGIN_RATE_LIMIT',
+      score: 80,
+      ip,
+      userEmail: String(req.body?.email || '').trim().toLowerCase(),
+      actionTaken: 'blocked',
+    });
+    return res.status(429).json({ ok: false, error: 'Muitas tentativas em sequência. Aguarde um minuto.' });
+  }
+
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   if (!email || !password) {
@@ -1088,14 +1172,69 @@ app.post('/v1/auth/login', (req, res) => {
   }
   const user = store.getUserByEmail(email);
   if (!user || !user.active || !verifyPassword(password, user.password_hash)) {
-    return res.status(401).json({ ok: false, error: 'E-mail ou senha incorretos.' });
+    const fail = sec.recordAuthFailure(req, {
+      ruleId: 'LOGIN_FAIL',
+      userEmail: email,
+      payloadSnippet: `Falha de login para ${email} (${user ? 'senha incorreta ou inativo' : 'e-mail inexistente'})`,
+    });
+    const extra = fail.banned
+      ? ' IP bloqueado temporariamente por segurança.'
+      : fail.remainingAttempts > 0 && fail.remainingAttempts <= 2
+        ? ` (${fail.remainingAttempts} tentativa(s) restante(s))`
+        : '';
+    return res.status(fail.banned ? 429 : 401).json({ ok: false, error: `E-mail ou senha incorretos.${extra}` });
   }
   const ws = store.getWorkspaceById(user.workspace_id);
   if (!ws || ws.status !== 'active') {
+    sec.recordEvent(req, {
+      category: 'auth_fail',
+      severity: 'low',
+      ruleId: 'PAUSED_ACCOUNT_LOGIN',
+      score: 25,
+      ip,
+      workspaceId: user.workspace_id,
+      userEmail: email,
+      actionTaken: 'blocked',
+      suppressExternalAlert: true,
+    });
     return res.status(403).json({ ok: false, error: 'Esta conta está pausada. Fale com o administrador.' });
   }
-  const sess = store.createSession(user);
+  if (secCfg.lockdownMode && user.role !== 'admin') {
+    sec.recordEvent(req, {
+      category: 'lockdown',
+      severity: 'medium',
+      ruleId: 'LOCKDOWN_BLOCK',
+      score: 50,
+      ip,
+      workspaceId: ws.id,
+      userEmail: email,
+      actionTaken: 'blocked',
+    });
+    return res.status(403).json({ ok: false, error: 'Painel em manutenção de segurança. Tente novamente em breve.' });
+  }
+
+  sec.clearAuthFailures(ip);
+  const ua = String(req.headers['user-agent'] || '');
+  const sess = store.createSession(user, {
+    ip,
+    userAgent: ua,
+    deviceLabel: parseDeviceLabel(ua),
+    authMethod: 'password',
+  });
   setSessionCookie(req, res, sess.token);
+  sec.recordEvent(req, {
+    category: 'auth_ok',
+    severity: 'info',
+    ruleId: 'LOGIN_OK',
+    score: 0,
+    ip,
+    workspaceId: ws.id,
+    userEmail: user.email,
+    payloadSnippet: `Acesso via e-mail/senha (${parseDeviceLabel(ua)})`,
+    actionTaken: 'logged',
+    acknowledged: true,
+    suppressExternalAlert: true,
+  });
   return res.json({
     ok: true,
     user: { id: user.id, email: user.email, name: user.name, role: user.role, workspaceId: ws.id },
@@ -1104,16 +1243,67 @@ app.post('/v1/auth/login', (req, res) => {
 });
 
 app.post('/v1/auth/login-key', (req, res) => {
+  const ip = extractClientIp(req);
+  const secCfg = sec.getConfig();
   const apiKey = String(req.body?.apiKey || '').trim();
   const ctx = store.getApiKeyContext(apiKey);
+
   if (!ctx) {
-    return res.status(401).json({ ok: false, error: 'API Key inválida ou conta pausada.' });
+    const fail = sec.recordAuthFailure(req, {
+      ruleId: 'KEY_FAIL',
+      payloadSnippet: `Tentativa com API Key inválida na tela de login (${apiKey ? apiKey.slice(0, 6) + '***' : 'vazia'})`,
+    });
+    return res.status(fail.banned ? 429 : 401).json({
+      ok: false,
+      error: fail.banned ? 'IP bloqueado por excesso de chaves inválidas.' : 'API Key inválida ou conta pausada.',
+    });
   }
+
+  // Respect admin policy: if web API key login is disabled, only allow Admin emergency access or reject clients
+  if (!secCfg.allowWebKeyLogin && ctx.user.role !== 'admin') {
+    sec.recordEvent(req, {
+      category: 'auth_fail',
+      severity: 'medium',
+      ruleId: 'WEB_KEY_DISABLED',
+      score: 40,
+      ip,
+      workspaceId: ctx.workspace.id,
+      userEmail: ctx.user.email,
+      actionTaken: 'blocked',
+      suppressExternalAlert: true,
+    });
+    return res.status(403).json({ ok: false, error: 'Acesso web por API Key desativado. Entre com seu e-mail e senha.' });
+  }
+
+  if (secCfg.lockdownMode && ctx.user.role !== 'admin') {
+    return res.status(403).json({ ok: false, error: 'Painel em manutenção de segurança. Tente novamente em breve.' });
+  }
+
+  sec.clearAuthFailures(ip);
+  const ua = String(req.headers['user-agent'] || '');
   const owner = store.getUserById(ctx.user.id);
   if (owner && owner.active) {
-    const sess = store.createSession(owner);
+    const sess = store.createSession(owner, {
+      ip,
+      userAgent: ua,
+      deviceLabel: parseDeviceLabel(ua),
+      authMethod: 'apikey',
+    });
     setSessionCookie(req, res, sess.token);
   }
+  sec.recordEvent(req, {
+    category: 'auth_ok',
+    severity: 'info',
+    ruleId: 'LOGIN_KEY_OK',
+    score: 0,
+    ip,
+    workspaceId: ctx.workspace.id,
+    userEmail: ctx.user.email,
+    payloadSnippet: `Acesso via API Key (${parseDeviceLabel(ua)})`,
+    actionTaken: 'logged',
+    acknowledged: true,
+    suppressExternalAlert: true,
+  });
   return res.json({
     ok: true,
     user: ctx.user,
@@ -1129,12 +1319,20 @@ app.post('/v1/auth/logout', (req, res) => {
 });
 
 app.get('/v1/auth/me', (req, res) => {
+  const secCfg = sec.getConfig();
   const ctx = resolveRequestAuth(req);
-  if (!ctx) return res.json({ ok: true, authenticated: false });
+  if (!ctx) {
+    return res.json({
+      ok: true,
+      authenticated: false,
+      allowWebKeyLogin: Boolean(secCfg.allowWebKeyLogin),
+    });
+  }
   return res.json({
     ok: true,
     authenticated: true,
     authType: ctx.authType,
+    allowWebKeyLogin: Boolean(secCfg.allowWebKeyLogin),
     user: ctx.user,
     workspace: {
       ...publicWorkspaceSummary(ctx.workspace),
@@ -1142,6 +1340,24 @@ app.get('/v1/auth/me', (req, res) => {
     },
     aiQuota: store.getAiQuotaState(ctx.workspace.id),
   });
+});
+
+// Client tamper/anomaly telemetry beacon (authenticated sessions only)
+app.post('/v1/sec/beacon', requireAuth, (req, res) => {
+  if (req.ctx.user.role === 'admin') return res.json({ ok: true });
+  const kind = String(req.body?.kind || 'CLIENT_ANOMALY').slice(0, 40).toUpperCase();
+  const detail = String(req.body?.detail || '').slice(0, 240);
+  sec.recordEvent(req, {
+    category: 'tamper',
+    severity: 'high',
+    ruleId: kind,
+    score: 80,
+    workspaceId: req.ctx.workspace.id,
+    userEmail: req.ctx.user.email,
+    payloadSnippet: detail || 'Manipulação detectada no cliente',
+    actionTaken: 'logged',
+  });
+  return res.json({ ok: true });
 });
 
 app.post('/v1/auth/change-password', requireAuth, (req, res) => {
@@ -1156,6 +1372,17 @@ app.post('/v1/auth/change-password', requireAuth, (req, res) => {
     return res.status(400).json({ ok: false, error: 'Senha atual incorreta.' });
   }
   store.updateUserPassword(user.id, newPassword);
+  sec.recordEvent(req, {
+    category: 'admin_action',
+    severity: 'info',
+    ruleId: 'PASSWORD_CHANGED',
+    score: 0,
+    workspaceId: req.ctx.workspace.id,
+    userEmail: user.email,
+    actionTaken: 'logged',
+    acknowledged: true,
+    suppressExternalAlert: true,
+  });
   return res.json({ ok: true, message: 'Senha atualizada com sucesso.' });
 });
 
@@ -1164,10 +1391,11 @@ app.post('/v1/workspace/rotate-api-key', requireAuth, (req, res) => {
   return res.json({ ok: true, apiKey });
 });
 
-// ---- Panel Theme Config ----
+// ---- Panel Theme Config (never leaked to unauthenticated visitors) ----
 app.get('/v1/panel-config', (req, res) => {
   const ctx = resolveRequestAuth(req);
-  const wsId = ctx ? ctx.workspace.id : ADMIN_WORKSPACE_ID;
+  if (!ctx) return res.json({ ok: true, config: null });
+  const wsId = ctx.workspace.id;
   const saved = store.kvGet(wsId, 'panel_theme') || (wsId !== ADMIN_WORKSPACE_ID ? store.kvGet(ADMIN_WORKSPACE_ID, 'panel_theme') : null);
   return res.json({ ok: true, config: saved?.value || null });
 });
@@ -2155,12 +2383,199 @@ app.post('/v1/admin/master-ai/test', requireAuth, requireAdmin, async (req, res)
   }
 });
 
+// ---- Admin Security, Access Control, Honeypot & Alert Endpoints ----
+app.get('/v1/admin/security/overview', requireAuth, requireAdmin, (req, res) => {
+  const myIp = extractClientIp(req);
+  return res.json({
+    ok: true,
+    myIp,
+    myIpWhitelisted: store.isIpWhitelisted(myIp),
+    summary: store.getSecuritySummary(),
+    config: sec.getConfig(),
+    traps: ACTIVE_HONEYPOT_PATHS_DISPLAY,
+  });
+});
+
+app.get('/v1/admin/security/events', requireAuth, requireAdmin, (req, res) => {
+  const events = store.listSecurityEvents({
+    category: String(req.query.category || 'all'),
+    severity: String(req.query.severity || 'all'),
+    ip: String(req.query.ip || ''),
+    limit: Number(req.query.limit || 120),
+    onlyAlerts: req.query.onlyAlerts === '1',
+  });
+  return res.json({ ok: true, events, summary: store.getSecuritySummary() });
+});
+
+app.post('/v1/admin/security/ack', requireAuth, requireAdmin, (req, res) => {
+  const id = req.body?.id ? Number(req.body.id) : null;
+  store.acknowledgeSecurityAlerts(id);
+  return res.json({ ok: true, summary: store.getSecuritySummary() });
+});
+
+app.delete('/v1/admin/security/events', requireAuth, requireAdmin, (_req, res) => {
+  store.clearSecurityEvents();
+  return res.json({ ok: true, summary: store.getSecuritySummary() });
+});
+
+app.get('/v1/admin/security/sessions', requireAuth, requireAdmin, (req, res) => {
+  const sessions = store.listActiveSessions(req.ctx.sessionHash || '');
+  return res.json({ ok: true, sessions });
+});
+
+app.delete('/v1/admin/security/sessions/:prefix', requireAuth, requireAdmin, (req, res) => {
+  const removed = store.revokeSessionByPrefix(req.params.prefix);
+  sec.recordEvent(req, {
+    category: 'admin_action',
+    severity: 'info',
+    ruleId: 'SESSION_REVOKED',
+    score: 0,
+    userEmail: req.ctx.user.email,
+    payloadSnippet: `Admin derrubou sessão ${req.params.prefix} (${removed} removida)`,
+    actionTaken: 'revoked',
+    acknowledged: true,
+    suppressExternalAlert: true,
+  });
+  return res.json({ ok: true, removed, sessions: store.listActiveSessions(req.ctx.sessionHash || '') });
+});
+
+app.post('/v1/admin/security/sessions/revoke-clients', requireAuth, requireAdmin, (req, res) => {
+  const removed = store.revokeAllClientSessions();
+  sec.recordEvent(req, {
+    category: 'admin_action',
+    severity: 'medium',
+    ruleId: 'REVOKE_ALL_CLIENTS',
+    score: 0,
+    userEmail: req.ctx.user.email,
+    payloadSnippet: `Admin encerrou ${removed} sessão(ões) de clientes`,
+    actionTaken: 'revoked',
+    acknowledged: true,
+    suppressExternalAlert: true,
+  });
+  return res.json({ ok: true, removed, sessions: store.listActiveSessions(req.ctx.sessionHash || '') });
+});
+
+app.get('/v1/admin/security/bans', requireAuth, requireAdmin, (req, res) => {
+  return res.json({
+    ok: true,
+    myIp: extractClientIp(req),
+    bans: store.listIpBans(),
+    whitelist: store.listIpWhitelist(),
+  });
+});
+
+app.post('/v1/admin/security/bans', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const ip = String(req.body?.ip || '').trim();
+    const myIp = extractClientIp(req);
+    if (!ip) return res.status(400).json({ ok: false, error: 'Informe o IP para banir.' });
+    if (ip === myIp) return res.status(400).json({ ok: false, error: 'Você não pode banir o seu próprio IP atual.' });
+    const ban = store.upsertIpBan({
+      ip,
+      reason: String(req.body?.reason || 'Banido manualmente pelo administrador').trim(),
+      ruleId: 'MANUAL_BAN',
+      source: 'manual',
+      score: 100,
+      durationHours: Number(req.body?.durationHours ?? 0),
+    });
+    sec.enrichIpAsync(ip);
+    sec.recordEvent(req, {
+      category: 'ban',
+      severity: 'medium',
+      ruleId: 'MANUAL_BAN',
+      score: 100,
+      ip,
+      userEmail: req.ctx.user.email,
+      payloadSnippet: ban.reason,
+      actionTaken: 'blocked',
+      acknowledged: true,
+      suppressExternalAlert: true,
+    });
+    return res.json({ ok: true, ban, bans: store.listIpBans() });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.delete('/v1/admin/security/bans/:ip', requireAuth, requireAdmin, (req, res) => {
+  store.removeIpBan(req.params.ip);
+  return res.json({ ok: true, bans: store.listIpBans() });
+});
+
+app.post('/v1/admin/security/whitelist', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const ip = String(req.body?.ip || extractClientIp(req)).trim();
+    const label = String(req.body?.label || 'IP Admin confiável').trim();
+    const item = store.addIpWhitelist(ip, label);
+    return res.json({ ok: true, item, whitelist: store.listIpWhitelist(), bans: store.listIpBans() });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.delete('/v1/admin/security/whitelist/:ip', requireAuth, requireAdmin, (req, res) => {
+  store.removeIpWhitelist(req.params.ip);
+  return res.json({ ok: true, whitelist: store.listIpWhitelist() });
+});
+
+app.post('/v1/admin/security/config', requireAuth, requireAdmin, (req, res) => {
+  const prev = sec.getConfig();
+  const next = sec.saveConfig(req.body || {});
+  if (!prev.lockdownMode && next.lockdownMode) {
+    store.revokeAllClientSessions();
+    sec.recordEvent(req, {
+      category: 'lockdown',
+      severity: 'high',
+      ruleId: 'LOCKDOWN_ENABLED',
+      score: 0,
+      userEmail: req.ctx.user.email,
+      payloadSnippet: 'Modo Lockdown ativado pelo Admin (sessões de clientes revogadas)',
+      actionTaken: 'revoked',
+      acknowledged: true,
+      suppressExternalAlert: true,
+    });
+  }
+  return res.json({ ok: true, config: next });
+});
+
+app.post('/v1/admin/security/test-alert', requireAuth, requireAdmin, async (req, res) => {
+  const fakeEv = sec.recordEvent(req, {
+    category: 'honeypot',
+    severity: 'critical',
+    ruleId: 'TEST_TRAP_ALERT',
+    score: 100,
+    ip: String(req.body?.sampleIp || '198.51.100.42'),
+    path: '/.env (teste de ratoeira)',
+    payloadSnippet: 'Disparo de teste do painel de segurança Dispatch · J & Yuba',
+    actionTaken: 'logged',
+    acknowledged: false,
+    suppressExternalAlert: true,
+  });
+  const delivery = await sec.sendExternalAlert(fakeEv, { force: true });
+  return res.json({ ok: true, event: fakeEv, delivery, summary: store.getSecuritySummary() });
+});
+
+// Clean catch-all 404 (prevents Express default HTML route reflection & stack leakage)
+app.use((req, res) => {
+  if (req.path.startsWith('/v1/')) {
+    return res.status(404).json({ ok: false, error: 'Endpoint não encontrado.' });
+  }
+  return res.status(404).type('text/plain').send('Not Found');
+});
+
+// Global error handler (never expose internal stack traces to external clients)
+app.use((err, _req, res, _next) => {
+  console.error('[server-error]', err?.message || err);
+  if (res.headersSent) return;
+  return res.status(500).json({ ok: false, error: 'Erro interno do servidor.' });
+});
+
 // ---- Start Server ----
 const port = Number(process.env.PORT || legacyCfg0.port || 8080);
 
 const server = app.listen(port, async () => {
   console.log('');
-  console.log('Dispatch API v2.0 (Multi-Workspace + SQLite + Webhooks + Bases) no ar');
+  console.log('Dispatch API v2.1 (Security Shield + Honeypot + Access Control + Multi-Workspace) no ar');
   console.log(`  Painel:  http://localhost:${port}/`);
   console.log(`  Health:  http://localhost:${port}/health`);
   console.log(`  DB:      ${store.dbPath}`);
@@ -2180,6 +2595,7 @@ const server = app.listen(port, async () => {
 
 function gracefulShutdown() {
   clearInterval(webhookInterval);
+  sec.shutdown();
   for (const runner of activeRunners.values()) {
     runner.stop = true;
     if (runner.timer) clearTimeout(runner.timer);
