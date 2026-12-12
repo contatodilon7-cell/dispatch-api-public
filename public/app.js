@@ -153,6 +153,7 @@
     logoFrame: 'tatico',
     logoSize: 36,
     symbolPack: 'anon-br',
+    fontPack: 'tatico',
     mottoStyle: 'flag-tricolor',
     stageOverlay: 'checker',
     flagBar: 'brasil',
@@ -306,6 +307,7 @@
     if (REMOVED_BGS.has(merged.bgSrc)) merged.bgSrc = DEFAULT_THEME.bgSrc;
     if (!LOGO_PRESETS.some((p) => p.id === merged.logoPreset)) merged.logoPreset = DEFAULT_THEME.logoPreset;
     if (!SYMBOL_PACKS[merged.symbolPack]) merged.symbolPack = DEFAULT_THEME.symbolPack;
+    if (!['tatico', 'cyber', 'imperial', 'brutal'].includes(merged.fontPack)) merged.fontPack = DEFAULT_THEME.fontPack;
     return merged;
   }
 
@@ -313,6 +315,7 @@
     themeCfg = sanitizeTheme(cfg);
     const root = document.documentElement;
     root.setAttribute('data-theme', themeCfg.theme);
+    root.setAttribute('data-font', themeCfg.fontPack);
     root.setAttribute('data-layout', themeCfg.layout);
     root.setAttribute('data-fit', themeCfg.fit);
     root.setAttribute('data-logo-frame', themeCfg.logoFrame);
@@ -412,6 +415,9 @@
     });
     document.querySelectorAll('[data-symbol-opt]').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.symbolOpt === themeCfg.symbolPack));
+    });
+    document.querySelectorAll('[data-font-opt]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.fontOpt === themeCfg.fontPack));
     });
     document.querySelectorAll('[data-motto-style-opt]').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.mottoStyleOpt === themeCfg.mottoStyle));
@@ -549,6 +555,9 @@
   });
   document.querySelectorAll('[data-symbol-opt]').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, symbolPack: btn.dataset.symbolOpt }));
+  });
+  document.querySelectorAll('[data-font-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => applyTheme({ ...themeCfg, fontPack: btn.dataset.fontOpt }));
   });
   document.querySelectorAll('[data-motto-style-opt]').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, mottoStyle: btn.dataset.mottoStyleOpt }));
