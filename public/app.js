@@ -383,6 +383,21 @@
   let consoleHoverExpanded = false;
   let consoleResizing = false;
   let consoleAnimTimer = null;
+  let consoleAnimRaf = 0;
+
+  function setShellConsoleTrack(px) {
+    const shell = document.querySelector('.shell');
+    const root = document.documentElement;
+    if (!shell) return;
+    if (px > 0 && window.innerWidth > 960 && themeCfg.layout !== 'wide' && !document.body.classList.contains('peek-art')) {
+      const val = Math.round(px) + 'px';
+      root.style.setProperty('--console-width', val);
+      shell.style.gridTemplateColumns = `minmax(0, 1fr) ${val}`;
+    } else {
+      root.style.removeProperty('--console-width');
+      shell.style.removeProperty('grid-template-columns');
+    }
+  }
 
   function getConsoleBounds() {
     const vw = window.innerWidth || 1440;
@@ -407,18 +422,15 @@
     );
   }
 
-  function syncConsoleWidthState(explicitPx = null) {
-    const root = document.documentElement;
+  function syncConsoleWidthState(explicitPx = null, applyTrack = true) {
     const shell = document.querySelector('.shell');
     const bounds = getConsoleBounds();
     const savedW = Number(themeCfg.consoleWidth || 0);
     let targetW = explicitPx !== null ? explicitPx : savedW;
     if (targetW > 0) targetW = Math.max(bounds.minW, Math.min(bounds.maxW, Math.round(targetW)));
 
-    if (targetW > 0 && window.innerWidth > 960 && themeCfg.layout !== 'wide') {
-      root.style.setProperty('--console-width', targetW + 'px');
-    } else {
-      root.style.removeProperty('--console-width');
+    if (applyTrack) {
+      setShellConsoleTrack(targetW > 0 ? targetW : 0);
     }
 
     const effectiveW = targetW > 0 ? targetW : bounds.defaultW;
@@ -464,7 +476,6 @@
   }
 
   function animateConsoleWidth(targetPx, commitSaved = false) {
-    const root = document.documentElement;
     const shell = document.querySelector('.shell');
     const pane = $('consoleMain');
     const bounds = getConsoleBounds();
@@ -477,26 +488,32 @@
     const endPx = targetPx > 0 ? Math.max(bounds.minW, Math.min(bounds.maxW, Math.round(targetPx))) : bounds.defaultW;
 
     clearTimeout(consoleAnimTimer);
-    shell.classList.remove('is-console-animating');
-    root.style.setProperty('--console-width', startPx + 'px');
-    void shell.offsetWidth;
-    shell.classList.add('is-console-animating');
-    root.style.setProperty('--console-width', endPx + 'px');
+    if (consoleAnimRaf) { cancelAnimationFrame(consoleAnimRaf); consoleAnimRaf = 0; }
 
     if (commitSaved) {
       themeCfg = sanitizeTheme({ ...themeCfg, consoleWidth: targetPx > 0 ? endPx : 0 });
       themeCfg.updatedAt = Date.now();
       try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
     }
-    syncConsoleWidthState(targetPx > 0 ? endPx : endPx);
 
-    consoleAnimTimer = setTimeout(() => {
-      shell.classList.remove('is-console-animating');
-      if (targetPx <= 0 && !consoleHoverExpanded) {
-        root.style.removeProperty('--console-width');
-      }
-      syncConsoleWidthState(consoleHoverExpanded ? endPx : null);
-    }, 280);
+    shell.classList.remove('is-console-animating');
+    setShellConsoleTrack(startPx);
+    void shell.offsetWidth;
+
+    consoleAnimRaf = requestAnimationFrame(() => {
+      consoleAnimRaf = 0;
+      shell.classList.add('is-console-animating');
+      setShellConsoleTrack(endPx);
+      syncConsoleWidthState(endPx, false);
+
+      consoleAnimTimer = setTimeout(() => {
+        shell.classList.remove('is-console-animating');
+        if (targetPx <= 0 && !consoleHoverExpanded) {
+          setShellConsoleTrack(0);
+        }
+        syncConsoleWidthState(consoleHoverExpanded ? endPx : null, false);
+      }, 280);
+    });
   }
 
   function applyTheme(cfg, persistLocal = true) {

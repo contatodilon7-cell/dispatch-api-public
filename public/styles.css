@@ -568,7 +568,7 @@ body.peek-art .stage-live-dock,
 body.peek-art .stage-ribbon { display: none !important; }
 body.peek-art .stage-canvas { padding: 16px 20px 8px !important; }
 body.peek-art .shell,
-html[data-layout="full"] body.peek-art .shell { grid-template-columns: 1fr; }
+html[data-layout="full"] body.peek-art .shell { grid-template-columns: 1fr !important; }
 body.peek-art .stage-pane { width: 100%; }
 
 html[data-layout="full"] .shell {
