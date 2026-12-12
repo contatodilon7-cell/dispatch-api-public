@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { DEFAULT_SPLIT_CONFIG, calculateSplitAmounts, roundMoney } from './split-engine.js';
+import { encryptVoiceBuffer } from './voice-engine.js';
 
 export const ADMIN_WORKSPACE_ID = 'ws_admin';
 export const ADMIN_CHANNEL_ID = 'ch_admin_main';
@@ -494,6 +495,28 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     CREATE INDEX IF NOT EXISTS idx_links_ws_phone ON tracked_links(workspace_id, phone);
     CREATE INDEX IF NOT EXISTS idx_claims_ws ON payment_claims(workspace_id, claimed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_claims_status ON payment_claims(status, claimed_at);
+
+    CREATE TABLE IF NOT EXISTS voice_profiles (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      gender TEXT NOT NULL DEFAULT 'male',
+      base_lang TEXT NOT NULL DEFAULT 'pt-BR',
+      default_style TEXT NOT NULL DEFAULT 'natural',
+      mic_profile TEXT NOT NULL DEFAULT 'whatsapp_real',
+      notes TEXT NOT NULL DEFAULT '',
+      rel_path TEXT NOT NULL,
+      mimetype TEXT NOT NULL DEFAULT 'audio/wav',
+      duration_sec REAL NOT NULL DEFAULT 0,
+      quality TEXT NOT NULL DEFAULT 'boa',
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      audio_hash TEXT NOT NULL DEFAULT '',
+      encrypted INTEGER NOT NULL DEFAULT 1,
+      external_voice_id TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_voices_ws ON voice_profiles(workspace_id, created_at DESC);
   `);
 
   // Safe schema migrations for existing SQLite databases (preserves live sessions & data)
@@ -537,12 +560,14 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
     addColIfMissing('campaigns', 'scheduled_start_at', "scheduled_start_at TEXT NOT NULL DEFAULT ''");
     addColIfMissing('campaigns', 'media_id', "media_id TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('campaigns', 'voice_json', "voice_json TEXT NOT NULL DEFAULT '{}'");
 
     addColIfMissing('webhook_events', 'cadence_group_id', "cadence_group_id TEXT NOT NULL DEFAULT ''");
     addColIfMissing('webhook_events', 'step_index', 'step_index INTEGER NOT NULL DEFAULT 1');
     addColIfMissing('webhook_events', 'step_total', 'step_total INTEGER NOT NULL DEFAULT 1');
     addColIfMissing('webhook_events', 'step_message', "step_message TEXT NOT NULL DEFAULT ''");
     addColIfMissing('webhook_events', 'media_id', "media_id TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('webhook_events', 'voice_json', "voice_json TEXT NOT NULL DEFAULT '{}'");
     addColIfMissing('webhook_events', 'attributed_revenue', 'attributed_revenue REAL NOT NULL DEFAULT 0');
     addColIfMissing('webhook_events', 'attributed_send_log_id', 'attributed_send_log_id INTEGER NOT NULL DEFAULT 0');
 
@@ -1795,9 +1820,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     db.prepare(`
       INSERT INTO campaigns (
         id, workspace_id, channel_id, status, message, occasion_templates_json,
-        interval_sec, interval_max_sec, ai_json, total, sent, failed, current_index,
+        interval_sec, interval_max_sec, ai_json, voice_json, total, sent, failed, current_index,
         next_send_at, scheduled_start_at, media_id, started_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?)
     `).run(
       id,
       workspaceId,
@@ -1808,6 +1833,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       Number(payload.intervalSec || 60),
       Number(payload.intervalMaxSec || payload.intervalSec || 60),
       JSON.stringify(payload.ai || {}),
+      JSON.stringify(payload.voice || {}),
       payload.items.length,
       isFuture ? schedAt : '',
       isFuture ? schedAt : '',
@@ -1846,8 +1872,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     if (!c) return null;
     let occTpls = {};
     let ai = {};
+    let voice = {};
     try { occTpls = JSON.parse(c.occasion_templates_json || '{}'); } catch {}
     try { ai = JSON.parse(c.ai_json || '{}'); } catch {}
+    try { voice = JSON.parse(c.voice_json || '{}'); } catch {}
     return {
       id: c.id,
       workspaceId: c.workspace_id,
@@ -1863,6 +1891,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       intervalSec: c.interval_sec,
       intervalMaxSec: c.interval_max_sec,
       ai,
+      voice,
       total: c.total,
       sent: c.sent,
       failed: c.failed,
@@ -2056,9 +2085,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       INSERT INTO webhook_events (
         id, workspace_id, source, event_type, occasion, phone, name, email,
         order_ref, amount, vars_json, raw_json, status, scheduled_for,
-        cadence_group_id, step_index, step_total, step_message, media_id,
+        cadence_group_id, step_index, step_total, step_message, media_id, voice_json,
         attributed_revenue, attributed_send_log_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       workspaceId,
@@ -2079,6 +2108,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       Number(ev.stepTotal || 1),
       String(ev.stepMessage || ''),
       String(ev.mediaId || ''),
+      JSON.stringify(ev.voice || {}),
       Number(ev.attributedRevenue || 0),
       Number(ev.attributedSendLogId || 0),
       now
@@ -2088,7 +2118,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
   function mapWebhookRow(r) {
     let vars = {};
+    let voice = {};
     try { vars = JSON.parse(r.vars_json || '{}'); } catch {}
+    try { voice = JSON.parse(r.voice_json || '{}'); } catch {}
     return {
       id: r.id,
       workspaceId: r.workspace_id,
@@ -2101,6 +2133,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       orderRef: r.order_ref,
       amount: r.amount,
       vars,
+      voice,
       status: r.status,
       scheduledFor: r.scheduled_for,
       cadenceGroupId: r.cadence_group_id || '',
@@ -3722,6 +3755,144 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     };
   }
 
+  // ---- Cloned Voice Profiles (AES-256-GCM Encrypted at Rest) ----
+  function mapVoiceProfileRow(r) {
+    return {
+      id: r.id,
+      voiceId: `clone:${r.id}`,
+      workspaceId: r.workspace_id,
+      name: r.name,
+      gender: r.gender || 'male',
+      baseLang: r.base_lang || 'pt-BR',
+      defaultStyle: r.default_style || 'natural',
+      micProfile: r.mic_profile || 'whatsapp_real',
+      notes: r.notes || '',
+      mimetype: r.mimetype || 'audio/wav',
+      durationSec: Number(r.duration_sec || 0),
+      quality: r.quality || 'boa',
+      sizeBytes: Number(r.size_bytes || 0),
+      audioHash: r.audio_hash || '',
+      encrypted: Boolean(r.encrypted),
+      externalVoiceId: r.external_voice_id || '',
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  function createVoiceProfile(workspaceId, {
+    name,
+    gender = 'male',
+    baseLang = 'pt-BR',
+    defaultStyle = 'natural',
+    micProfile = 'whatsapp_real',
+    notes = '',
+    wavBuffer,
+    mimetype = 'audio/wav',
+    durationSec = 0,
+    quality = 'boa',
+    externalVoiceId = '',
+  }) {
+    if (!Buffer.isBuffer(wavBuffer) || wavBuffer.length < 512) {
+      throw new Error('Amostra de áudio vazia ou muito curta (envie ao menos 3 segundos de voz).');
+    }
+    if (wavBuffer.length > 18 * 1024 * 1024) {
+      throw new Error('Amostra muito grande (máx. 18 MB).');
+    }
+    const cleanName = String(name || '').trim().slice(0, 60);
+    if (!cleanName) throw new Error('Informe um nome para a voz clonada.');
+
+    const id = 'vc_' + crypto.randomBytes(6).toString('hex');
+    const now = new Date().toISOString();
+    const audioHash = crypto.createHash('sha256').update(wavBuffer).digest('hex').slice(0, 24);
+    const encBuf = encryptVoiceBuffer(wavBuffer, dataDir);
+    const wsDir = path.join(dataDir, 'voices', workspaceId);
+    fs.mkdirSync(wsDir, { recursive: true });
+    const relPath = path.join('voices', workspaceId, `${id}.enc`);
+    fs.writeFileSync(path.join(dataDir, relPath), encBuf, { mode: 0o600 });
+
+    const cleanGender = ['male', 'female', 'neutral'].includes(String(gender)) ? String(gender) : 'male';
+    db.prepare(`
+      INSERT INTO voice_profiles (
+        id, workspace_id, name, gender, base_lang, default_style, mic_profile, notes,
+        rel_path, mimetype, duration_sec, quality, size_bytes, audio_hash, encrypted,
+        external_voice_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+    `).run(
+      id,
+      workspaceId,
+      cleanName,
+      cleanGender,
+      String(baseLang || 'pt-BR').slice(0, 20),
+      String(defaultStyle || 'natural').slice(0, 24),
+      String(micProfile || 'whatsapp_real').slice(0, 32),
+      String(notes || '').trim().slice(0, 220),
+      relPath,
+      String(mimetype || 'audio/wav').slice(0, 60),
+      Number(durationSec || 0),
+      String(quality || 'boa').slice(0, 24),
+      wavBuffer.length,
+      audioHash,
+      String(externalVoiceId || '').trim().slice(0, 80),
+      now,
+      now
+    );
+    return getVoiceProfile(workspaceId, id, { includeBuffer: false });
+  }
+
+  function listVoiceProfiles(workspaceId) {
+    return db
+      .prepare('SELECT * FROM voice_profiles WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 60')
+      .all(workspaceId)
+      .map(mapVoiceProfileRow);
+  }
+
+  function getVoiceProfile(workspaceId, idOrVoiceId, { includeBuffer = false } = {}) {
+    const cleanId = String(idOrVoiceId || '').replace(/^clone:/, '').trim();
+    if (!cleanId) return null;
+    const row = db
+      .prepare('SELECT * FROM voice_profiles WHERE workspace_id = ? AND id = ?')
+      .get(workspaceId, cleanId);
+    if (!row) return null;
+    const mapped = mapVoiceProfileRow(row);
+    if (includeBuffer) {
+      const absPath = path.join(dataDir, row.rel_path);
+      if (!fs.existsSync(absPath)) return null;
+      mapped.buffer = fs.readFileSync(absPath);
+    }
+    return mapped;
+  }
+
+  function updateVoiceProfile(workspaceId, idOrVoiceId, patch = {}) {
+    const cleanId = String(idOrVoiceId || '').replace(/^clone:/, '').trim();
+    const cur = getVoiceProfile(workspaceId, cleanId, { includeBuffer: false });
+    if (!cur) throw new Error('Voz não encontrada.');
+    const now = new Date().toISOString();
+    const name = patch.name !== undefined ? (String(patch.name).trim().slice(0, 60) || cur.name) : cur.name;
+    const gender = patch.gender !== undefined && ['male', 'female', 'neutral'].includes(String(patch.gender)) ? String(patch.gender) : cur.gender;
+    const baseLang = patch.baseLang !== undefined ? String(patch.baseLang).slice(0, 20) : cur.baseLang;
+    const defaultStyle = patch.defaultStyle !== undefined ? String(patch.defaultStyle).slice(0, 24) : cur.defaultStyle;
+    const micProfile = patch.micProfile !== undefined ? String(patch.micProfile).slice(0, 32) : cur.micProfile;
+    const notes = patch.notes !== undefined ? String(patch.notes).trim().slice(0, 220) : cur.notes;
+    const externalVoiceId = patch.externalVoiceId !== undefined ? String(patch.externalVoiceId).trim().slice(0, 80) : cur.externalVoiceId;
+    db.prepare(`
+      UPDATE voice_profiles
+      SET name = ?, gender = ?, base_lang = ?, default_style = ?, mic_profile = ?, notes = ?, external_voice_id = ?, updated_at = ?
+      WHERE workspace_id = ? AND id = ?
+    `).run(name, gender, baseLang, defaultStyle, micProfile, notes, externalVoiceId, now, workspaceId, cleanId);
+    return getVoiceProfile(workspaceId, cleanId, { includeBuffer: false });
+  }
+
+  function deleteVoiceProfile(workspaceId, idOrVoiceId) {
+    const cleanId = String(idOrVoiceId || '').replace(/^clone:/, '').trim();
+    const row = db
+      .prepare('SELECT id, rel_path FROM voice_profiles WHERE workspace_id = ? AND id = ?')
+      .get(workspaceId, cleanId);
+    if (!row) return false;
+    db.prepare('DELETE FROM voice_profiles WHERE workspace_id = ? AND id = ?').run(workspaceId, cleanId);
+    try { fs.rmSync(path.join(dataDir, row.rel_path), { force: true }); } catch {}
+    return true;
+  }
+
   return {
     db,
     dbPath,
@@ -3863,5 +4034,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     updatePaymentClaim,
     matchPendingClaimsForPhone,
     getSplitSummary,
+    createVoiceProfile,
+    listVoiceProfiles,
+    getVoiceProfile,
+    updateVoiceProfile,
+    deleteVoiceProfile,
   };
 }

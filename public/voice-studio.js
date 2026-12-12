@@ -1,0 +1,875 @@
+// Open-Source Voice Cloning & Multilingual WhatsApp PTT Humanizer Studio Controller
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const core = () => window.DispatchCore;
+
+  let voiceState = {
+    loaded: false,
+    profiles: [],
+    presets: [],
+    languages: [],
+    styles: [],
+    micProfiles: [],
+    engine: {
+      engineMode: 'auto_opensource',
+      defaultMicProfile: 'whatsapp_real',
+      defaultStyle: 'natural',
+      defaultLang: 'auto',
+      defaultDeliveryMode: 'audio_plus_links',
+      fallbackToNeural: true,
+      ffmpegAvailable: false,
+    },
+    genderFilter: 'all',
+    lastSynth: null,
+  };
+
+  let cloneRecStream = null;
+  let cloneRecInstance = null;
+  let cloneRecChunks = [];
+  let cloneRecTimer = null;
+  let cloneRecSec = 0;
+  let pendingCloneData = null; // { dataBase64, filename, mimetype }
+
+  async function apiFetch(url, opts = {}) {
+    const res = await fetch(url, {
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+      ...opts,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) window.__onAuthExpired?.();
+    return { res, data };
+  }
+
+  function toast(msg, kind = '') { core()?.showToast(msg, kind); }
+  function esc(s) { return core()?.escapeHtml(s) ?? String(s || ''); }
+  function setSt(el, msg, kind = '') { if (el) core()?.setStatus(el, msg, kind); }
+
+  function genderLabel(g) {
+    if (g === 'female') return 'Feminina';
+    if (g === 'male') return 'Masculina';
+    return 'Neutra';
+  }
+
+  function qualityBadge(q) {
+    if (q === 'otima') return '<span class="mini-tag ok">Qualidade Ótima</span>';
+    if (q === 'curta') return '<span class="mini-tag warn">Amostra Curta</span>';
+    return '<span class="mini-tag ok">Qualidade Boa</span>';
+  }
+
+  function buildVoiceOptionsHtml(selectedId = '', genderFilter = 'all') {
+    const profs = (voiceState.profiles || []).filter((p) => {
+      if (genderFilter === 'cloned') return true;
+      if (genderFilter === 'male' || genderFilter === 'female') return p.gender === genderFilter;
+      return true;
+    });
+    const malePresets = (voiceState.presets || []).filter((v) => v.gender === 'male');
+    const femalePresets = (voiceState.presets || []).filter((v) => v.gender === 'female');
+
+    const groups = [];
+    if (profs.length) {
+      groups.push(`<optgroup label="Minhas Vozes Clonadas (AES-256)">${profs.map((p) =>
+        `<option value="${esc(p.voiceId)}"${p.voiceId === selectedId ? ' selected' : ''}>[CLONE] ${esc(p.name)} · ${genderLabel(p.gender)} (${esc(p.baseLang)})</option>`
+      ).join('')}</optgroup>`);
+    }
+    if (genderFilter !== 'cloned' && genderFilter !== 'female' && malePresets.length) {
+      groups.push(`<optgroup label="Vozes Masculinas (Grátis · Instantâneas)">${malePresets.map((v) =>
+        `<option value="${esc(v.id)}"${v.id === selectedId ? ' selected' : ''}>♂ ${esc(v.name)} · ${esc(v.tag)}</option>`
+      ).join('')}</optgroup>`);
+    }
+    if (genderFilter !== 'cloned' && genderFilter !== 'male' && femalePresets.length) {
+      groups.push(`<optgroup label="Vozes Femininas (Grátis · Instantâneas)">${femalePresets.map((v) =>
+        `<option value="${esc(v.id)}"${v.id === selectedId ? ' selected' : ''}>♀ ${esc(v.name)} · ${esc(v.tag)}</option>`
+      ).join('')}</optgroup>`);
+    }
+    if (!groups.length) {
+      return '<option value="edge:pt-BR-AntonioNeural">♂ Antônio · BR (Natural)</option>';
+    }
+    return groups.join('');
+  }
+
+  function populateAllVoiceSelects() {
+    const selects = [
+      { id: 'vsVoiceSelect', filter: voiceState.genderFilter },
+      { id: 'directVoiceId', filter: 'all' },
+      { id: 'campVoiceId', filter: 'all' },
+      { id: 'whVoiceId', filter: 'all' },
+    ];
+    for (const item of selects) {
+      const el = $(item.id);
+      if (!el) continue;
+      const prev = el.value;
+      const defaultPick = (voiceState.profiles[0]?.voiceId) || 'edge:pt-BR-AntonioNeural';
+      el.innerHTML = buildVoiceOptionsHtml(prev || defaultPick, item.filter);
+      if (prev && [...el.options].some((o) => o.value === prev)) {
+        el.value = prev;
+      } else if (el.options.length) {
+        el.selectedIndex = 0;
+      }
+    }
+
+    // Update badge count on Voz tab (cloned voices count)
+    const cnt = $('tabVozCount');
+    if (cnt) {
+      const n = (voiceState.profiles || []).length;
+      cnt.textContent = String(n);
+      cnt.style.display = n > 0 ? '' : 'none';
+    }
+    const pill = $('vsClonedCount');
+    if (pill) pill.textContent = String((voiceState.profiles || []).length);
+
+    // Sync engine status badge
+    const badge = $('vsEnginePill');
+    if (badge) {
+      const modeMap = {
+        auto_opensource: 'OPEN-SOURCE · GRÁTIS',
+        chatterbox_hf: 'CHATTERBOX ZEROGPU',
+        edge_neural: 'NEURAL GRÁTIS',
+        self_hosted: 'SERVIDOR PRÓPRIO',
+        elevenlabs: 'ELEVENLABS',
+      };
+      badge.textContent = modeMap[voiceState.engine?.engineMode] || 'OPEN-SOURCE';
+      badge.className = 'sec-shield-pill ok';
+    }
+
+    const ffBadge = $('vsFfmpegBadge');
+    if (ffBadge) {
+      ffBadge.textContent = voiceState.engine?.ffmpegAvailable
+        ? 'FFMPEG DSP ATIVO (OGG/OPUS PTT)'
+        : 'MODO COMPATIBILIDADE (WAV/MP3)';
+      ffBadge.className = 'mini-tag ' + (voiceState.engine?.ffmpegAvailable ? 'ok' : 'warn');
+    }
+
+    updateVoiceSummaryBadges();
+  }
+
+  function updateVoiceSummaryBadges() {
+    const dirOn = Boolean($('directVoiceToggle')?.checked);
+    if ($('directVoiceBadge')) {
+      $('directVoiceBadge').className = 'ai-pill ' + (dirOn ? 'ok' : '');
+      $('directVoiceBadge').textContent = dirOn ? 'PTT ativo' : 'texto normal';
+    }
+    const campOn = Boolean($('campVoiceToggle')?.checked);
+    if ($('campVoiceBadge')) {
+      $('campVoiceBadge').className = 'ai-pill ' + (campOn ? 'ok' : '');
+      $('campVoiceBadge').textContent = campOn ? '1 áudio / cliente' : 'desligado';
+    }
+  }
+
+  function renderWaveformBars(container, bars = []) {
+    if (!container) return;
+    const arr = Array.isArray(bars) && bars.length ? bars : Array.from({ length: 48 }, (_, i) => 18 + ((i * 23) % 68));
+    // Downsample to 48 clean bars so it fits both narrow & wide consoles
+    const step = arr.length / 48;
+    const html = [];
+    for (let i = 0; i < 48; i++) {
+      const val = Math.max(8, Math.min(100, Number(arr[Math.floor(i * step)] || 15)));
+      html.push(`<i style="height:${val}%"></i>`);
+    }
+    container.innerHTML = html.join('');
+  }
+
+  function renderClonedProfilesList() {
+    const box = $('vsProfilesList');
+    if (!box) return;
+    const list = voiceState.profiles || [];
+    if (!list.length) {
+      box.innerHTML = '<div class="stage-feed-empty">Nenhuma voz clonada ainda. Suba um áudio de 10s a 30s (pode baixar do próprio WhatsApp) acima para clonar e criptografar sua voz.</div>';
+      return;
+    }
+    box.innerHTML = list.map((p) => `
+      <div class="item-row">
+        <div class="item-row-main">
+          <div class="item-row-title">
+            <span>${esc(p.name)}</span>
+            <span class="mini-tag ok">AES-256</span>
+            <span class="mini-tag">${esc(genderLabel(p.gender))}</span>
+            <span class="mini-tag">${esc(p.baseLang)}</span>
+            ${qualityBadge(p.quality)}
+          </div>
+          <div class="item-row-meta">
+            ${p.durationSec ? p.durationSec + 's · ' : ''}Estilo padrão: ${esc(p.defaultStyle)} · Filtro: ${esc(p.micProfile)}${p.notes ? ' · ' + esc(p.notes) : ''}
+          </div>
+          <audio controls preload="none" src="/v1/voices/${encodeURIComponent(p.id)}/sample" style="height:28px;width:100%;max-width:290px;margin-top:6px"></audio>
+        </div>
+        <div class="item-row-actions">
+          <button class="btn btn-primary btn-sm" type="button" data-vs-pick="${esc(p.voiceId)}">Usar</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-vs-apply-queue="${esc(p.voiceId)}">Na Fila</button>
+          <button class="btn btn-danger btn-sm" type="button" data-vs-del="${esc(p.id)}">Excluir</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderPresetCatalog() {
+    const box = $('vsPresetCatalogList');
+    if (!box) return;
+    const gFilter = $('vsCatalogGenderFilter')?.value || 'all';
+    const lFilter = $('vsCatalogLangFilter')?.value || 'all';
+    const items = (voiceState.presets || []).filter((v) => {
+      if (gFilter !== 'all' && v.gender !== gFilter) return false;
+      if (lFilter !== 'all' && v.lang !== lFilter) return false;
+      return true;
+    });
+    if (!items.length) {
+      box.innerHTML = '<div class="stage-feed-empty">Nenhuma voz pronta encontrada para este filtro.</div>';
+      return;
+    }
+    box.innerHTML = items.map((v) => `
+      <div class="item-row">
+        <div class="item-row-main">
+          <div class="item-row-title">
+            <span>${v.gender === 'female' ? '♀' : '♂'} ${esc(v.name)}</span>
+            <span class="mini-tag">${esc(v.lang)}</span>
+            ${v.multilingual ? '<span class="mini-tag ok">MULTILÍNGUE</span>' : ''}
+            <span class="mini-tag">${esc(genderLabel(v.gender))}</span>
+          </div>
+          <div class="item-row-meta">${esc(v.tag)} · Grátis · ~1,5s</div>
+        </div>
+        <div class="item-row-actions">
+          <button class="btn btn-secondary btn-sm" type="button" data-vs-test-preset="${esc(v.id)}" data-vs-test-lang="${esc(v.lang)}">▶ Ouvir</button>
+          <button class="btn btn-primary btn-sm" type="button" data-vs-pick="${esc(v.id)}">Usar</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function applyEngineConfigToForm() {
+    const e = voiceState.engine || {};
+    if ($('vsCfgMode')) $('vsCfgMode').value = e.engineMode || 'auto_opensource';
+    if ($('vsCfgHfHint')) $('vsCfgHfHint').textContent = e.hasHfToken ? `ativo: ${e.hfTokenHint}` : 'opcional · grátis no huggingface.co';
+    if ($('vsCfgCustomUrl')) $('vsCfgCustomUrl').value = e.customUrl || '';
+    if ($('vsCfgCustomModel')) $('vsCfgCustomModel').value = e.customModel || 'chatterbox';
+    if ($('vsCfgElevenHint')) $('vsCfgElevenHint').textContent = e.hasElevenLabsKey ? `ativa: ${e.elevenLabsKeyHint}` : 'opcional (pago)';
+    if ($('vsCfgDefaultMic')) $('vsCfgDefaultMic').value = e.defaultMicProfile || 'whatsapp_real';
+    if ($('vsCfgDefaultDelivery')) $('vsCfgDefaultDelivery').value = e.defaultDeliveryMode || 'audio_plus_links';
+    if ($('vsCfgFallbackNeural')) $('vsCfgFallbackNeural').checked = e.fallbackToNeural !== false;
+    toggleEngineExtraFields();
+  }
+
+  function toggleEngineExtraFields() {
+    const mode = $('vsCfgMode')?.value || 'auto_opensource';
+    if ($('vsCfgSelfHostedBox')) $('vsCfgSelfHostedBox').style.display = (mode === 'self_hosted' || mode === 'auto_opensource') ? '' : 'none';
+    if ($('vsCfgElevenBox')) $('vsCfgElevenBox').style.display = mode === 'elevenlabs' ? '' : 'none';
+  }
+
+  async function loadAll() {
+    const { res, data } = await apiFetch('/v1/voices');
+    if (!res.ok || !data.ok) return;
+    voiceState.loaded = true;
+    voiceState.profiles = data.profiles || [];
+    voiceState.presets = data.presets || [];
+    voiceState.languages = data.languages || [];
+    voiceState.styles = data.styles || [];
+    voiceState.micProfiles = data.micProfiles || [];
+    voiceState.engine = data.engine || voiceState.engine;
+
+    populateAllVoiceSelects();
+    renderClonedProfilesList();
+    renderPresetCatalog();
+    applyEngineConfigToForm();
+  }
+
+  // ---- Sub-tabs inside View Voz ----
+  function switchVoiceSubTab(sub) {
+    document.querySelectorAll('[data-vs-sub]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.vsSub === sub)));
+    if ($('vsPaneSynth')) $('vsPaneSynth').style.display = sub === 'synth' ? '' : 'none';
+    if ($('vsPaneVoices')) $('vsPaneVoices').style.display = sub === 'voices' ? '' : 'none';
+    if ($('vsPaneEngine')) $('vsPaneEngine').style.display = sub === 'engine' ? '' : 'none';
+  }
+
+  document.querySelectorAll('[data-vs-sub]').forEach((btn) => {
+    btn.addEventListener('click', () => switchVoiceSubTab(btn.dataset.vsSub));
+  });
+
+  // ---- Gender filter pills on Studio Synth tab ----
+  document.querySelectorAll('[data-vs-gender]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      voiceState.genderFilter = btn.dataset.vsGender || 'all';
+      document.querySelectorAll('[data-vs-gender]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      populateAllVoiceSelects();
+    });
+  });
+
+  // ---- Variable chips in Studio Script ----
+  $('vsVarChips')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-vs-var]');
+    if (!chip) return;
+    const ta = $('vsScriptInput');
+    if (!ta) return;
+    const token = chip.dataset.vsVar;
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? ta.value.length;
+    const before = ta.value.slice(0, start);
+    const after = ta.value.slice(end);
+    const pad = before && !/\s$/.test(before) ? ' ' : '';
+    ta.value = before + pad + token + after;
+    const pos = start + pad.length + token.length;
+    ta.focus();
+    ta.setSelectionRange(pos, pos);
+  });
+
+  // Fine-tune slider readouts
+  $('vsSpeed')?.addEventListener('input', () => {
+    if ($('vsSpeedVal')) $('vsSpeedVal').textContent = `${Number($('vsSpeed').value).toFixed(2)}x`;
+  });
+  $('vsPitch')?.addEventListener('input', () => {
+    const v = Number($('vsPitch').value);
+    if ($('vsPitchVal')) $('vsPitchVal').textContent = `${v > 0 ? '+' : ''}${v.toFixed(1)} st`;
+  });
+  $('vsExag')?.addEventListener('input', () => {
+    if ($('vsExagVal')) $('vsExagVal').textContent = `${Math.round(Number($('vsExag').value) * 100)}%`;
+  });
+
+  function readStudioSynthPayload(extra = {}) {
+    return {
+      text: ($('vsScriptInput')?.value || '').trim(),
+      voiceId: $('vsVoiceSelect')?.value || 'edge:pt-BR-AntonioNeural',
+      targetLang: $('vsLangSelect')?.value || 'auto',
+      style: $('vsStyleSelect')?.value || 'natural',
+      micProfile: $('vsMicSelect')?.value || 'whatsapp_real',
+      autoTranslate: Boolean($('vsAutoTranslate')?.checked),
+      speed: Number($('vsSpeed')?.value || 1.0),
+      pitchSemitones: Number($('vsPitch')?.value || 0),
+      exaggeration: Number($('vsExag')?.value || 0.52),
+      deliveryMode: $('vsDeliveryMode')?.value || 'audio_plus_links',
+      sampleName: ($('vsSampleName')?.value || '').trim(),
+      sampleOccasion: ($('vsSampleOccasion')?.value || '').trim(),
+      vars: ($('vsSampleValor')?.value || '').trim() ? { valor: ($('vsSampleValor')?.value || '').trim(), valor_pedido: ($('vsSampleValor')?.value || '').trim() } : {},
+      ...extra,
+    };
+  }
+
+  function renderStudioPlayerResult(data) {
+    voiceState.lastSynth = data;
+    const card = $('vsPlayerCard');
+    if (!card) return;
+    card.style.display = '';
+    const dataUrl = `data:${data.mimetype || 'audio/ogg'};base64,${data.audioBase64}`;
+    const audioEl = $('vsAudioEl');
+    if (audioEl) {
+      audioEl.src = dataUrl;
+      audioEl.load();
+    }
+    renderWaveformBars($('vsWaveBars'), data.waveform);
+    if ($('vsResultTitle')) {
+      $('vsResultTitle').textContent = `${data.voiceName} · ${data.langLabel || data.lang} · ${data.seconds || 0}s`;
+    }
+    if ($('vsResultMeta')) {
+      const bits = [
+        data.engineLabel || data.engine,
+        data.humanized ? 'Filtro WhatsApp OGG/Opus' : (data.ext || 'audio').toUpperCase(),
+        data.translated ? `Traduzido (${data.translator})` : null,
+        data.cached ? 'Cache instantâneo' : `${(Number(data.latencyMs || 0) / 1000).toFixed(1)}s`,
+        `${Math.max(1, Math.round((data.sizeBytes || 0) / 1024))} KB`,
+      ].filter(Boolean);
+      $('vsResultMeta').textContent = bits.join(' · ');
+    }
+    if ($('vsResultSpoken')) {
+      $('vsResultSpoken').textContent = `"${data.spokenScript || ''}"`;
+    }
+    if ($('vsResultFallback')) {
+      if (data.fallbackNote) {
+        $('vsResultFallback').style.display = '';
+        $('vsResultFallback').textContent = `Aviso: ${data.fallbackNote}`;
+      } else {
+        $('vsResultFallback').style.display = 'none';
+      }
+    }
+    if ($('vsResultCompText')) {
+      if (data.companionText) {
+        $('vsResultCompText').style.display = '';
+        $('vsResultCompText').textContent = `Texto/link enviado logo abaixo do áudio: ${data.companionText}`;
+      } else {
+        $('vsResultCompText').style.display = 'none';
+      }
+    }
+  }
+
+  async function runStudioSynthesize(extra = {}, statusMsg = 'Sintetizando e humanizando áudio PTT...') {
+    const payload = readStudioSynthPayload(extra);
+    if (!payload.text) {
+      setSt($('vsSynthStatus'), 'Escreva um roteiro de texto primeiro.', 'err');
+      return null;
+    }
+    const isClone = String(payload.voiceId || '').startsWith('clone:');
+    setSt($('vsSynthStatus'), isClone ? 'Clonando voz (open-source ZeroGPU ~6-12s) + filtro WhatsApp...' : statusMsg, 'warn');
+    const btns = ['btnVsGenerate', 'btnVsSaveLib', 'btnVsSendNow'].map((id) => $(id)).filter(Boolean);
+    btns.forEach((b) => { b.disabled = true; });
+    try {
+      const { res, data } = await apiFetch('/v1/voices/synthesize', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok || !data.ok) {
+        setSt($('vsSynthStatus'), data.error || 'Falha ao gerar áudio.', 'err');
+        toast(data.error || 'Falha ao gerar áudio.', 'err');
+        return null;
+      }
+      renderStudioPlayerResult(data);
+      if (data.media) {
+        await core()?.loadMediaLibrary?.();
+        setSt($('vsSynthStatus'), `Áudio gerado (${data.seconds}s) e salvo na Biblioteca de Mídias!`, 'ok');
+        toast('Áudio PTT salvo na Biblioteca de Mídias.', 'ok');
+      } else if (data.delivery) {
+        await core()?.loadLogs?.();
+        if (data.delivery.ok) {
+          setSt($('vsSynthStatus'), `Áudio PTT (${data.seconds}s) entregue para +${data.delivery.phone}!`, 'ok');
+          toast(`Áudio entregue para +${data.delivery.phone}`, 'ok');
+        } else {
+          setSt($('vsSynthStatus'), `Áudio gerado, mas falha no WhatsApp: ${data.delivery.error}`, 'err');
+          toast(data.delivery.error || 'Falha ao enviar no WhatsApp.', 'err');
+        }
+      } else {
+        setSt($('vsSynthStatus'), `Pronto (${data.seconds}s · ${data.engineLabel || data.engine}). Aperte play abaixo!`, 'ok');
+      }
+      return data;
+    } catch {
+      setSt($('vsSynthStatus'), 'Erro de rede ao sintetizar áudio.', 'err');
+      return null;
+    } finally {
+      btns.forEach((b) => { b.disabled = false; });
+    }
+  }
+
+  $('btnVsGenerate')?.addEventListener('click', () => runStudioSynthesize({}));
+  $('btnVsSaveLib')?.addEventListener('click', () => runStudioSynthesize({ saveToMedia: true }));
+  $('btnVsSendNow')?.addEventListener('click', () => {
+    const phone = ($('vsSendPhone')?.value || '').trim();
+    if (!phone) {
+      setSt($('vsSynthStatus'), 'Digite o número de destino ao lado para disparar agora.', 'err');
+      $('vsSendPhone')?.focus();
+      return;
+    }
+    runStudioSynthesize({ sendToPhone: phone });
+  });
+
+  $('btnVsDownloadAudio')?.addEventListener('click', () => {
+    const d = voiceState.lastSynth;
+    if (!d || !d.audioBase64) return;
+    const a = document.createElement('a');
+    a.href = `data:${d.mimetype || 'audio/ogg'};base64,${d.audioBase64}`;
+    a.download = `dispatch-ptt-${d.lang || 'pt'}.${d.ext || 'ogg'}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  });
+
+  $('btnVsApplyToQueue')?.addEventListener('click', () => {
+    applyCurrentStudioVoiceToQueue();
+    toast('Voz, idioma e estilo aplicados na aba Fila (1 áudio por cliente)!', 'ok');
+    core()?.switchTab('fila');
+  });
+
+  function applyCurrentStudioVoiceToQueue(overrideVoiceId = '') {
+    const vid = overrideVoiceId || $('vsVoiceSelect')?.value || 'edge:pt-BR-AntonioNeural';
+    if ($('campVoiceToggle')) {
+      $('campVoiceToggle').checked = true;
+      $('campVoiceOptionsBox').style.display = '';
+    }
+    if ($('campVoiceId')) $('campVoiceId').value = vid;
+    if ($('campVoiceLang') && $('vsLangSelect')) $('campVoiceLang').value = $('vsLangSelect').value;
+    if ($('campVoiceStyle') && $('vsStyleSelect')) $('campVoiceStyle').value = $('vsStyleSelect').value;
+    if ($('campVoiceMic') && $('vsMicSelect')) $('campVoiceMic').value = $('vsMicSelect').value;
+    if ($('campVoiceTranslate') && $('vsAutoTranslate')) $('campVoiceTranslate').checked = $('vsAutoTranslate').checked;
+    if ($('campVoiceDelivery') && $('vsDeliveryMode')) $('campVoiceDelivery').value = $('vsDeliveryMode').value;
+    updateVoiceSummaryBadges();
+  }
+
+  // ---- Clone New Voice Sample (Upload file OR Record in HTTPS) ----
+  function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  $('vsCloneFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 18 * 1024 * 1024) {
+      setSt($('vsCloneStatus'), 'Arquivo acima de 18 MB.', 'err');
+      e.target.value = '';
+      return;
+    }
+    const dataBase64 = await fileToDataUrl(file);
+    pendingCloneData = { dataBase64, filename: file.name, mimetype: file.type || 'audio/ogg' };
+    setSt($('vsCloneStatus'), `Amostra pronta: ${file.name} (${Math.round(file.size / 1024)} KB). Clique em "Salvar & Criptografar Voz".`, 'ok');
+    if ($('vsClonePreviewAudio')) {
+      $('vsClonePreviewAudio').src = dataBase64;
+      $('vsClonePreviewAudio').style.display = '';
+    }
+  });
+
+  $('btnVsRecSample')?.addEventListener('click', async () => {
+    const btn = $('btnVsRecSample');
+    const timerEl = $('vsCloneRecTimer');
+    if (cloneRecInstance && cloneRecInstance.state === 'recording') {
+      cloneRecInstance.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setSt($('vsCloneStatus'), 'Microfone bloqueado neste HTTP — suba um áudio gravado no WhatsApp (.ogg/.mp3/.m4a) no botão ao lado!', 'warn');
+      return;
+    }
+    try {
+      cloneRecStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')
+        ? 'audio/ogg;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : '';
+      cloneRecChunks = [];
+      cloneRecInstance = mime ? new MediaRecorder(cloneRecStream, { mimeType: mime }) : new MediaRecorder(cloneRecStream);
+      cloneRecInstance.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) cloneRecChunks.push(ev.data); };
+      cloneRecInstance.onstop = async () => {
+        clearInterval(cloneRecTimer);
+        if (timerEl) timerEl.style.display = 'none';
+        if (btn) btn.textContent = '● Gravar amostra';
+        try { cloneRecStream?.getTracks()?.forEach((t) => t.stop()); } catch {}
+        const blob = new Blob(cloneRecChunks, { type: mime || 'audio/webm' });
+        const dataBase64 = await fileToDataUrl(blob);
+        pendingCloneData = { dataBase64, filename: `gravacao-${cloneRecSec}s.webm`, mimetype: blob.type || 'audio/webm' };
+        setSt($('vsCloneStatus'), `Gravação capturada (${cloneRecSec}s). Ouça abaixo e clique em "Salvar & Criptografar Voz".`, 'ok');
+        if ($('vsClonePreviewAudio')) {
+          $('vsClonePreviewAudio').src = dataBase64;
+          $('vsClonePreviewAudio').style.display = '';
+        }
+      };
+      cloneRecInstance.start();
+      cloneRecSec = 0;
+      if (btn) btn.textContent = '■ Parar gravação';
+      if (timerEl) { timerEl.style.display = ''; timerEl.textContent = '00:00'; }
+      setSt($('vsCloneStatus'), 'Gravando... fale normalmente por 10 a 25 segundos como no WhatsApp.', 'warn');
+      cloneRecTimer = setInterval(() => {
+        cloneRecSec++;
+        if (timerEl) timerEl.textContent = `${String(Math.floor(cloneRecSec / 60)).padStart(2, '0')}:${String(cloneRecSec % 60).padStart(2, '0')}`;
+        if (cloneRecSec >= 30 && cloneRecInstance?.state === 'recording') cloneRecInstance.stop();
+      }, 1000);
+    } catch {
+      setSt($('vsCloneStatus'), 'Sem acesso ao microfone (HTTPS necessário). Suba um áudio baixado do WhatsApp no botão ao lado!', 'warn');
+    }
+  });
+
+  $('btnVsSaveClone')?.addEventListener('click', async () => {
+    const name = ($('vsCloneName')?.value || '').trim();
+    if (!name) {
+      setSt($('vsCloneStatus'), 'Dê um nome para esta voz (ex.: Minha Voz, Atendente Ana).', 'err');
+      $('vsCloneName')?.focus();
+      return;
+    }
+    if (!pendingCloneData?.dataBase64) {
+      setSt($('vsCloneStatus'), 'Suba um áudio de referência (.ogg/.mp3/.wav/.m4a) ou grave uma amostra primeiro.', 'err');
+      return;
+    }
+    const btn = $('btnVsSaveClone');
+    btn.disabled = true;
+    setSt($('vsCloneStatus'), 'Normalizando áudio (24kHz mono) e criptografando AES-256-GCM na VPS...', 'warn');
+    try {
+      const { res, data } = await apiFetch('/v1/voices/clone', {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          gender: $('vsCloneGender')?.value || 'male',
+          baseLang: $('vsCloneLang')?.value || 'pt-BR',
+          defaultStyle: $('vsCloneStyle')?.value || 'natural',
+          micProfile: $('vsCloneMic')?.value || 'whatsapp_real',
+          notes: ($('vsCloneNotes')?.value || '').trim(),
+          dataBase64: pendingCloneData.dataBase64,
+          filename: pendingCloneData.filename,
+          mimetype: pendingCloneData.mimetype,
+        }),
+      });
+      if (!res.ok || !data.ok) {
+        setSt($('vsCloneStatus'), data.error || 'Falha ao salvar voz clonada.', 'err');
+        return;
+      }
+      pendingCloneData = null;
+      if ($('vsCloneName')) $('vsCloneName').value = '';
+      if ($('vsCloneNotes')) $('vsCloneNotes').value = '';
+      if ($('vsCloneFile')) $('vsCloneFile').value = '';
+      if ($('vsClonePreviewAudio')) { $('vsClonePreviewAudio').style.display = 'none'; $('vsClonePreviewAudio').src = ''; }
+      voiceState.profiles = data.profiles || [];
+      populateAllVoiceSelects();
+      renderClonedProfilesList();
+      if ($('vsVoiceSelect') && data.profile?.voiceId) $('vsVoiceSelect').value = data.profile.voiceId;
+      setSt($('vsCloneStatus'), `Voz "${data.profile.name}" criptografada e pronta (${data.profile.durationSec}s · ${data.profile.quality})!`, 'ok');
+      toast(`Voz clonada "${data.profile.name}" salva com AES-256!`, 'ok');
+    } catch {
+      setSt($('vsCloneStatus'), 'Erro de rede ao salvar voz.', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Profile list actions (Usar / Na Fila / Excluir)
+  $('vsProfilesList')?.addEventListener('click', async (e) => {
+    const pick = e.target.closest('[data-vs-pick]');
+    if (pick) {
+      voiceState.genderFilter = 'all';
+      populateAllVoiceSelects();
+      if ($('vsVoiceSelect')) $('vsVoiceSelect').value = pick.dataset.vsPick;
+      switchVoiceSubTab('synth');
+      toast('Voz clonada carregada no estúdio!', 'ok');
+      return;
+    }
+    const qBtn = e.target.closest('[data-vs-apply-queue]');
+    if (qBtn) {
+      applyCurrentStudioVoiceToQueue(qBtn.dataset.vsApplyQueue);
+      toast('Voz clonada ativada na Fila!', 'ok');
+      core()?.switchTab('fila');
+      return;
+    }
+    const del = e.target.closest('[data-vs-del]');
+    if (del) {
+      if (!confirm('Excluir permanentemente esta voz clonada criptografada da VPS?')) return;
+      const { res, data } = await apiFetch(`/v1/voices/${encodeURIComponent(del.dataset.vsDel)}`, { method: 'DELETE' });
+      if (res.ok && data.ok) {
+        voiceState.profiles = data.profiles || [];
+        populateAllVoiceSelects();
+        renderClonedProfilesList();
+        toast('Voz removida da VPS.', 'ok');
+      }
+    }
+  });
+
+  // Preset catalog filter & quick listen
+  $('vsCatalogGenderFilter')?.addEventListener('change', renderPresetCatalog);
+  $('vsCatalogLangFilter')?.addEventListener('change', renderPresetCatalog);
+
+  $('vsPresetCatalogList')?.addEventListener('click', async (e) => {
+    const pick = e.target.closest('[data-vs-pick]');
+    if (pick) {
+      voiceState.genderFilter = 'all';
+      populateAllVoiceSelects();
+      if ($('vsVoiceSelect')) $('vsVoiceSelect').value = pick.dataset.vsPick;
+      switchVoiceSubTab('synth');
+      toast('Voz selecionada no estúdio!', 'ok');
+      return;
+    }
+    const tst = e.target.closest('[data-vs-test-preset]');
+    if (tst) {
+      const vid = tst.dataset.vsTestPreset;
+      const lang = tst.dataset.vsTestLang || 'pt-BR';
+      const samples = {
+        'pt-BR': 'Oi! Tudo bem? Passando rapidinho aqui no WhatsApp pra ver se você conseguiu finalizar seu pedido.',
+        'es-MX': 'Hola, ¿qué tal? Te mando este audio rapidito porque vi que tu pago quedó pendiente, avísame si te ayudo.',
+        'es-ES': 'Hola, ¿qué tal? Te escribo por aquí porque vi que tu pedido quedó pendiente, dime si necesitas ayuda.',
+        'es-LATAM': 'Hola, ¿cómo estás? Te dejo este audio corto porque vi que tu pedido quedó abierto.',
+        'es-AR': 'Hola, ¿todo bien? Te mando este audio cortito porque vi que tu pedido quedó pendiente.',
+        'en-US': 'Hey! Quick voice note just checking in to see if you need any help finishing your order.',
+        'fr-FR': 'Salut ! Petit message vocal rapide pour voir si tu as besoin d aide pour finaliser ta commande.',
+        'it-IT': 'Ciao! Ti mando un vocale veloce per sapere se ti serve aiuto per completare l ordine.',
+        'de-DE': 'Hallo! Kurze Sprachnachricht, um zu fragen, ob ich dir bei deiner Bestellung helfen kann.',
+      };
+      tst.disabled = true;
+      tst.textContent = '...';
+      try {
+        const { res, data } = await apiFetch('/v1/voices/synthesize', {
+          method: 'POST',
+          body: JSON.stringify({
+            text: samples[lang] || samples['pt-BR'],
+            voiceId: vid,
+            targetLang: lang,
+            style: 'natural',
+            micProfile: 'whatsapp_real',
+          }),
+        });
+        if (res.ok && data.ok) {
+          const aud = new Audio(`data:${data.mimetype || 'audio/ogg'};base64,${data.audioBase64}`);
+          aud.play().catch(() => {});
+          toast(`Tocando ${data.voiceName} (${data.seconds}s)`, 'ok');
+        } else {
+          toast(data.error || 'Erro ao testar voz.', 'err');
+        }
+      } finally {
+        tst.disabled = false;
+        tst.textContent = '▶ Ouvir';
+      }
+    }
+  });
+
+  // ---- Engine Config Form ----
+  $('vsCfgMode')?.addEventListener('change', toggleEngineExtraFields);
+
+  $('btnVsSaveEngineCfg')?.addEventListener('click', async () => {
+    setSt($('vsEngineCfgStatus'), 'Salvando configuração do motor...', 'warn');
+    const { res, data } = await apiFetch('/v1/voices/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        engineMode: $('vsCfgMode')?.value || 'auto_opensource',
+        hfToken: ($('vsCfgHfToken')?.value || '').trim() || undefined,
+        customUrl: ($('vsCfgCustomUrl')?.value || '').trim(),
+        customModel: ($('vsCfgCustomModel')?.value || '').trim(),
+        customApiKey: ($('vsCfgCustomKey')?.value || '').trim() || undefined,
+        elevenLabsKey: ($('vsCfgElevenKey')?.value || '').trim() || undefined,
+        defaultMicProfile: $('vsCfgDefaultMic')?.value || 'whatsapp_real',
+        defaultDeliveryMode: $('vsCfgDefaultDelivery')?.value || 'audio_plus_links',
+        fallbackToNeural: Boolean($('vsCfgFallbackNeural')?.checked),
+      }),
+    });
+    if (res.ok && data.ok) {
+      voiceState.engine = data.engine;
+      if ($('vsCfgHfToken')) $('vsCfgHfToken').value = '';
+      if ($('vsCfgCustomKey')) $('vsCfgCustomKey').value = '';
+      if ($('vsCfgElevenKey')) $('vsCfgElevenKey').value = '';
+      applyEngineConfigToForm();
+      populateAllVoiceSelects();
+      setSt($('vsEngineCfgStatus'), 'Configuração open-source salva na VPS.', 'ok');
+      toast('Motor de voz atualizado.', 'ok');
+    } else {
+      setSt($('vsEngineCfgStatus'), data.error || 'Falha ao salvar.', 'err');
+    }
+  });
+
+  // ---- Direct Dispatch Voice Controls ----
+  $('directVoiceToggle')?.addEventListener('change', () => {
+    const on = Boolean($('directVoiceToggle').checked);
+    if ($('directVoiceOptionsBox')) $('directVoiceOptionsBox').style.display = on ? '' : 'none';
+    updateVoiceSummaryBadges();
+  });
+
+  $('btnDirectVoicePreview')?.addEventListener('click', async () => {
+    const text = ($('message')?.value || '').trim();
+    if (!text) { toast('Escreva a mensagem acima primeiro.', 'err'); return; }
+    const btn = $('btnDirectVoicePreview');
+    btn.disabled = true;
+    btn.textContent = 'Gerando...';
+    try {
+      const opts = getDirectVoiceOptions();
+      const { res, data } = await apiFetch('/v1/voices/synthesize', {
+        method: 'POST',
+        body: JSON.stringify({ text, ...opts }),
+      });
+      if (res.ok && data.ok) {
+        const player = $('directVoicePreviewAudio');
+        if (player) {
+          player.src = `data:${data.mimetype || 'audio/ogg'};base64,${data.audioBase64}`;
+          player.style.display = '';
+          player.play().catch(() => {});
+        }
+        toast(`Prévia pronta (${data.seconds}s · ${data.voiceName} · ${data.lang})`, 'ok');
+      } else {
+        toast(data.error || 'Erro ao gerar prévia de áudio.', 'err');
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '▶ Ouvir antes de enviar';
+    }
+  });
+
+  // ---- Campaign / Queue Voice Controls ----
+  $('campVoiceToggle')?.addEventListener('change', () => {
+    const on = Boolean($('campVoiceToggle').checked);
+    if ($('campVoiceOptionsBox')) $('campVoiceOptionsBox').style.display = on ? '' : 'none';
+    updateVoiceSummaryBadges();
+  });
+
+  $('btnOpenVoiceFromQueue')?.addEventListener('click', () => core()?.switchTab('voz'));
+  $('btnOpenVoiceFromDirect')?.addEventListener('click', () => core()?.switchTab('voz'));
+  $('btnOpenVoiceFromWh')?.addEventListener('click', () => core()?.switchTab('voz'));
+
+  // ---- Webhook Automation Voice Controls ----
+  $('whVoiceToggle')?.addEventListener('change', () => {
+    const on = Boolean($('whVoiceToggle').checked);
+    if ($('whVoiceOptionsBox')) $('whVoiceOptionsBox').style.display = on ? '' : 'none';
+  });
+
+  $('tab-voz')?.addEventListener('click', () => {
+    if (!voiceState.loaded) loadAll();
+  });
+
+  // ---- Exposed Helpers for app.js & workspace.js ----
+  function getDirectVoiceOptions() {
+    if (!$('directVoiceToggle')?.checked) return { enabled: false };
+    return {
+      enabled: true,
+      voiceId: $('directVoiceId')?.value || 'edge:pt-BR-AntonioNeural',
+      targetLang: $('directVoiceLang')?.value || 'auto',
+      style: $('directVoiceStyle')?.value || 'natural',
+      micProfile: $('directVoiceMic')?.value || 'whatsapp_real',
+      autoTranslate: Boolean($('directVoiceTranslate')?.checked),
+      deliveryMode: $('directVoiceDelivery')?.value || 'audio_plus_links',
+    };
+  }
+
+  function getCampVoiceOptions() {
+    if (!$('campVoiceToggle')?.checked) return { enabled: false };
+    return {
+      enabled: true,
+      voiceId: $('campVoiceId')?.value || 'edge:pt-BR-AntonioNeural',
+      targetLang: $('campVoiceLang')?.value || 'auto',
+      style: $('campVoiceStyle')?.value || 'natural',
+      micProfile: $('campVoiceMic')?.value || 'whatsapp_real',
+      autoTranslate: Boolean($('campVoiceTranslate')?.checked),
+      deliveryMode: $('campVoiceDelivery')?.value || 'audio_plus_links',
+    };
+  }
+
+  function getWebhookVoiceOptions() {
+    if (!$('whVoiceToggle')?.checked) return { enabled: false };
+    return {
+      enabled: true,
+      voiceId: $('whVoiceId')?.value || 'edge:pt-BR-AntonioNeural',
+      targetLang: $('whVoiceLang')?.value || 'auto',
+      style: $('whVoiceStyle')?.value || 'natural',
+      micProfile: $('whVoiceMic')?.value || 'whatsapp_real',
+      autoTranslate: Boolean($('whVoiceTranslate')?.checked),
+      deliveryMode: $('whVoiceDelivery')?.value || 'audio_plus_links',
+    };
+  }
+
+  function applyWebhookVoiceConfig(v) {
+    if (!v || typeof v !== 'object') return;
+    if ($('whVoiceToggle')) $('whVoiceToggle').checked = Boolean(v.enabled);
+    if ($('whVoiceOptionsBox')) $('whVoiceOptionsBox').style.display = v.enabled ? '' : 'none';
+    if ($('whVoiceId') && v.voiceId) $('whVoiceId').value = v.voiceId;
+    if ($('whVoiceLang') && v.targetLang) $('whVoiceLang').value = v.targetLang;
+    if ($('whVoiceStyle') && v.style) $('whVoiceStyle').value = v.style;
+    if ($('whVoiceMic') && v.micProfile) $('whVoiceMic').value = v.micProfile;
+    if ($('whVoiceTranslate')) $('whVoiceTranslate').checked = Boolean(v.autoTranslate);
+    if ($('whVoiceDelivery') && v.deliveryMode) $('whVoiceDelivery').value = v.deliveryMode;
+  }
+
+  async function previewQueueItemAudio(text, btnEl) {
+    const clean = String(text || '').trim();
+    if (!clean) { toast('Texto vazio neste cliente.', 'err'); return; }
+    const opts = getCampVoiceOptions();
+    if (!opts.enabled) {
+      opts.enabled = true;
+      opts.voiceId = $('campVoiceId')?.value || $('vsVoiceSelect')?.value || 'edge:pt-BR-AntonioNeural';
+      opts.targetLang = $('campVoiceLang')?.value || 'auto';
+      opts.style = $('campVoiceStyle')?.value || 'natural';
+      opts.micProfile = $('campVoiceMic')?.value || 'whatsapp_real';
+      opts.autoTranslate = Boolean($('campVoiceTranslate')?.checked);
+    }
+    const prevTxt = btnEl ? btnEl.textContent : '';
+    if (btnEl) { btnEl.disabled = true; btnEl.textContent = '…'; }
+    try {
+      const { res, data } = await apiFetch('/v1/voices/synthesize', {
+        method: 'POST',
+        body: JSON.stringify({ text: clean, ...opts }),
+      });
+      if (res.ok && data.ok) {
+        const aud = new Audio(`data:${data.mimetype || 'audio/ogg'};base64,${data.audioBase64}`);
+        aud.play().catch(() => {});
+        toast(`Ouvindo prévia (${data.seconds}s · ${data.voiceName} · ${data.lang})`, 'ok');
+      } else {
+        toast(data.error || 'Erro ao sintetizar prévia.', 'err');
+      }
+    } finally {
+      if (btnEl) { btnEl.disabled = false; btnEl.textContent = prevTxt || '▶'; }
+    }
+  }
+
+  window.DispatchVoice = {
+    loadAll,
+    getDirectVoiceOptions,
+    getCampVoiceOptions,
+    getWebhookVoiceOptions,
+    applyWebhookVoiceConfig,
+    previewQueueItemAudio,
+  };
+})();

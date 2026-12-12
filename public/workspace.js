@@ -136,6 +136,7 @@
     await Promise.all([
       loadOverview(),
       loadSplitSummary(),
+      window.DispatchVoice?.loadAll?.() || Promise.resolve(),
       loadReplies(),
       loadAuditLogs(),
       loadBases(),
@@ -1061,10 +1062,12 @@
 
     if ($('whModeSummary')) {
       const cadTag = cad.enabled ? ` · Cadência ${(cad.steps || []).filter((x) => x.enabled).length}x` : '';
+      const voiceTag = data.voice?.enabled ? ' · Áudio PTT' : '';
       $('whModeSummary').textContent = data.webhookAutoEnabled
-        ? `Automático (${data.webhookDelayMin}min · ${data.webhookWindowStart}–${data.webhookWindowEnd}${cadTag})`
+        ? `Automático (${data.webhookDelayMin}min · ${data.webhookWindowStart}–${data.webhookWindowEnd}${cadTag}${voiceTag})`
         : 'Bandeja manual';
     }
+    window.DispatchVoice?.applyWebhookVoiceConfig?.(data.voice);
     if ($('tabAutoDot')) $('tabAutoDot').classList.toggle('show', !!data.webhookAutoEnabled);
     renderPlatformGuides();
   }
@@ -1114,6 +1117,7 @@
         autoOptoutEnabled: !!$('whAutoOptoutToggle')?.checked,
         autoOptoutKeywords: ($('whOptoutKeywords')?.value || '').trim(),
         cadence,
+        voice: window.DispatchVoice?.getWebhookVoiceOptions?.() || { enabled: false },
       }),
     });
     if (res.ok && data.ok) {

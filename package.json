@@ -12,6 +12,7 @@
     "node": ">=18"
   },
   "dependencies": {
+    "@andresaya/edge-tts": "^1.9.1",
     "@whiskeysockets/baileys": "^7.2.1",
     "express": "^4.21.2",
     "pino": "^9.6.0",

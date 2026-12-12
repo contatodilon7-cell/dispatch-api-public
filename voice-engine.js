@@ -1,0 +1,1387 @@
+// language: Node 22+ ESM | Open-Source Voice Cloning & WhatsApp PTT Humanizer Engine (Chatterbox Multilingual ZeroGPU + Edge Neural + Self-Hosted + AES-256-GCM + ffmpeg DSP)
+import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import { EdgeTTS } from '@andresaya/edge-tts';
+
+const execFileAsync = promisify(execFile);
+
+export const VOICE_LANGUAGES = [
+  { id: 'auto', label: 'Mesmo idioma do texto (Auto)', chatterbox: 'pt', edgeLocale: 'pt-BR', translateCode: '' },
+  { id: 'pt-BR', label: 'Português (Brasil)', chatterbox: 'pt', edgeLocale: 'pt-BR', translateCode: 'pt', regionalHint: 'português brasileiro natural de WhatsApp, informal e direto, sem parecer texto de e-mail' },
+  { id: 'es-MX', label: 'Espanhol (México)', chatterbox: 'es', edgeLocale: 'es-MX', translateCode: 'es', regionalHint: 'espanhol mexicano natural de WhatsApp (use expressões leves e naturais do México como "¿qué tal?", "me avisas", "con gusto", "pago pendiente", nunca use "vosotros" nem gírias da Espanha)' },
+  { id: 'es-ES', label: 'Espanhol (Espanha / Neutro)', chatterbox: 'es', edgeLocale: 'es-ES', translateCode: 'es', regionalHint: 'espanhol natural, claro e humano para áudio de WhatsApp' },
+  { id: 'es-LATAM', label: 'Espanhol (LATAM / Colômbia)', chatterbox: 'es', edgeLocale: 'es-CO', translateCode: 'es', regionalHint: 'espanhol latino-americano neutro, natural e humano para áudio de WhatsApp' },
+  { id: 'es-AR', label: 'Espanhol (Argentina)', chatterbox: 'es', edgeLocale: 'es-AR', translateCode: 'es', regionalHint: 'espanhol argentino natural e próximo para áudio de WhatsApp' },
+  { id: 'en-US', label: 'Inglês (Estados Unidos)', chatterbox: 'en', edgeLocale: 'en-US', translateCode: 'en', regionalHint: 'natural conversational American English for a short WhatsApp voice note' },
+  { id: 'fr-FR', label: 'Francês', chatterbox: 'fr', edgeLocale: 'fr-FR', translateCode: 'fr', regionalHint: 'français naturel et fluide pour un message vocal WhatsApp' },
+  { id: 'it-IT', label: 'Italiano', chatterbox: 'it', edgeLocale: 'it-IT', translateCode: 'it', regionalHint: 'italiano naturale e diretto per un vocale WhatsApp' },
+  { id: 'de-DE', label: 'Alemão', chatterbox: 'de', edgeLocale: 'de-DE', translateCode: 'de', regionalHint: 'natürliches, lockeres Deutsch für eine WhatsApp-Sprachnachricht' },
+];
+
+export const VOICE_STYLES = {
+  natural: {
+    id: 'natural',
+    label: 'Natural WhatsApp',
+    description: 'Fala solta e humana como áudio gravado na hora no celular',
+    exaggeration: 0.52,
+    temperature: 0.78,
+    cfgWeight: 0.50,
+    ratePct: 0,
+    pitchHz: 0,
+    tempo: 1.0,
+    pitchSemitones: 0,
+  },
+  comercial: {
+    id: 'comercial',
+    label: 'Comercial / Vendas',
+    description: 'Ritmo confiante e objetivo, ideal para recuperação e fechamento',
+    exaggeration: 0.66,
+    temperature: 0.72,
+    cfgWeight: 0.55,
+    ratePct: 5,
+    pitchHz: 2,
+    tempo: 1.04,
+    pitchSemitones: 0.3,
+  },
+  calmo: {
+    id: 'calmo',
+    label: 'Calma / Empática',
+    description: 'Tom acolhedor e tranquilo, ótimo para atendimento e quebra de objeção',
+    exaggeration: 0.36,
+    temperature: 0.70,
+    cfgWeight: 0.45,
+    ratePct: -6,
+    pitchHz: -2,
+    tempo: 0.95,
+    pitchSemitones: -0.4,
+  },
+  urgente: {
+    id: 'urgente',
+    label: 'Animada / Urgente',
+    description: 'Energia alta e ritmo ágil para última chamada ou oferta relâmpago',
+    exaggeration: 0.80,
+    temperature: 0.84,
+    cfgWeight: 0.58,
+    ratePct: 10,
+    pitchHz: 4,
+    tempo: 1.08,
+    pitchSemitones: 0.6,
+  },
+  executivo: {
+    id: 'executivo',
+    label: 'Firme / Executiva',
+    description: 'Mais grave, pausada e séria para consultoria e tickets altos',
+    exaggeration: 0.40,
+    temperature: 0.64,
+    cfgWeight: 0.62,
+    ratePct: -3,
+    pitchHz: -4,
+    tempo: 0.97,
+    pitchSemitones: -0.9,
+  },
+  amigavel: {
+    id: 'amigavel',
+    label: 'Próxima / Descontraída',
+    description: 'Leve e simpática, como um amigo avisando no privado',
+    exaggeration: 0.60,
+    temperature: 0.82,
+    cfgWeight: 0.48,
+    ratePct: 3,
+    pitchHz: 2,
+    tempo: 1.02,
+    pitchSemitones: 0.2,
+  },
+};
+
+export const MIC_PROFILES = {
+  whatsapp_real: {
+    id: 'whatsapp_real',
+    label: 'WhatsApp Real (Microfone + Ambiente)',
+    description: 'EQ de microfone de celular + leve ruído de quarto (-45dB) + Opus 28kbps VoIP',
+    bitrate: '28k',
+  },
+  celular_limpo: {
+    id: 'celular_limpo',
+    label: 'Celular Limpo (Sala Silenciosa)',
+    description: 'EQ suave de celular sem ruído perceptível + Opus 32kbps',
+    bitrate: '32k',
+  },
+  ambiente_movimento: {
+    id: 'ambiente_movimento',
+    label: 'Ambiente / Movimento Sutil',
+    description: 'Textura de áudio gravado no escritório/rua com ar leve (-37dB) + Opus 24kbps',
+    bitrate: '24k',
+  },
+  estudio: {
+    id: 'estudio',
+    label: 'Estúdio Limpo (Sem Filtro)',
+    description: 'Apenas normalização de volume + conversão nativa OGG/Opus',
+    bitrate: '48k',
+  },
+};
+
+export const PRESET_VOICES = [
+  // Português BR
+  { id: 'edge:pt-BR-AntonioNeural', name: 'Antônio · BR', gender: 'male', lang: 'pt-BR', edgeVoice: 'pt-BR-AntonioNeural', multilingual: false, tag: 'Masculina · Natural BR', styleDefault: 'natural' },
+  { id: 'edge:pt-BR-FranciscaNeural', name: 'Francisca · BR', gender: 'female', lang: 'pt-BR', edgeVoice: 'pt-BR-FranciscaNeural', multilingual: false, tag: 'Feminina · Natural BR', styleDefault: 'natural' },
+  { id: 'edge:pt-BR-ThalitaMultilingualNeural', name: 'Thalita · Multi BR', gender: 'female', lang: 'pt-BR', edgeVoice: 'pt-BR-ThalitaMultilingualNeural', multilingual: true, tag: 'Feminina · Conversacional Multi', styleDefault: 'amigavel' },
+  // Espanhol México
+  { id: 'edge:es-MX-JorgeNeural', name: 'Jorge · México', gender: 'male', lang: 'es-MX', edgeVoice: 'es-MX-JorgeNeural', multilingual: false, tag: 'Masculina · Espanhol MX', styleDefault: 'natural' },
+  { id: 'edge:es-MX-DaliaNeural', name: 'Dalia · México', gender: 'female', lang: 'es-MX', edgeVoice: 'es-MX-DaliaNeural', multilingual: false, tag: 'Feminina · Espanhol MX', styleDefault: 'natural' },
+  // Espanhol Espanha / Neutro
+  { id: 'edge:es-ES-AlvaroNeural', name: 'Álvaro · Espanha', gender: 'male', lang: 'es-ES', edgeVoice: 'es-ES-AlvaroNeural', multilingual: false, tag: 'Masculina · Espanhol ES', styleDefault: 'natural' },
+  { id: 'edge:es-ES-ElviraNeural', name: 'Elvira · Espanha', gender: 'female', lang: 'es-ES', edgeVoice: 'es-ES-ElviraNeural', multilingual: false, tag: 'Feminina · Espanhol ES', styleDefault: 'natural' },
+  // Espanhol LATAM
+  { id: 'edge:es-CO-GonzaloNeural', name: 'Gonzalo · LATAM', gender: 'male', lang: 'es-LATAM', edgeVoice: 'es-CO-GonzaloNeural', multilingual: false, tag: 'Masculina · Espanhol CO', styleDefault: 'natural' },
+  { id: 'edge:es-CO-SalomeNeural', name: 'Salomé · LATAM', gender: 'female', lang: 'es-LATAM', edgeVoice: 'es-CO-SalomeNeural', multilingual: false, tag: 'Feminina · Espanhol CO', styleDefault: 'natural' },
+  { id: 'edge:es-AR-TomasNeural', name: 'Tomás · Argentina', gender: 'male', lang: 'es-AR', edgeVoice: 'es-AR-TomasNeural', multilingual: false, tag: 'Masculina · Espanhol AR', styleDefault: 'natural' },
+  { id: 'edge:es-AR-ElenaNeural', name: 'Elena · Argentina', gender: 'female', lang: 'es-AR', edgeVoice: 'es-AR-ElenaNeural', multilingual: false, tag: 'Feminina · Espanhol AR', styleDefault: 'natural' },
+  // Inglês & Multilíngue (falam PT, ES, EN mantendo o mesmo timbre!)
+  { id: 'edge:en-US-AndrewMultilingualNeural', name: 'Andrew · Multi', gender: 'male', lang: 'en-US', edgeVoice: 'en-US-AndrewMultilingualNeural', multilingual: true, tag: 'Masculina · Multi (PT/ES/EN)', styleDefault: 'comercial' },
+  { id: 'edge:en-US-AvaMultilingualNeural', name: 'Ava · Multi', gender: 'female', lang: 'en-US', edgeVoice: 'en-US-AvaMultilingualNeural', multilingual: true, tag: 'Feminina · Multi (PT/ES/EN)', styleDefault: 'amigavel' },
+  { id: 'edge:en-US-BrianMultilingualNeural', name: 'Brian · Multi Grave', gender: 'male', lang: 'en-US', edgeVoice: 'en-US-BrianMultilingualNeural', multilingual: true, tag: 'Masculina · Grave Multi', styleDefault: 'executivo' },
+  { id: 'edge:en-US-EmmaMultilingualNeural', name: 'Emma · Multi Jovem', gender: 'female', lang: 'en-US', edgeVoice: 'en-US-EmmaMultilingualNeural', multilingual: true, tag: 'Feminina · Jovem Multi', styleDefault: 'natural' },
+  // Outros idiomas europeus
+  { id: 'edge:fr-FR-HenriNeural', name: 'Henri · França', gender: 'male', lang: 'fr-FR', edgeVoice: 'fr-FR-HenriNeural', multilingual: false, tag: 'Masculina · Francês', styleDefault: 'natural' },
+  { id: 'edge:fr-FR-YvetteNeural', name: 'Yvette · França', gender: 'female', lang: 'fr-FR', edgeVoice: 'fr-FR-YvetteNeural', multilingual: false, tag: 'Feminina · Francês', styleDefault: 'natural' },
+  { id: 'edge:it-IT-DiegoNeural', name: 'Diego · Itália', gender: 'male', lang: 'it-IT', edgeVoice: 'it-IT-DiegoNeural', multilingual: false, tag: 'Masculina · Italiano', styleDefault: 'natural' },
+  { id: 'edge:it-IT-ElsaNeural', name: 'Elsa · Itália', gender: 'female', lang: 'it-IT', edgeVoice: 'it-IT-ElsaNeural', multilingual: false, tag: 'Feminina · Italiano', styleDefault: 'natural' },
+  { id: 'edge:de-DE-ChristophNeural', name: 'Christoph · Alemanha', gender: 'male', lang: 'de-DE', edgeVoice: 'de-DE-ChristophNeural', multilingual: false, tag: 'Masculina · Alemão', styleDefault: 'natural' },
+  { id: 'edge:de-DE-TanjaNeural', name: 'Tanja · Alemanha', gender: 'female', lang: 'de-DE', edgeVoice: 'de-DE-TanjaNeural', multilingual: false, tag: 'Feminina · Alemão', styleDefault: 'natural' },
+];
+
+export const DEFAULT_VOICE_ENGINE_CONFIG = {
+  engineMode: 'auto_opensource', // auto_opensource | chatterbox_hf | edge_neural | self_hosted | elevenlabs | fish_audio
+  hfToken: '',
+  customUrl: '',
+  customApiKey: '',
+  customModel: 'chatterbox',
+  elevenLabsKey: '',
+  fishAudioKey: '',
+  defaultMicProfile: 'whatsapp_real',
+  defaultStyle: 'natural',
+  defaultLang: 'auto',
+  defaultDeliveryMode: 'audio_plus_links',
+  fallbackToNeural: true,
+};
+
+const CHATTERBOX_SPACES = [
+  {
+    id: 'chatterbox_v3',
+    label: 'Chatterbox Multilingual V3 (ZeroGPU)',
+    baseUrl: 'https://resembleai-chatterbox-multilingual-tts-v3.hf.space',
+    fnName: 'generate_tts_audio',
+    buildData: (text, langCode, fileObj, { exaggeration, temperature, seed, cfgWeight }) => [
+      text,
+      fileObj,
+      langCode,
+      exaggeration,
+      temperature,
+      seed,
+      cfgWeight,
+    ],
+  },
+  {
+    id: 'chatterbox_v2',
+    label: 'Chatterbox Multilingual V2 (ZeroGPU)',
+    baseUrl: 'https://resembleai-chatterbox-multilingual-tts.hf.space',
+    fnName: 'generate_tts_audio',
+    buildData: (text, langCode, fileObj, { exaggeration, temperature, seed, cfgWeight }) => [
+      text,
+      langCode,
+      fileObj,
+      exaggeration,
+      temperature,
+      seed,
+      cfgWeight,
+    ],
+  },
+];
+
+// ---- AES-256-GCM Encryption at Rest for Voice Reference Prints ----
+let cachedVoiceKey = null;
+export function getVoiceCryptoKey(dataDir) {
+  if (cachedVoiceKey) return cachedVoiceKey;
+  if (process.env.VOICE_CRYPTO_KEY && String(process.env.VOICE_CRYPTO_KEY).trim().length >= 16) {
+    cachedVoiceKey = crypto.createHash('sha256').update(String(process.env.VOICE_CRYPTO_KEY).trim()).digest();
+    return cachedVoiceKey;
+  }
+  const keyFile = path.join(dataDir, '.voice.key');
+  try {
+    if (fs.existsSync(keyFile)) {
+      const hex = fs.readFileSync(keyFile, 'utf8').trim();
+      if (/^[a-f0-9]{64}$/i.test(hex)) {
+        cachedVoiceKey = Buffer.from(hex, 'hex');
+        return cachedVoiceKey;
+      }
+    }
+  } catch {}
+  const key = crypto.randomBytes(32);
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(keyFile, key.toString('hex'), { encoding: 'utf8', mode: 0o600 });
+  } catch {}
+  cachedVoiceKey = key;
+  return cachedVoiceKey;
+}
+
+export function encryptVoiceBuffer(plainBuf, dataDir) {
+  const key = getVoiceCryptoKey(dataDir);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plainBuf), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([Buffer.from('DVC1'), iv, tag, encrypted]);
+}
+
+export function decryptVoiceBuffer(storedBuf, dataDir) {
+  if (!Buffer.isBuffer(storedBuf) || storedBuf.length < 32) return storedBuf;
+  if (storedBuf.subarray(0, 4).toString('utf8') !== 'DVC1') return storedBuf;
+  const key = getVoiceCryptoKey(dataDir);
+  const iv = storedBuf.subarray(4, 16);
+  const tag = storedBuf.subarray(16, 32);
+  const enc = storedBuf.subarray(32);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(enc), decipher.final()]);
+}
+
+// ---- ffmpeg Detection & Audio DSP Utilities ----
+let ffmpegAvailableCache = null;
+export async function hasFfmpeg() {
+  if (ffmpegAvailableCache !== null) return ffmpegAvailableCache;
+  try {
+    await execFileAsync('ffmpeg', ['-version'], { timeout: 4000 });
+    ffmpegAvailableCache = true;
+  } catch {
+    ffmpegAvailableCache = false;
+  }
+  return ffmpegAvailableCache;
+}
+
+async function runFfmpeg(args, timeoutMs = 45000) {
+  const { stdout, stderr } = await execFileAsync('ffmpeg', args, {
+    timeout: timeoutMs,
+    maxBuffer: 12 * 1024 * 1024,
+  });
+  return { stdout, stderr };
+}
+
+function makeTempDir(prefix = 'dsp-voice-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function cleanupTempDir(dir) {
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+}
+
+function parseDurationFromFfmpegStderr(stderr = '') {
+  const m = /Duration:\s*(\d{2}):(\d{2}):(\d{2}\.\d+)/i.exec(String(stderr));
+  if (!m) return 0;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
+function computeWaveformFromPcm16(pcmBuf) {
+  const totalSamples = Math.floor((pcmBuf?.length || 0) / 2);
+  const bars = new Uint8Array(64);
+  if (totalSamples < 64) {
+    for (let i = 0; i < 64; i++) {
+      bars[i] = Math.round(18 + Math.sin(i * 0.45) * 14 + ((i * 19) % 24));
+    }
+    return bars;
+  }
+  const chunk = Math.max(1, Math.floor(totalSamples / 64));
+  const raw = new Float64Array(64);
+  let maxRms = 1e-6;
+  for (let b = 0; b < 64; b++) {
+    const start = b * chunk;
+    const end = Math.min(totalSamples, start + chunk);
+    let sumSq = 0;
+    for (let s = start; s < end; s++) {
+      const sample = pcmBuf.readInt16LE(s * 2) / 32768;
+      sumSq += sample * sample;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+    raw[b] = rms;
+    if (rms > maxRms) maxRms = rms;
+  }
+  for (let b = 0; b < 64; b++) {
+    const norm = Math.pow(raw[b] / maxRms, 0.72);
+    bars[b] = Math.max(2, Math.min(100, Math.round(norm * 100)));
+  }
+  return bars;
+}
+
+function estimateWavDurationAndWaveform(buf) {
+  try {
+    if (buf.length > 44 && buf.subarray(0, 4).toString('ascii') === 'RIFF') {
+      const byteRate = buf.readUInt32LE(28) || 32000;
+      const dataIdx = buf.indexOf(Buffer.from('data'));
+      const dataStart = dataIdx >= 0 ? dataIdx + 8 : 44;
+      const pcm = buf.subarray(dataStart);
+      const sec = Math.max(1, Math.round(pcm.length / byteRate));
+      return { seconds: sec, waveform: computeWaveformFromPcm16(pcm) };
+    }
+  } catch {}
+  const approxSec = Math.max(2, Math.round((buf?.length || 8000) / 4000));
+  return { seconds: approxSec, waveform: computeWaveformFromPcm16(null) };
+}
+
+// Condition uploaded voice reference into clean 24kHz mono WAV (optimal for Chatterbox zero-shot cloning)
+export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg') {
+  const ffOk = await hasFfmpeg();
+  if (!ffOk) {
+    const est = estimateWavDurationAndWaveform(inputBuffer);
+    return {
+      wavBuffer: inputBuffer,
+      durationSec: est.seconds,
+      quality: est.seconds >= 8 ? 'boa' : 'curta',
+      conditioned: false,
+      mimetype: originalExt.endsWith('.wav') ? 'audio/wav' : 'audio/ogg',
+    };
+  }
+  const tmp = makeTempDir('dsp-ref-');
+  try {
+    const safeExt = /\.[a-z0-9]{2,5}$/i.test(originalExt) ? originalExt : '.bin';
+    const inFile = path.join(tmp, `in${safeExt}`);
+    const outFile = path.join(tmp, 'ref.wav');
+    fs.writeFileSync(inFile, inputBuffer);
+
+    // Strip edge silence, apply light de-rumble + loudness leveling, cap to 28s optimal reference window
+    const filter = [
+      'highpass=f=70',
+      'silenceremove=start_periods=1:start_duration=0.12:start_threshold=-42dB:detection=peak',
+      'areverse',
+      'silenceremove=start_periods=1:start_duration=0.12:start_threshold=-42dB:detection=peak',
+      'areverse',
+      'dynaudnorm=f=150:g=15:p=0.92',
+    ].join(',');
+
+    let stderr = '';
+    try {
+      const res = await runFfmpeg([
+        '-y', '-i', inFile,
+        '-t', '28',
+        '-af', filter,
+        '-ac', '1',
+        '-ar', '24000',
+        '-c:a', 'pcm_s16le',
+        outFile,
+      ], 30000);
+      stderr = res.stderr || '';
+    } catch {
+      // Fallback without silenceremove in case clip is very quiet
+      const res2 = await runFfmpeg([
+        '-y', '-i', inFile,
+        '-t', '28',
+        '-ac', '1',
+        '-ar', '24000',
+        '-c:a', 'pcm_s16le',
+        outFile,
+      ], 30000);
+      stderr = res2.stderr || '';
+    }
+
+    const wavBuffer = fs.readFileSync(outFile);
+    const pcmLen = Math.max(0, wavBuffer.length - 44);
+    const durationSec = Math.max(1, Math.round(pcmLen / (24000 * 2) * 10) / 10) || Math.round(parseDurationFromFfmpegStderr(stderr));
+    const quality = durationSec >= 10 ? 'otima' : durationSec >= 5 ? 'boa' : 'curta';
+    return {
+      wavBuffer,
+      durationSec,
+      quality,
+      conditioned: true,
+      mimetype: 'audio/wav',
+    };
+  } finally {
+    cleanupTempDir(tmp);
+  }
+}
+
+// Concatenate multiple synthesized WAV chunks with natural human breath pauses between sentences
+async function concatAudioBuffersWithPauses(buffers = [], pauseMs = 150) {
+  if (!buffers.length) throw new Error('Nenhum segmento de áudio gerado.');
+  if (buffers.length === 1) return buffers[0];
+  const ffOk = await hasFfmpeg();
+  if (!ffOk) return buffers[0];
+  const tmp = makeTempDir('dsp-cat-');
+  try {
+    const inputs = [];
+    const filterParts = [];
+    const concatRefs = [];
+    const pauseSec = (Math.max(40, Math.min(600, pauseMs)) / 1000).toFixed(3);
+    for (let i = 0; i < buffers.length; i++) {
+      const p = path.join(tmp, `part_${i}.wav`);
+      fs.writeFileSync(p, buffers[i]);
+      inputs.push('-i', p);
+      filterParts.push(`[${i}:a]aformat=sample_rates=24000:channel_layouts=mono[a${i}]`);
+      concatRefs.push(`[a${i}]`);
+      if (i < buffers.length - 1) {
+        filterParts.push(`anullsrc=r=24000:cl=mono:d=${pauseSec}[s${i}]`);
+        concatRefs.push(`[s${i}]`);
+      }
+    }
+    const outFile = path.join(tmp, 'merged.wav');
+    const fc = `${filterParts.join(';')};${concatRefs.join('')}concat=n=${concatRefs.length}:v=0:a=1[out]`;
+    await runFfmpeg(['-y', ...inputs, '-filter_complex', fc, '-map', '[out]', '-c:a', 'pcm_s16le', outFile], 40000);
+    return fs.readFileSync(outFile);
+  } finally {
+    cleanupTempDir(tmp);
+  }
+}
+
+// Humanize any TTS WAV/MP3 into realistic WhatsApp Voice Note (OGG/Opus VoIP + phone mic EQ + room tone + 64-bar waveform)
+export async function humanizeAudioToWhatsAppPtt(inputBuffer, {
+  inputExt = '.wav',
+  micProfile = 'whatsapp_real',
+  speed = 1.0,
+  pitchSemitones = 0,
+  applyProsody = false,
+} = {}) {
+  const ffOk = await hasFfmpeg();
+  if (!ffOk) {
+    const est = estimateWavDurationAndWaveform(inputBuffer);
+    const isMp3 = inputExt === '.mp3' || (inputBuffer[0] === 0xff && (inputBuffer[1] & 0xe0) === 0xe0) || inputBuffer.subarray(0, 3).toString('ascii') === 'ID3';
+    return {
+      buffer: inputBuffer,
+      mimetype: isMp3 ? 'audio/mpeg' : 'audio/wav',
+      ext: isMp3 ? 'mp3' : 'wav',
+      seconds: est.seconds,
+      waveform: est.waveform,
+      humanized: false,
+    };
+  }
+
+  const profileKey = MIC_PROFILES[micProfile] ? micProfile : 'whatsapp_real';
+  const bitrate = MIC_PROFILES[profileKey].bitrate;
+  const clampedSpeed = Math.max(0.80, Math.min(1.25, Number(speed) || 1.0));
+  const clampedPitch = Math.max(-4, Math.min(4, Number(pitchSemitones) || 0));
+
+  const tmp = makeTempDir('dsp-ptt-');
+  try {
+    const inFile = path.join(tmp, `raw${inputExt}`);
+    const pcmFile = path.join(tmp, 'norm.pcm');
+    const outOgg = path.join(tmp, 'voice.ogg');
+    fs.writeFileSync(inFile, inputBuffer);
+
+    // Step 1: Build DSP chain for realistic phone recording + optional pitch/speed adjustment
+    const chain = [];
+    if (applyProsody && Math.abs(clampedPitch) >= 0.15) {
+      const pitchFactor = Math.pow(2, clampedPitch / 12);
+      const compTempo = clampedSpeed / pitchFactor;
+      const safeTempo = Math.max(0.55, Math.min(1.85, compTempo));
+      chain.push(`asetrate=48000*${pitchFactor.toFixed(5)}`, 'aresample=48000', `atempo=${safeTempo.toFixed(4)}`);
+    } else if (applyProsody && Math.abs(clampedSpeed - 1.0) >= 0.02) {
+      chain.push(`atempo=${clampedSpeed.toFixed(4)}`);
+    }
+
+    let filterComplex = '';
+    if (profileKey === 'estudio') {
+      const baseChain = [...chain, 'aresample=48000', 'dynaudnorm=f=150:g=11:p=0.92', 'apad=pad_dur=0.14'];
+      filterComplex = `[0:a]${baseChain.join(',')}[out]`;
+    } else {
+      const hp = profileKey === 'celular_limpo' ? 95 : profileKey === 'ambiente_movimento' ? 145 : 125;
+      const lp = profileKey === 'celular_limpo' ? 6900 : profileKey === 'ambiente_movimento' ? 5000 : 5700;
+      const presenceGain = profileKey === 'celular_limpo' ? 1.5 : 2.6;
+      const noiseVol = profileKey === 'celular_limpo' ? 0.0018 : profileKey === 'ambiente_movimento' ? 0.011 : 0.0048;
+      const noiseColor = profileKey === 'ambiente_movimento' ? 'pink' : 'brown';
+
+      // Lead-in 130ms + phone mic EQ + handheld voice compression + natural 240ms thumb-release tail + subtle room floor
+      const speechSteps = [
+        ...chain,
+        'aresample=48000',
+        `highpass=f=${hp}`,
+        `lowpass=f=${lp}`,
+        `equalizer=f=2150:t=q:w=1.35:g=${presenceGain}`,
+        'equalizer=f=320:t=q:w=1.2:g=1.2',
+        'acompressor=threshold=-19dB:ratio=2.8:attack=12:release=140:makeup=1.6',
+        'adelay=130:all=1',
+        'apad=pad_dur=0.24',
+        'dynaudnorm=f=180:g=13:p=0.90',
+      ].join(',');
+
+      filterComplex = [
+        `[0:a]${speechSteps}[sp]`,
+        `anoisesrc=color=${noiseColor}:r=48000:a=0.4,highpass=f=110,lowpass=f=3600,volume=${noiseVol}[rm]`,
+        `[sp][rm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.94[out]`,
+      ].join(';');
+    }
+
+    // Encode native WhatsApp OGG/Opus VoIP
+    await runFfmpeg([
+      '-y',
+      '-i', inFile,
+      '-filter_complex', filterComplex,
+      '-map', '[out]',
+      '-ac', '1',
+      '-ar', '48000',
+      '-c:a', 'libopus',
+      '-b:a', bitrate,
+      '-vbr', 'on',
+      '-application', 'voip',
+      '-frame_duration', '20',
+      outOgg,
+    ], 45000);
+
+    // Extract 8kHz mono s16le PCM to compute exact integer seconds & genuine 64-bar WhatsApp waveform
+    await runFfmpeg([
+      '-y',
+      '-i', outOgg,
+      '-ac', '1',
+      '-ar', '8000',
+      '-f', 's16le',
+      pcmFile,
+    ], 15000);
+
+    const oggBuffer = fs.readFileSync(outOgg);
+    const pcmBuffer = fs.readFileSync(pcmFile);
+    const seconds = Math.max(1, Math.round(pcmBuffer.length / (8000 * 2)));
+    const waveform = computeWaveformFromPcm16(pcmBuffer);
+
+    return {
+      buffer: oggBuffer,
+      mimetype: 'audio/ogg; codecs=opus',
+      ext: 'ogg',
+      seconds,
+      waveform,
+      humanized: true,
+    };
+  } finally {
+    cleanupTempDir(tmp);
+  }
+}
+
+// ---- Script Preparation, URL Extraction, Auto-Translation & Spoken Normalization ----
+const URL_REGEX = /\bhttps?:\/\/[^\s<>()]+/gi;
+
+export function extractAndStripUrls(text) {
+  const raw = String(text || '').trim();
+  const urls = [];
+  const stripped = raw.replace(URL_REGEX, (m) => {
+    const clean = m.replace(/[.,;:!?)]+$/, '');
+    if (clean && !urls.includes(clean)) urls.push(clean);
+    return '';
+  });
+  return {
+    spokenWithoutUrls: stripped
+      .replace(/:\s*$/, '.')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/\s+([.,!?;:])/g, '$1')
+      .trim(),
+    urls,
+  };
+}
+
+export function detectTextLanguage(text) {
+  const s = ` ${String(text || '').toLowerCase()} `;
+  if (/[¿¡]|\b(hola|gracias|pago|pendiente|puedo|ayudar|quieres|cuenta|pedido|préstamo|prestamo|pesos|spei|avísame|avisame|todavía|todavia)\b/i.test(s)) {
+    return 'es-MX';
+  }
+  if (/\b(hello|hey|hi there|your order|payment|pending|please|let me know|check out|thanks|would you)\b/i.test(s)) {
+    return 'en-US';
+  }
+  if (/\b(bonjour|salut|paiement|commande|merci|besoin|pouvez)\b/i.test(s)) {
+    return 'fr-FR';
+  }
+  if (/\b(ciao|salve|pagamento|ordine|grazie|posso|aiutare)\b/i.test(s)) {
+    return 'it-IT';
+  }
+  if (/\b(hallo|zahlung|bestellung|danke|bitte|kann ich)\b/i.test(s)) {
+    return 'de-DE';
+  }
+  return 'pt-BR';
+}
+
+export function resolveLangMeta(targetLang, textSample = '') {
+  const clean = String(targetLang || 'auto').trim();
+  if (!clean || clean === 'auto') {
+    const detected = detectTextLanguage(textSample);
+    return VOICE_LANGUAGES.find((l) => l.id === detected) || VOICE_LANGUAGES[1];
+  }
+  return VOICE_LANGUAGES.find((l) => l.id === clean) || VOICE_LANGUAGES[1];
+}
+
+export function normalizeForSpeech(text, langId = 'pt-BR') {
+  let s = String(text || '').trim();
+  if (!s) return '';
+
+  // Remove WhatsApp markdown & decorative emojis that confuse TTS
+  s = s
+    .replace(/\u00a0/g, ' ')
+    .replace(/[*_~`]+/g, '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\r?\n+/g, '. ');
+
+  const isEs = String(langId).startsWith('es');
+  const isEn = String(langId).startsWith('en');
+
+  // Currency verbalization (both leading "R$ 197,50" and translated trailing "197,50 R$")
+  const fmtBrl = (whole, cents = '00') => {
+    const w = String(whole).replace(/\./g, '');
+    const c = Number(cents || 0);
+    if (isEs) return c > 0 ? `${w} reales con ${c} centavos` : `${w} reales`;
+    if (isEn) return c > 0 ? `${w} reais and ${c} cents` : `${w} reais`;
+    return c > 0 ? `${w} reais e ${c} centavos` : `${w} reais`;
+  };
+  s = s.replace(/R\$\s*([\d.]+),(\d{2})/gi, (_m, whole, cents) => fmtBrl(whole, cents));
+  s = s.replace(/([\d.]+),(\d{2})\s*R\$/gi, (_m, whole, cents) => fmtBrl(whole, cents));
+  s = s.replace(/R\$\s*([\d.]+)/gi, (_m, whole) => fmtBrl(whole, '00'));
+  s = s.replace(/([\d.]+)\s*R\$/gi, (_m, whole) => fmtBrl(whole, '00'));
+
+  s = s.replace(/(?:MXN|MX\$|\$)\s*([\d,]+)\.(\d{2})\s*(?:MXN|pesos)?/gi, (_m, whole, cents) => {
+    const w = whole.replace(/,/g, '');
+    const c = Number(cents);
+    if (isEs) return c > 0 ? `${w} pesos con ${c} centavos` : `${w} pesos`;
+    if (isEn) return c > 0 ? `${w} pesos and ${c} cents` : `${w} pesos`;
+    return c > 0 ? `${w} pesos e ${c} centavos` : `${w} pesos`;
+  });
+  s = s.replace(/US\$\s*([\d.,]+)/gi, (_m, val) => {
+    const clean = val.replace(/,/g, '');
+    return isEn ? `${clean} dollars` : isEs ? `${clean} dólares` : `${clean} dólares`;
+  });
+
+  // Expand common WhatsApp abbreviations cleanly
+  if (String(langId).startsWith('pt')) {
+    s = s
+      .replace(/\bvc\b/gi, 'você')
+      .replace(/\bvcs\b/gi, 'vocês')
+      .replace(/\bpq\b/gi, 'porque')
+      .replace(/\btb\b/gi, 'também')
+      .replace(/\btbm\b/gi, 'também')
+      .replace(/\bmsg\b/gi, 'mensagem')
+      .replace(/\bqtd\b/gi, 'quantidade')
+      .replace(/\bobs\b/gi, 'observação')
+      .replace(/\bpra\b/gi, 'pra')
+      .replace(/\b(\d+)\s*min\b/gi, '$1 minutos')
+      .replace(/\b(\d+)\s*h\b/gi, '$1 horas')
+      .replace(/\bPIX\b/g, 'Pix')
+      .replace(/\bSPEI\b/g, 'Espei');
+  } else if (isEs) {
+    s = s
+      .replace(/\bq\b/gi, 'que')
+      .replace(/\bxq\b/gi, 'porque')
+      .replace(/\btb\b/gi, 'también')
+      .replace(/\b(\d+)\s*min\b/gi, '$1 minutos')
+      .replace(/\b(\d+)\s*h\b/gi, '$1 horas')
+      .replace(/\bSPEI\b/g, 'Espei');
+  }
+
+  // Clean excessive punctuation & whitespace
+  s = s
+    .replace(/:\s*$/, '')
+    .replace(/[!]{2,}/g, '!')
+    .replace(/[?]{2,}/g, '?')
+    .replace(/\.{4,}/g, '...')
+    .replace(/\s*\.\s*\./g, '.')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  return s.slice(0, 900);
+}
+
+// Translate & regionally adapt spoken copy (uses Workspace AI if configured, otherwise free open translator)
+export async function translateTextForSpeech(text, targetLangId, { aiConfig = null } = {}) {
+  const clean = String(text || '').trim();
+  if (!clean) return { text: '', translated: false, translator: 'none' };
+  const targetMeta = VOICE_LANGUAGES.find((l) => l.id === targetLangId);
+  if (!targetMeta || !targetMeta.translateCode || targetLangId === 'auto') {
+    return { text: clean, translated: false, translator: 'none' };
+  }
+
+  // 1) If workspace has AI configured, use it for hyper-natural WhatsApp spoken adaptation (especially es-MX!)
+  if (aiConfig && aiConfig.configured && aiConfig.apiKey) {
+    try {
+      const prompt = [
+        `Traduza e adapte o roteiro abaixo para ${targetMeta.label} (${targetMeta.regionalHint || 'fala natural de WhatsApp'}).`,
+        'Regras obrigatórias:',
+        '- Preserve nomes próprios, valores numéricos e datas.',
+        '- Escreva exatamente como uma pessoa falando num áudio curto de WhatsApp (natural, fluido, sem travessões nem markdown).',
+        '- Retorne APENAS o texto final traduzido, sem aspas e sem explicações.',
+        '',
+        `Texto original: ${clean}`,
+      ].join('\n');
+
+      let translated = '';
+      if (aiConfig.provider === 'gemini') {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiConfig.model || 'gemini-2.5-flash')}:generateContent?key=${encodeURIComponent(aiConfig.apiKey)}`;
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.35, maxOutputTokens: 420 },
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (r.ok) {
+          const j = await r.json();
+          translated = j?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim() || '';
+        }
+      } else {
+        const endpoint = aiConfig.baseUrl || 'https://api.groq.com/openai/v1/chat/completions';
+        const r = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${aiConfig.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: aiConfig.model || 'llama-3.3-70b-versatile',
+            temperature: 0.35,
+            max_tokens: 420,
+            messages: [
+              { role: 'system', content: 'Você é um adaptador nativo de roteiros curtos para áudios de WhatsApp. Retorne apenas a fala final.' },
+              { role: 'user', content: prompt },
+            ],
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (r.ok) {
+          const j = await r.json();
+          translated = String(j?.choices?.[0]?.message?.content || '').trim();
+        }
+      }
+      translated = translated.replace(/^["'«»]+|["'«»]+$/g, '').trim();
+      if (translated && translated.length >= 2) {
+        return { text: translated, translated: true, translator: `ai:${aiConfig.provider}` };
+      }
+    } catch {}
+  }
+
+  // 2) Free zero-key translator fallback (Google free endpoint → MyMemory open API)
+  const tl = targetMeta.translateCode;
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(clean)}`;
+    const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (r.ok) {
+      const j = await r.json();
+      if (Array.isArray(j?.[0])) {
+        let out = j[0].map((seg) => (Array.isArray(seg) ? seg[0] : '')).join('').trim();
+        if (out) {
+          if (targetLangId === 'es-MX') out = polishMexicanSpanish(out);
+          return { text: out, translated: true, translator: 'free_gtx' };
+        }
+      }
+    }
+  } catch {}
+
+  try {
+    const srcGuess = detectTextLanguage(clean).slice(0, 2);
+    if (srcGuess !== tl) {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean)}&langpair=${srcGuess}|${tl}`;
+      const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
+      if (r.ok) {
+        const j = await r.json();
+        let out = String(j?.responseData?.translatedText || '').trim();
+        if (out && !/MYMEMORY WARNING/i.test(out)) {
+          if (targetLangId === 'es-MX') out = polishMexicanSpanish(out);
+          return { text: out, translated: true, translator: 'mymemory' };
+        }
+      }
+    }
+  } catch {}
+
+  return { text: clean, translated: false, translator: 'passthrough' };
+}
+
+function polishMexicanSpanish(s) {
+  return String(s || '')
+    .replace(/\bvosotros\b/gi, 'ustedes')
+    .replace(/\bvale\b/gi, 'va')
+    .replace(/\bmóvil\b/gi, 'celular')
+    .replace(/\bordenador\b/gi, 'computadora')
+    .replace(/\bcoger\b/gi, 'tomar')
+    .replace(/\bvos\b/gi, 'tú');
+}
+
+// Split long spoken scripts into natural chunks (~220 chars) for stable Chatterbox cloning
+function splitTextIntoSpeechChunks(text, maxChars = 225) {
+  const clean = String(text || '').trim();
+  if (clean.length <= maxChars) return [clean];
+  const sentences = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const chunks = [];
+  let cur = '';
+  for (const s of sentences) {
+    if ((cur + ' ' + s).trim().length <= maxChars) {
+      cur = (cur + ' ' + s).trim();
+    } else {
+      if (cur) chunks.push(cur);
+      if (s.length <= maxChars) {
+        cur = s;
+      } else {
+        // Split very long sentence on commas/spaces
+        const parts = s.split(/(?<=,)\s+/);
+        let sub = '';
+        for (const p of parts) {
+          if ((sub + ' ' + p).trim().length <= maxChars) sub = (sub + ' ' + p).trim();
+          else {
+            if (sub) chunks.push(sub);
+            sub = p.slice(0, maxChars);
+          }
+        }
+        cur = sub;
+      }
+    }
+  }
+  if (cur) chunks.push(cur);
+  return chunks.slice(0, 6);
+}
+
+// ---- Provider 1: Open-Source Chatterbox Multilingual (ZeroGPU HF Spaces) ----
+const gradioUploadCache = new Map(); // `${spaceId}:${sha256}` -> { path, at }
+
+async function uploadToGradioSpace(space, wavBuffer, refHash, hfToken = '') {
+  const cacheKey = `${space.id}:${refHash}`;
+  const cached = gradioUploadCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < 15 * 60_000) {
+    return cached.path;
+  }
+  const fd = new FormData();
+  fd.append('files', new Blob([wavBuffer], { type: 'audio/wav' }), 'ref.wav');
+  const headers = {};
+  if (hfToken) headers.Authorization = `Bearer ${hfToken}`;
+  const res = await fetch(`${space.baseUrl}/gradio_api/upload`, {
+    method: 'POST',
+    headers,
+    body: fd,
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) throw new Error(`Gradio upload HTTP ${res.status}`);
+  const j = await res.json();
+  const uploadedPath = Array.isArray(j) ? j[0] : j?.path || '';
+  if (!uploadedPath) throw new Error('Gradio upload não retornou caminho do arquivo.');
+  gradioUploadCache.set(cacheKey, { path: uploadedPath, at: Date.now() });
+  return uploadedPath;
+}
+
+function parseGradioSseResult(sseText) {
+  const lines = String(sseText || '').split(/\r?\n/);
+  let currentEvent = '';
+  for (const line of lines) {
+    if (line.startsWith('event:')) {
+      currentEvent = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      const raw = line.slice(5).trim();
+      if (currentEvent === 'complete') {
+        try {
+          const parsed = JSON.parse(raw);
+          const first = Array.isArray(parsed) ? parsed[0] : parsed;
+          if (first && (first.url || first.path)) return { ok: true, file: first };
+        } catch {}
+      } else if (currentEvent === 'error') {
+        return { ok: false, error: raw && raw !== 'null' ? raw : 'Space ZeroGPU ocupado ou limite temporário atingido.' };
+      }
+    }
+  }
+  return { ok: false, error: 'Resposta inesperada do Space Gradio.' };
+}
+
+async function synthesizeChunkWithChatterboxSpace(space, {
+  text,
+  langCode,
+  refWavBuffer,
+  refHash,
+  exaggeration,
+  temperature,
+  cfgWeight,
+  seed = 0,
+  hfToken = '',
+}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (hfToken) headers.Authorization = `Bearer ${hfToken}`;
+
+  const uploadedPath = await uploadToGradioSpace(space, refWavBuffer, refHash, hfToken);
+  const fileObj = {
+    path: uploadedPath,
+    orig_name: 'ref.wav',
+    mime_type: 'audio/wav',
+    meta: { _type: 'gradio.FileData' },
+  };
+  const data = space.buildData(text, langCode, fileObj, { exaggeration, temperature, seed, cfgWeight });
+
+  const postRes = await fetch(`${space.baseUrl}/gradio_api/call/${space.fnName}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ data }),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!postRes.ok) {
+    throw new Error(`${space.id} POST HTTP ${postRes.status}`);
+  }
+  const pj = await postRes.json().catch(() => ({}));
+  if (!pj.event_id) throw new Error(`${space.id} não retornou event_id.`);
+
+  const sseHeaders = hfToken ? { Authorization: `Bearer ${hfToken}` } : {};
+  const sseRes = await fetch(`${space.baseUrl}/gradio_api/call/${space.fnName}/${pj.event_id}`, {
+    headers: sseHeaders,
+    signal: AbortSignal.timeout(55000),
+  });
+  const sseText = await sseRes.text();
+  const parsed = parseGradioSseResult(sseText);
+  if (!parsed.ok) {
+    // Clear cached upload path in case Space recycled /tmp
+    gradioUploadCache.delete(`${space.id}:${refHash}`);
+    throw new Error(`${space.id}: ${parsed.error}`);
+  }
+
+  const audioUrl = parsed.file.url || `${space.baseUrl}/gradio_api/file=${parsed.file.path}`;
+  const dlRes = await fetch(audioUrl, { headers: sseHeaders, signal: AbortSignal.timeout(25000) });
+  if (!dlRes.ok) throw new Error(`Download áudio ${space.id} HTTP ${dlRes.status}`);
+  const arrBuf = await dlRes.arrayBuffer();
+  return Buffer.from(arrBuf);
+}
+
+async function synthesizeWithChatterbox({
+  text,
+  langMeta,
+  refWavBuffer,
+  refHash,
+  exaggeration,
+  temperature,
+  cfgWeight,
+  hfToken = '',
+}) {
+  const chunks = splitTextIntoSpeechChunks(text, 225);
+  let lastError = '';
+  for (const space of CHATTERBOX_SPACES) {
+    try {
+      const wavParts = [];
+      for (const chunk of chunks) {
+        const part = await synthesizeChunkWithChatterboxSpace(space, {
+          text: chunk,
+          langCode: langMeta.chatterbox || 'pt',
+          refWavBuffer,
+          refHash,
+          exaggeration,
+          temperature,
+          cfgWeight,
+          seed: 0,
+          hfToken,
+        });
+        wavParts.push(part);
+      }
+      const merged = await concatAudioBuffersWithPauses(wavParts, 155);
+      return { ok: true, buffer: merged, ext: '.wav', engine: space.id, engineLabel: space.label };
+    } catch (err) {
+      lastError = err?.message || String(err);
+    }
+  }
+  return { ok: false, error: lastError || 'Spaces Chatterbox indisponíveis no momento.' };
+}
+
+// ---- Provider 2: Free Open-Source Edge Neural TTS (Male & Female across 9+ languages, ~1s, unlimited) ----
+function pickBestEdgeVoice({ presetVoiceId = '', gender = 'male', langMeta }) {
+  const targetLang = langMeta?.id || 'pt-BR';
+  const preset = PRESET_VOICES.find((v) => v.id === presetVoiceId || v.edgeVoice === presetVoiceId);
+
+  if (preset) {
+    // Multilingual neural voices keep their exact speaker timbre across PT, ES, EN, FR, IT, DE!
+    if (preset.multilingual || preset.lang === targetLang) {
+      return preset;
+    }
+    // Otherwise pick the matching gender in the requested target language
+    const matchGender = PRESET_VOICES.find((v) => v.lang === targetLang && v.gender === preset.gender);
+    if (matchGender) return matchGender;
+  }
+
+  const cleanGender = gender === 'female' ? 'female' : 'male';
+  return (
+    PRESET_VOICES.find((v) => v.lang === targetLang && v.gender === cleanGender) ||
+    PRESET_VOICES.find((v) => v.lang === targetLang) ||
+    PRESET_VOICES.find((v) => v.gender === cleanGender) ||
+    PRESET_VOICES[0]
+  );
+}
+
+async function synthesizeWithEdgeNeural({ text, presetVoiceId, gender, langMeta, styleMeta, speed = 1.0, pitchSemitones = 0 }) {
+  const voice = pickBestEdgeVoice({ presetVoiceId, gender, langMeta });
+  const baseRate = Number(styleMeta?.ratePct || 0);
+  const speedDelta = Math.round(((Number(speed) || 1.0) - 1.0) * 100);
+  const finalRate = Math.max(-30, Math.min(35, baseRate + speedDelta));
+
+  const basePitch = Number(styleMeta?.pitchHz || 0);
+  const pitchDelta = Math.round((Number(pitchSemitones) || 0) * 4);
+  const finalPitch = Math.max(-18, Math.min(18, basePitch + pitchDelta));
+
+  const tts = new EdgeTTS();
+  await tts.synthesize(text, voice.edgeVoice, {
+    rate: `${finalRate >= 0 ? '+' : ''}${finalRate}%`,
+    pitch: `${finalPitch >= 0 ? '+' : ''}${finalPitch}Hz`,
+  });
+  const buf = tts.toBuffer();
+  if (!Buffer.isBuffer(buf) || buf.length < 256) {
+    throw new Error('Edge Neural retornou áudio vazio.');
+  }
+  return {
+    ok: true,
+    buffer: buf,
+    ext: '.mp3',
+    engine: 'edge_neural',
+    engineLabel: `Neural Grátis (${voice.name})`,
+    voiceUsed: voice.edgeVoice,
+  };
+}
+
+// ---- Provider 3: Custom Self-Hosted Open-Source Server (Colab / RunPod / Local PC Chatterbox/F5/XTTS/OpenAI-TTS) ----
+async function synthesizeWithSelfHosted({ customUrl, customApiKey, customModel, text, langMeta, refWavBuffer, voiceName = 'default', exaggeration = 0.5 }) {
+  const url = String(customUrl || '').trim();
+  if (!/^https?:\/\//i.test(url)) throw new Error('URL do servidor próprio de voz inválida.');
+
+  const headers = {};
+  if (customApiKey) headers.Authorization = `Bearer ${customApiKey}`;
+
+  // If OpenAI-compatible /v1/audio/speech endpoint
+  if (/\/audio\/speech/i.test(url)) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: customModel || 'tts-1',
+        voice: voiceName || 'alloy',
+        input: text,
+        response_format: 'wav',
+        language: langMeta?.chatterbox || 'pt',
+        reference_audio_base64: refWavBuffer ? refWavBuffer.toString('base64') : undefined,
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+    if (!res.ok) throw new Error(`Self-hosted TTS HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    const ct = String(res.headers.get('content-type') || '');
+    return {
+      ok: true,
+      buffer: Buffer.from(await res.arrayBuffer()),
+      ext: ct.includes('mpeg') ? '.mp3' : ct.includes('ogg') ? '.ogg' : '.wav',
+      engine: 'self_hosted',
+      engineLabel: 'Servidor Próprio / Colab',
+    };
+  }
+
+  // Generic multipart voice-cloning server (Chatterbox / F5-TTS / XTTS FastAPI)
+  const fd = new FormData();
+  fd.append('text', text);
+  fd.append('language', langMeta?.chatterbox || 'pt');
+  fd.append('exaggeration', String(exaggeration));
+  if (refWavBuffer) {
+    fd.append('reference_audio', new Blob([refWavBuffer], { type: 'audio/wav' }), 'ref.wav');
+  }
+  const res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: fd,
+    signal: AbortSignal.timeout(60000),
+  });
+  if (!res.ok) throw new Error(`Self-hosted Clone HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+  const ct = String(res.headers.get('content-type') || '');
+  return {
+    ok: true,
+    buffer: Buffer.from(await res.arrayBuffer()),
+    ext: ct.includes('mpeg') ? '.mp3' : ct.includes('ogg') ? '.ogg' : '.wav',
+    engine: 'self_hosted',
+    engineLabel: 'Servidor Próprio / Colab',
+  };
+}
+
+// ---- Provider 4 (Optional Upgrade): ElevenLabs ----
+async function synthesizeWithElevenLabs({ apiKey, externalVoiceId, text, styleMeta }) {
+  if (!apiKey) throw new Error('Chave ElevenLabs não configurada.');
+  const vid = externalVoiceId || '21m00Tcm4TlvDq8ikWAM';
+  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(vid)}`, {
+    method: 'POST',
+    headers: {
+      'xi-api-key': apiKey,
+      'Content-Type': 'application/json',
+      Accept: 'audio/mpeg',
+    },
+    body: JSON.stringify({
+      text,
+      model_id: 'eleven_multilingual_v2',
+      voice_settings: {
+        stability: styleMeta?.id === 'calmo' ? 0.62 : 0.42,
+        similarity_boost: 0.82,
+        style: Math.min(1, Number(styleMeta?.exaggeration || 0.45)),
+        use_speaker_boost: true,
+      },
+    }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!res.ok) throw new Error(`ElevenLabs HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+  return {
+    ok: true,
+    buffer: Buffer.from(await res.arrayBuffer()),
+    ext: '.mp3',
+    engine: 'elevenlabs',
+    engineLabel: 'ElevenLabs Multilingual v2',
+  };
+}
+
+// ---- Disk Synthesis Cache (instant reuse for identical voice+copy, unique per personalized lead) ----
+function pruneCacheDir(cacheDir, maxFiles = 140) {
+  try {
+    if (!fs.existsSync(cacheDir)) return;
+    const files = fs.readdirSync(cacheDir)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => {
+        const full = path.join(cacheDir, f);
+        try { return { f, full, mtime: fs.statSync(full).mtimeMs }; } catch { return null; }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.mtime - a.mtime);
+
+    const cutoff = Date.now() - 48 * 3600_000;
+    files.forEach((entry, idx) => {
+      if (idx >= maxFiles || entry.mtime < cutoff) {
+        const base = entry.f.replace(/\.json$/, '');
+        for (const ext of ['.json', '.ogg', '.mp3', '.wav']) {
+          try { fs.rmSync(path.join(cacheDir, base + ext), { force: true }); } catch {}
+        }
+      }
+    });
+  } catch {}
+}
+
+// ---- Main Orchestrator: Synthesize Personalized Humanized WhatsApp Audio ----
+export async function synthesizeVoiceMessage({
+  text,
+  voiceId = 'edge:pt-BR-AntonioNeural',
+  voiceProfile = null, // resolved DB cloned voice profile (with encrypted buffer)
+  targetLang = 'auto',
+  style = 'natural',
+  micProfile = 'whatsapp_real',
+  autoTranslate = false,
+  speed = 1.0,
+  pitchSemitones = 0,
+  exaggeration = null,
+  deliveryMode = 'audio_plus_links',
+  engineConfig = DEFAULT_VOICE_ENGINE_CONFIG,
+  aiConfig = null,
+  dataDir,
+  skipCache = false,
+}) {
+  const t0 = Date.now();
+  const rawInput = String(text || '').trim();
+  if (!rawInput) throw new Error('Informe o texto/roteiro para gerar o áudio.');
+
+  const { spokenWithoutUrls, urls } = extractAndStripUrls(rawInput);
+  const workingText = spokenWithoutUrls || rawInput;
+  const langMeta = resolveLangMeta(targetLang, workingText);
+  const styleMeta = VOICE_STYLES[style] || VOICE_STYLES.natural;
+  const effMic = MIC_PROFILES[micProfile] ? micProfile : (engineConfig?.defaultMicProfile || 'whatsapp_real');
+  const effSpeed = Math.max(0.80, Math.min(1.25, Number(speed || styleMeta.tempo || 1.0)));
+  const effPitch = Math.max(-4, Math.min(4, Number(pitchSemitones ?? 0)));
+  const effExag = exaggeration !== null && exaggeration !== undefined && exaggeration !== ''
+    ? Math.max(0.15, Math.min(1.2, Number(exaggeration)))
+    : styleMeta.exaggeration;
+
+  // Companion text logic (keeps links out of spoken audio and delivers them cleanly right after PTT!)
+  let companionText = '';
+  if (deliveryMode === 'audio_plus_text') {
+    companionText = rawInput;
+  } else if (deliveryMode === 'audio_plus_links' && urls.length) {
+    companionText = urls.join('\n');
+  }
+
+  // Step 1: Optional cross-lingual translation/localization
+  let spokenDraft = workingText;
+  let translated = false;
+  let translator = 'none';
+  if (autoTranslate && targetLang && targetLang !== 'auto') {
+    const srcGuess = detectTextLanguage(workingText);
+    const sameBase = srcGuess.slice(0, 2) === langMeta.id.slice(0, 2) && !(srcGuess === 'es-ES' && langMeta.id === 'es-MX');
+    if (!sameBase) {
+      const tr = await translateTextForSpeech(workingText, langMeta.id, { aiConfig });
+      spokenDraft = tr.text || workingText;
+      translated = tr.translated;
+      translator = tr.translator;
+    }
+  }
+
+  // Step 2: Normalize numbers, currencies & abbreviations for clean speech
+  const spokenScript = normalizeForSpeech(spokenDraft, langMeta.id);
+  if (!spokenScript) throw new Error('Roteiro ficou vazio após remover links/símbolos.');
+
+  // Cache lookup (identical voice + text + settings = instant 0ms hit)
+  const cacheDir = path.join(dataDir, 'voice-cache');
+  const refFingerprint = voiceProfile?.audioHash || voiceId;
+  const cacheHash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify({
+      refFingerprint,
+      spokenScript,
+      lang: langMeta.id,
+      style: styleMeta.id,
+      mic: effMic,
+      speed: effSpeed,
+      pitch: effPitch,
+      exag: effExag,
+      mode: engineConfig?.engineMode || 'auto_opensource',
+    }))
+    .digest('hex')
+    .slice(0, 28);
+
+  if (!skipCache) {
+    const metaPath = path.join(cacheDir, `${cacheHash}.json`);
+    if (fs.existsSync(metaPath)) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        const audioPath = path.join(cacheDir, `${cacheHash}.${meta.ext || 'ogg'}`);
+        if (fs.existsSync(audioPath)) {
+          return {
+            ...meta,
+            buffer: fs.readFileSync(audioPath),
+            waveform: meta.waveformBase64 ? new Uint8Array(Buffer.from(meta.waveformBase64, 'base64')) : undefined,
+            companionText,
+            extractedUrls: urls,
+            cached: true,
+            latencyMs: Date.now() - t0,
+          };
+        }
+      } catch {}
+    }
+  }
+
+  // Step 3: Synthesize raw audio via open-source engine chain
+  const isCloned = Boolean(voiceProfile && voiceProfile.id);
+  const mode = String(engineConfig?.engineMode || 'auto_opensource');
+  let synth = null;
+  let fallbackNote = '';
+
+  if (isCloned) {
+    const refWavBuffer = decryptVoiceBuffer(voiceProfile.buffer, dataDir);
+    const refHash = voiceProfile.audioHash || crypto.createHash('sha256').update(refWavBuffer).digest('hex').slice(0, 20);
+
+    // Try Custom Self-Hosted first if configured
+    if ((mode === 'self_hosted' || (mode === 'auto_opensource' && engineConfig?.customUrl)) && engineConfig?.customUrl) {
+      try {
+        synth = await synthesizeWithSelfHosted({
+          customUrl: engineConfig.customUrl,
+          customApiKey: engineConfig.customApiKey,
+          customModel: engineConfig.customModel,
+          text: spokenScript,
+          langMeta,
+          refWavBuffer,
+          voiceName: voiceProfile.name,
+          exaggeration: effExag,
+        });
+      } catch (err) {
+        fallbackNote = `Self-hosted falhou (${err.message})`;
+      }
+    }
+
+    // Try ElevenLabs if explicitly configured & selected
+    if (!synth && mode === 'elevenlabs' && engineConfig?.elevenLabsKey && voiceProfile.externalVoiceId) {
+      try {
+        synth = await synthesizeWithElevenLabs({
+          apiKey: engineConfig.elevenLabsKey,
+          externalVoiceId: voiceProfile.externalVoiceId,
+          text: spokenScript,
+          styleMeta,
+        });
+      } catch (err) {
+        fallbackNote = `ElevenLabs falhou (${err.message})`;
+      }
+    }
+
+    // Default 100% Free Open-Source ZeroGPU Chatterbox Multilingual (V3 -> V2 automatic failover)
+    if (!synth && mode !== 'edge_neural') {
+      const cb = await synthesizeWithChatterbox({
+        text: spokenScript,
+        langMeta,
+        refWavBuffer,
+        refHash,
+        exaggeration: effExag,
+        temperature: styleMeta.temperature,
+        cfgWeight: styleMeta.cfgWeight,
+        hfToken: String(engineConfig?.hfToken || '').trim(),
+      });
+      if (cb.ok) {
+        synth = cb;
+      } else {
+        fallbackNote = `Clonagem ZeroGPU indisponível (${cb.error})`;
+      }
+    }
+
+    // Automatic zero-stall fallback to gender+language matched Edge Neural if allowed
+    if (!synth) {
+      if (engineConfig?.fallbackToNeural === false) {
+        throw new Error(fallbackNote || 'Motor de clonagem indisponível no momento.');
+      }
+      synth = await synthesizeWithEdgeNeural({
+        text: spokenScript,
+        presetVoiceId: '',
+        gender: voiceProfile.gender || 'male',
+        langMeta,
+        styleMeta,
+        speed: effSpeed,
+        pitchSemitones: effPitch,
+      });
+      synth.engine = 'edge_fallback';
+      synth.engineLabel = `${synth.engineLabel} (fallback automático)`;
+    }
+  } else {
+    // Preset voice (Edge Neural open-source protocol — instant & unlimited, or ElevenLabs if chosen)
+    synth = await synthesizeWithEdgeNeural({
+      text: spokenScript,
+      presetVoiceId: voiceId,
+      gender: 'male',
+      langMeta,
+      styleMeta,
+      speed: effSpeed,
+      pitchSemitones: effPitch,
+    });
+  }
+
+  // Step 4: Humanize into native WhatsApp PTT (OGG/Opus VoIP + phone mic DSP + real 64-bar waveform)
+  const applyFfmpegProsody = synth.engine !== 'edge_neural' && synth.engine !== 'edge_fallback';
+  const ptt = await humanizeAudioToWhatsAppPtt(synth.buffer, {
+    inputExt: synth.ext || '.wav',
+    micProfile: effMic,
+    speed: effSpeed,
+    pitchSemitones: effPitch + (applyFfmpegProsody ? (styleMeta.pitchSemitones || 0) : 0),
+    applyProsody: applyFfmpegProsody,
+  });
+
+  const resultMeta = {
+    voiceId,
+    voiceName: isCloned ? voiceProfile.name : (PRESET_VOICES.find((v) => v.id === voiceId)?.name || voiceId),
+    cloned: isCloned && synth.engine !== 'edge_fallback',
+    engine: synth.engine,
+    engineLabel: synth.engineLabel,
+    fallbackNote,
+    lang: langMeta.id,
+    langLabel: langMeta.label,
+    style: styleMeta.id,
+    micProfile: effMic,
+    translated,
+    translator,
+    spokenScript,
+    mimetype: ptt.mimetype,
+    ext: ptt.ext,
+    seconds: ptt.seconds,
+    sizeBytes: ptt.buffer.length,
+    humanized: ptt.humanized,
+    waveformBase64: ptt.waveform ? Buffer.from(ptt.waveform).toString('base64') : '',
+  };
+
+  // Persist to disk cache
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, `${cacheHash}.${ptt.ext}`), ptt.buffer);
+    fs.writeFileSync(path.join(cacheDir, `${cacheHash}.json`), JSON.stringify(resultMeta), 'utf8');
+    pruneCacheDir(cacheDir, 140);
+  } catch {}
+
+  return {
+    ...resultMeta,
+    buffer: ptt.buffer,
+    waveform: ptt.waveform,
+    companionText,
+    extractedUrls: urls,
+    cached: false,
+    latencyMs: Date.now() - t0,
+  };
+}

@@ -52,6 +52,17 @@ import {
   renderPublicStatementHtml,
   wrapMessageUrls,
 } from './split-engine.js';
+import {
+  DEFAULT_VOICE_ENGINE_CONFIG,
+  MIC_PROFILES,
+  PRESET_VOICES,
+  VOICE_LANGUAGES,
+  VOICE_STYLES,
+  decryptVoiceBuffer,
+  hasFfmpeg,
+  prepareVoiceReferenceWav,
+  synthesizeVoiceMessage,
+} from './voice-engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
@@ -697,6 +708,115 @@ function getWorkspaceTrackingPublicStatus(workspaceId) {
   };
 }
 
+// ---- Voice Engine Config & Dynamic Audio Dispatch Helpers ----
+function getWorkspaceVoiceEngineConfig(workspaceId) {
+  const saved = store.kvGet(workspaceId, 'voice_engine_config')?.value || {};
+  return {
+    ...DEFAULT_VOICE_ENGINE_CONFIG,
+    ...saved,
+    hfToken: String(saved.hfToken || process.env.HF_TOKEN || '').trim(),
+    customUrl: String(saved.customUrl || process.env.VOICE_CUSTOM_URL || '').trim(),
+    customApiKey: String(saved.customApiKey || process.env.VOICE_CUSTOM_KEY || '').trim(),
+    elevenLabsKey: String(saved.elevenLabsKey || process.env.ELEVENLABS_API_KEY || '').trim(),
+    fishAudioKey: String(saved.fishAudioKey || process.env.FISH_AUDIO_API_KEY || '').trim(),
+  };
+}
+
+async function getWorkspaceVoiceEnginePublicStatus(workspaceId) {
+  const cfg = getWorkspaceVoiceEngineConfig(workspaceId);
+  const ffmpegOk = await hasFfmpeg();
+  return {
+    engineMode: cfg.engineMode || 'auto_opensource',
+    hfTokenHint: cfg.hfToken ? maskSecret(cfg.hfToken) : '',
+    hasHfToken: Boolean(cfg.hfToken),
+    customUrl: cfg.customUrl || '',
+    customModel: cfg.customModel || 'chatterbox',
+    hasCustomKey: Boolean(cfg.customApiKey),
+    hasElevenLabsKey: Boolean(cfg.elevenLabsKey),
+    elevenLabsKeyHint: cfg.elevenLabsKey ? maskSecret(cfg.elevenLabsKey) : '',
+    hasFishAudioKey: Boolean(cfg.fishAudioKey),
+    defaultMicProfile: cfg.defaultMicProfile || 'whatsapp_real',
+    defaultStyle: cfg.defaultStyle || 'natural',
+    defaultLang: cfg.defaultLang || 'auto',
+    defaultDeliveryMode: cfg.defaultDeliveryMode || 'audio_plus_links',
+    fallbackToNeural: cfg.fallbackToNeural !== false,
+    ffmpegAvailable: ffmpegOk,
+  };
+}
+
+function normalizeVoiceDispatchOptions(raw, engineCfg = DEFAULT_VOICE_ENGINE_CONFIG) {
+  if (!raw || typeof raw !== 'object' || !raw.enabled) {
+    return { enabled: false };
+  }
+  return {
+    enabled: true,
+    voiceId: String(raw.voiceId || 'edge:pt-BR-AntonioNeural').trim().slice(0, 80) || 'edge:pt-BR-AntonioNeural',
+    targetLang: String(raw.targetLang || engineCfg.defaultLang || 'auto').trim().slice(0, 20) || 'auto',
+    style: VOICE_STYLES[raw.style] ? raw.style : (engineCfg.defaultStyle || 'natural'),
+    micProfile: MIC_PROFILES[raw.micProfile] ? raw.micProfile : (engineCfg.defaultMicProfile || 'whatsapp_real'),
+    autoTranslate: Boolean(raw.autoTranslate),
+    speed: Math.max(0.80, Math.min(1.25, Number(raw.speed || 1.0) || 1.0)),
+    pitchSemitones: Math.max(-4, Math.min(4, Number(raw.pitchSemitones ?? raw.pitch ?? 0) || 0)),
+    exaggeration: raw.exaggeration !== undefined && raw.exaggeration !== '' && raw.exaggeration !== null
+      ? Math.max(0.15, Math.min(1.2, Number(raw.exaggeration)))
+      : null,
+    deliveryMode: ['audio_only', 'audio_plus_links', 'audio_plus_text'].includes(String(raw.deliveryMode))
+      ? String(raw.deliveryMode)
+      : (engineCfg.defaultDeliveryMode || 'audio_plus_links'),
+  };
+}
+
+function getWorkspaceWebhookVoice(workspaceId) {
+  const saved = store.kvGet(workspaceId, 'webhook_voice')?.value;
+  const eng = getWorkspaceVoiceEngineConfig(workspaceId);
+  if (!saved || typeof saved !== 'object') {
+    return {
+      enabled: false,
+      voiceId: 'edge:pt-BR-AntonioNeural',
+      targetLang: eng.defaultLang || 'auto',
+      style: eng.defaultStyle || 'natural',
+      micProfile: eng.defaultMicProfile || 'whatsapp_real',
+      autoTranslate: false,
+      deliveryMode: eng.defaultDeliveryMode || 'audio_plus_links',
+      speed: 1.0,
+      pitchSemitones: 0,
+    };
+  }
+  return {
+    enabled: Boolean(saved.enabled),
+    voiceId: String(saved.voiceId || 'edge:pt-BR-AntonioNeural'),
+    targetLang: String(saved.targetLang || 'auto'),
+    style: VOICE_STYLES[saved.style] ? saved.style : 'natural',
+    micProfile: MIC_PROFILES[saved.micProfile] ? saved.micProfile : 'whatsapp_real',
+    autoTranslate: Boolean(saved.autoTranslate),
+    deliveryMode: ['audio_only', 'audio_plus_links', 'audio_plus_text'].includes(String(saved.deliveryMode))
+      ? String(saved.deliveryMode)
+      : 'audio_plus_links',
+    speed: Math.max(0.80, Math.min(1.25, Number(saved.speed || 1.0) || 1.0)),
+    pitchSemitones: Math.max(-4, Math.min(4, Number(saved.pitchSemitones ?? 0) || 0)),
+  };
+}
+
+function saveWorkspaceWebhookVoice(workspaceId, incoming) {
+  if (!incoming || typeof incoming !== 'object') return getWorkspaceWebhookVoice(workspaceId);
+  const eng = getWorkspaceVoiceEngineConfig(workspaceId);
+  const clean = {
+    enabled: Boolean(incoming.enabled),
+    voiceId: String(incoming.voiceId || 'edge:pt-BR-AntonioNeural').trim().slice(0, 80) || 'edge:pt-BR-AntonioNeural',
+    targetLang: String(incoming.targetLang || eng.defaultLang || 'auto').trim().slice(0, 20) || 'auto',
+    style: VOICE_STYLES[incoming.style] ? incoming.style : 'natural',
+    micProfile: MIC_PROFILES[incoming.micProfile] ? incoming.micProfile : 'whatsapp_real',
+    autoTranslate: Boolean(incoming.autoTranslate),
+    deliveryMode: ['audio_only', 'audio_plus_links', 'audio_plus_text'].includes(String(incoming.deliveryMode))
+      ? String(incoming.deliveryMode)
+      : 'audio_plus_links',
+    speed: Math.max(0.80, Math.min(1.25, Number(incoming.speed || 1.0) || 1.0)),
+    pitchSemitones: Math.max(-4, Math.min(4, Number(incoming.pitchSemitones ?? 0) || 0)),
+  };
+  store.kvSet(workspaceId, 'webhook_voice', clean);
+  return clean;
+}
+
 // ---- Transports ----
 function deepReplace(value, phone, message) {
   if (typeof value === 'string') {
@@ -728,7 +848,14 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
     ? messageOrPayload
     : String(messageOrPayload?.text ?? messageOrPayload?.message ?? '');
   const mediaId = typeof messageOrPayload === 'object' ? String(messageOrPayload?.mediaId || '').trim() : '';
+  const voiceReq = typeof messageOrPayload === 'object' && messageOrPayload?.voice?.enabled
+    ? normalizeVoiceDispatchOptions(messageOrPayload.voice, getWorkspaceVoiceEngineConfig(workspaceId))
+    : null;
+
   let media = null;
+  let outboundText = text;
+  let voiceMeta = null;
+
   if (mediaId) {
     media = store.getMediaAsset(workspaceId, mediaId, { includeBuffer: true });
     if (!media) {
@@ -741,22 +868,78 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
         mediaKind: '',
       };
     }
+  } else if (voiceReq && voiceReq.enabled && text.trim()) {
+    try {
+      const engineConfig = getWorkspaceVoiceEngineConfig(workspaceId);
+      const voiceProfile = voiceReq.voiceId.startsWith('clone:')
+        ? store.getVoiceProfile(workspaceId, voiceReq.voiceId, { includeBuffer: true })
+        : null;
+      const synth = await synthesizeVoiceMessage({
+        text,
+        voiceId: voiceReq.voiceId,
+        voiceProfile,
+        targetLang: voiceReq.targetLang,
+        style: voiceReq.style,
+        micProfile: voiceReq.micProfile,
+        autoTranslate: voiceReq.autoTranslate,
+        speed: voiceReq.speed,
+        pitchSemitones: voiceReq.pitchSemitones,
+        exaggeration: voiceReq.exaggeration,
+        deliveryMode: voiceReq.deliveryMode,
+        engineConfig,
+        aiConfig: resolveWorkspaceAi(workspaceId),
+        dataDir: DATA_DIR,
+      });
+      media = {
+        kind: 'audio',
+        buffer: synth.buffer,
+        mimetype: synth.mimetype,
+        filename: `voice-${Date.now()}.${synth.ext}`,
+        ptt: true,
+        seconds: synth.seconds,
+        waveform: synth.waveform,
+        simulateRecording: true,
+      };
+      outboundText = synth.companionText || '';
+      voiceMeta = {
+        voiceId: synth.voiceId,
+        voiceName: synth.voiceName,
+        cloned: synth.cloned,
+        engine: synth.engine,
+        engineLabel: synth.engineLabel,
+        lang: synth.lang,
+        style: synth.style,
+        seconds: synth.seconds,
+        translated: synth.translated,
+        cached: synth.cached,
+        spokenScript: synth.spokenScript,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 502,
+        response: `Falha ao gerar áudio na voz selecionada: ${err?.message || err}`,
+        provider: cfg.transport || 'whatsapp',
+        channelId: '',
+        mediaKind: 'audio',
+      };
+    }
   }
 
   const transport = (cfg.transport || 'whatsapp').toLowerCase();
   if (transport === 'whatsapp' || transport === 'baileys') {
-    const res = await waManager.sendMessage(workspaceId, phone, { text, media }, channelId);
-    return { ...res, mediaKind: media?.kind || '' };
+    const res = await waManager.sendMessage(workspaceId, phone, { text: outboundText, media }, channelId);
+    return { ...res, mediaKind: media?.kind || '', voiceMeta };
   }
   if (transport === 'webhook') {
-    const body = deepReplace(structuredClone(cfg.webhook.bodyTemplate), phone, text);
+    const body = deepReplace(structuredClone(cfg.webhook.bodyTemplate), phone, outboundText || text);
     const res = await fetch(cfg.webhook.url, {
       method: 'POST',
       headers: cfg.webhook.headers || { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     const rText = await res.text();
-    return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'webhook', channelId: '', mediaKind: media?.kind || '' };
+    return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'webhook', channelId: '', mediaKind: media?.kind || '', voiceMeta };
   }
   if (transport === 'telegram') {
     const token = cfg.telegram?.botToken;
@@ -764,18 +947,23 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: phone, text, parse_mode: cfg.telegram.parseMode || undefined }),
+      body: JSON.stringify({ chat_id: phone, text: outboundText || text, parse_mode: cfg.telegram.parseMode || undefined }),
     });
     const rText = await res.text();
-    return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'telegram', channelId: '', mediaKind: media?.kind || '' };
+    return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'telegram', channelId: '', mediaKind: media?.kind || '', voiceMeta };
   }
   return {
     ok: true,
     status: 200,
-    response: media ? `log-transport: queued locally (${media.kind}: ${media.filename})` : 'log-transport: queued locally',
+    response: voiceMeta
+      ? `log-transport: audio PTT (${voiceMeta.voiceName} · ${voiceMeta.lang} · ${voiceMeta.seconds}s · ${voiceMeta.engine})`
+      : media
+        ? `log-transport: queued locally (${media.kind}: ${media.filename})`
+        : 'log-transport: queued locally',
     provider: 'log',
     channelId: channelId || 'log',
     mediaKind: media?.kind || '',
+    voiceMeta,
   };
 }
 
@@ -830,6 +1018,8 @@ function campaignStatusForWorkspace(workspaceId) {
     intervalSec: camp.intervalSec,
     intervalMaxSec: camp.intervalMaxSec,
     aiEnabled: Boolean(camp.ai?.enabled),
+    voiceEnabled: Boolean(camp.voice?.enabled),
+    voice: camp.voice || { enabled: false },
     channelId: camp.channelId || '',
     currentPhone: runner && runner.campaignId === camp.id ? runner.currentPhone : '',
     nextSendAt: camp.running || camp.status === 'scheduled' ? camp.nextSendAt : '',
@@ -1026,18 +1216,27 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
     });
   } else {
     try {
-      const result = await dispatchForWorkspace(workspaceId, phone, { text: outboundMessage, mediaId: camp.mediaId }, cfg, camp.channelId);
+      const result = await dispatchForWorkspace(
+        workspaceId,
+        phone,
+        { text: outboundMessage, mediaId: camp.mediaId, voice: camp.voice?.enabled ? camp.voice : null },
+        cfg,
+        camp.channelId
+      );
       lastOk = Boolean(result.ok);
       lastAt = new Date().toISOString();
       lastError = result.ok ? '' : String(result.response || '');
       if (result.ok) sentDelta = 1;
       else failedDelta = 1;
+      const loggedMsg = result.voiceMeta
+        ? `[PTT ${result.voiceMeta.voiceName} · ${result.voiceMeta.lang} · ${result.voiceMeta.seconds}s] ${result.voiceMeta.spokenScript || outboundMessage}`
+        : (outboundMessage || `[${result.mediaKind || 'mídia'}]`);
       store.updateCampaignItem(item.id, {
         status: result.ok ? 'ok' : 'failed',
         at: lastAt,
         baseMessage: resolved.baseMessage,
-        message: outboundMessage || `[${result.mediaKind || 'mídia'}]`,
-        source: resolved.source,
+        message: loggedMsg,
+        source: result.voiceMeta ? 'voice' : resolved.source,
         error: lastError,
         aiError: resolved.aiError,
       });
@@ -1047,8 +1246,8 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
         phone,
         name: item.name,
         occasion: item.occasion,
-        message: outboundMessage || `[${result.mediaKind || 'mídia'}]`,
-        source: resolved.source,
+        message: loggedMsg,
+        source: result.voiceMeta ? 'voice' : resolved.source,
         ok: lastOk,
         status: result.status,
         response: result.response,
@@ -1262,13 +1461,23 @@ async function processDueWebhookEvents() {
         : { text: finalMessage, linksCreated: [] };
       const outboundWhMsg = wrappedWh.text;
 
-      const result = await dispatchForWorkspace(ws.id, ev.phone, { text: outboundWhMsg, mediaId: ev.mediaId || '' }, cfg, '');
+      const whVoice = ev.voice?.enabled ? ev.voice : getWorkspaceWebhookVoice(ws.id);
+      const result = await dispatchForWorkspace(
+        ws.id,
+        ev.phone,
+        { text: outboundWhMsg, mediaId: ev.mediaId || '', voice: !ev.mediaId && whVoice?.enabled ? whVoice : null },
+        cfg,
+        ''
+      );
       const sentAt = new Date().toISOString();
+      const whLoggedMsg = result.voiceMeta
+        ? `[PTT ${result.voiceMeta.voiceName} · ${result.voiceMeta.lang} · ${result.voiceMeta.seconds}s] ${result.voiceMeta.spokenScript || outboundWhMsg}`
+        : (outboundWhMsg || `[${result.mediaKind || 'mídia'}]`);
       if (result.ok) {
         store.updateWebhookEvent(ev.id, {
           status: 'sent',
           sentAt,
-          sentMessage: outboundWhMsg || `[${result.mediaKind || 'mídia'}]`,
+          sentMessage: whLoggedMsg,
           error: '',
           attempts: ev.attempts + 1,
         });
@@ -1278,8 +1487,8 @@ async function processDueWebhookEvents() {
           phone: ev.phone,
           name: ev.name,
           occasion: ev.occasion,
-          message: outboundWhMsg || `[${result.mediaKind || 'mídia'}]`,
-          source,
+          message: whLoggedMsg,
+          source: result.voiceMeta ? 'voice' : source,
           ok: true,
           status: result.status,
           response: result.response,
@@ -1467,7 +1676,7 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(sec.headersMiddleware);
 app.use(sec.banGateMiddleware);
-app.use(express.json({ limit: '20mb' }));
+app.use(express.json({ limit: '26mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(sec.honeypotAndSensorMiddleware);
 
@@ -1619,7 +1828,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.1.0',
+    version: '3.2.0',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2287,6 +2496,293 @@ app.delete('/v1/media/:id', requireAuth, (req, res) => {
   return res.json({ ok: true, removed, items: store.listMediaAssets(req.ctx.workspace.id, 30) });
 });
 
+// ---- Open-Source Voice Cloning & WhatsApp PTT Humanizer Studio Endpoints ----
+app.get('/v1/voices', requireAuth, async (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  const profiles = store.listVoiceProfiles(wsId);
+  const engine = await getWorkspaceVoiceEnginePublicStatus(wsId);
+  return res.json({
+    ok: true,
+    profiles,
+    presets: PRESET_VOICES,
+    languages: VOICE_LANGUAGES,
+    styles: Object.values(VOICE_STYLES),
+    micProfiles: Object.values(MIC_PROFILES),
+    engine,
+  });
+});
+
+app.post('/v1/voices/clone', requireAuth, async (req, res) => {
+  try {
+    const wsId = req.ctx.workspace.id;
+    const rawB64 = String(req.body?.dataBase64 || '').trim();
+    if (!rawB64) return res.status(400).json({ ok: false, error: 'Envie ou grave um áudio de referência da voz (5s a 30s).' });
+    const match = /^data:([^;]+);base64,(.*)$/s.exec(rawB64);
+    const mimetype = String(req.body?.mimetype || (match ? match[1] : 'audio/ogg')).trim();
+    const b64Clean = match ? match[2] : rawB64;
+    const rawBuffer = Buffer.from(b64Clean, 'base64');
+    if (rawBuffer.length < 512) {
+      return res.status(400).json({ ok: false, error: 'Áudio muito curto ou corrompido.' });
+    }
+    if (rawBuffer.length > 18 * 1024 * 1024) {
+      return res.status(413).json({ ok: false, error: 'Arquivo de voz acima do limite de 18 MB.' });
+    }
+
+    const origName = String(req.body?.filename || 'sample.ogg');
+    const extMatch = /\.[a-z0-9]{2,5}$/i.exec(origName);
+    const ext = extMatch
+      ? extMatch[0].toLowerCase()
+      : mimetype.includes('wav')
+        ? '.wav'
+        : mimetype.includes('mpeg') || mimetype.includes('mp3')
+          ? '.mp3'
+          : mimetype.includes('mp4') || mimetype.includes('m4a')
+            ? '.m4a'
+            : mimetype.includes('webm')
+              ? '.webm'
+              : '.ogg';
+
+    const conditioned = await prepareVoiceReferenceWav(rawBuffer, ext);
+    const profile = store.createVoiceProfile(wsId, {
+      name: req.body?.name || 'Minha Voz',
+      gender: req.body?.gender || 'male',
+      baseLang: req.body?.baseLang || 'pt-BR',
+      defaultStyle: req.body?.defaultStyle || 'natural',
+      micProfile: req.body?.micProfile || 'whatsapp_real',
+      notes: req.body?.notes || '',
+      wavBuffer: conditioned.wavBuffer,
+      mimetype: conditioned.mimetype,
+      durationSec: conditioned.durationSec,
+      quality: conditioned.quality,
+      externalVoiceId: req.body?.externalVoiceId || '',
+    });
+
+    audit(req, 'VOICE_CLONED', profile.name, `AES-256-GCM · ${profile.gender} · ${profile.baseLang} · ${profile.durationSec}s (${profile.quality})`);
+    return res.status(201).json({
+      ok: true,
+      profile,
+      conditioned: conditioned.conditioned,
+      profiles: store.listVoiceProfiles(wsId),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+app.patch('/v1/voices/:id', requireAuth, (req, res) => {
+  try {
+    const profile = store.updateVoiceProfile(req.ctx.workspace.id, req.params.id, req.body || {});
+    return res.json({ ok: true, profile, profiles: store.listVoiceProfiles(req.ctx.workspace.id) });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+app.delete('/v1/voices/:id', requireAuth, (req, res) => {
+  const removed = store.deleteVoiceProfile(req.ctx.workspace.id, req.params.id);
+  audit(req, 'VOICE_DELETED', req.params.id, removed ? 'Perfil de voz removido' : 'Não encontrado');
+  return res.json({ ok: true, removed, profiles: store.listVoiceProfiles(req.ctx.workspace.id) });
+});
+
+app.get('/v1/voices/:id/sample', requireAuth, (req, res) => {
+  const prof = store.getVoiceProfile(req.ctx.workspace.id, req.params.id, { includeBuffer: true });
+  if (!prof) return res.status(404).json({ ok: false, error: 'Perfil de voz não encontrado.' });
+  try {
+    const plain = decryptVoiceBuffer(prof.buffer, DATA_DIR);
+    res.setHeader('Content-Type', prof.mimetype || 'audio/wav');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(plain);
+  } catch {
+    return res.status(500).json({ ok: false, error: 'Falha ao descriptografar amostra de voz.' });
+  }
+});
+
+app.post('/v1/voices/config', requireAuth, async (req, res) => {
+  try {
+    const wsId = req.ctx.workspace.id;
+    const prev = store.kvGet(wsId, 'voice_engine_config')?.value || {};
+    const body = req.body || {};
+    const allowedModes = ['auto_opensource', 'chatterbox_hf', 'edge_neural', 'self_hosted', 'elevenlabs'];
+    const next = {
+      ...DEFAULT_VOICE_ENGINE_CONFIG,
+      ...prev,
+      engineMode: allowedModes.includes(String(body.engineMode)) ? String(body.engineMode) : (prev.engineMode || 'auto_opensource'),
+      hfToken: body.hfToken !== undefined
+        ? (String(body.hfToken).trim() || (body.clearHfToken ? '' : prev.hfToken || ''))
+        : (prev.hfToken || ''),
+      customUrl: body.customUrl !== undefined ? String(body.customUrl).trim().slice(0, 400) : (prev.customUrl || ''),
+      customModel: body.customModel !== undefined ? String(body.customModel).trim().slice(0, 80) : (prev.customModel || 'chatterbox'),
+      customApiKey: body.customApiKey !== undefined
+        ? (String(body.customApiKey).trim() || (body.clearCustomKey ? '' : prev.customApiKey || ''))
+        : (prev.customApiKey || ''),
+      elevenLabsKey: body.elevenLabsKey !== undefined
+        ? (String(body.elevenLabsKey).trim() || (body.clearElevenKey ? '' : prev.elevenLabsKey || ''))
+        : (prev.elevenLabsKey || ''),
+      defaultMicProfile: MIC_PROFILES[body.defaultMicProfile] ? body.defaultMicProfile : (prev.defaultMicProfile || 'whatsapp_real'),
+      defaultStyle: VOICE_STYLES[body.defaultStyle] ? body.defaultStyle : (prev.defaultStyle || 'natural'),
+      defaultLang: VOICE_LANGUAGES.some((l) => l.id === body.defaultLang) ? body.defaultLang : (prev.defaultLang || 'auto'),
+      defaultDeliveryMode: ['audio_only', 'audio_plus_links', 'audio_plus_text'].includes(String(body.defaultDeliveryMode))
+        ? String(body.defaultDeliveryMode)
+        : (prev.defaultDeliveryMode || 'audio_plus_links'),
+      fallbackToNeural: body.fallbackToNeural !== undefined ? Boolean(body.fallbackToNeural) : (prev.fallbackToNeural !== false),
+    };
+    if (body.clearHfToken) next.hfToken = '';
+    if (body.clearCustomKey) next.customApiKey = '';
+    if (body.clearElevenKey) next.elevenLabsKey = '';
+
+    store.kvSet(wsId, 'voice_engine_config', next);
+    audit(req, 'VOICE_ENGINE_CONFIG', next.engineMode, `mic=${next.defaultMicProfile}, lang=${next.defaultLang}`);
+    return res.json({ ok: true, engine: await getWorkspaceVoiceEnginePublicStatus(wsId) });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
+  try {
+    const ws = req.ctx.workspace;
+    const cfg = readConfig();
+    const engineConfig = getWorkspaceVoiceEngineConfig(ws.id);
+    const rawText = String(req.body?.text || '').trim();
+    if (!rawText) return res.status(400).json({ ok: false, error: 'Escreva o roteiro do áudio primeiro.' });
+
+    const voiceId = String(req.body?.voiceId || 'edge:pt-BR-AntonioNeural').trim();
+    const voiceProfile = voiceId.startsWith('clone:')
+      ? store.getVoiceProfile(ws.id, voiceId, { includeBuffer: true })
+      : null;
+    if (voiceId.startsWith('clone:') && !voiceProfile) {
+      return res.status(404).json({ ok: false, error: 'Voz clonada não encontrada nesta conta.' });
+    }
+
+    // Support variable substitution on test samples if sample vars provided (e.g. name/occasion/valor)
+    const sampleVars = req.body?.vars && typeof req.body.vars === 'object' ? req.body.vars : {};
+    const sampleRec = {
+      name: String(req.body?.sampleName || sampleVars.nome || '').trim(),
+      occasion: String(req.body?.sampleOccasion || sampleVars.ocasiao || '').trim(),
+      obs: String(sampleVars.obs || '').trim(),
+      vars: sampleVars,
+    };
+    const renderedText = (sampleRec.name || sampleRec.occasion || Object.keys(sampleVars).length || /\{[^}]+\}/.test(rawText))
+      ? renderTemplate(rawText, sampleRec).text
+      : rawText;
+
+    const synth = await synthesizeVoiceMessage({
+      text: renderedText,
+      voiceId,
+      voiceProfile,
+      targetLang: req.body?.targetLang || engineConfig.defaultLang || 'auto',
+      style: req.body?.style || voiceProfile?.defaultStyle || engineConfig.defaultStyle || 'natural',
+      micProfile: req.body?.micProfile || voiceProfile?.micProfile || engineConfig.defaultMicProfile || 'whatsapp_real',
+      autoTranslate: Boolean(req.body?.autoTranslate),
+      speed: Number(req.body?.speed || 1.0),
+      pitchSemitones: Number(req.body?.pitchSemitones ?? req.body?.pitch ?? 0),
+      exaggeration: req.body?.exaggeration !== undefined && req.body?.exaggeration !== '' ? Number(req.body.exaggeration) : null,
+      deliveryMode: req.body?.deliveryMode || engineConfig.defaultDeliveryMode || 'audio_plus_links',
+      engineConfig,
+      aiConfig: resolveWorkspaceAi(ws.id),
+      dataDir: DATA_DIR,
+      skipCache: Boolean(req.body?.skipCache),
+    });
+
+    let savedMedia = null;
+    if (req.body?.saveToMedia) {
+      const safeLabel = String(req.body?.mediaLabel || `${synth.voiceName}-${synth.lang}`).replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 40);
+      savedMedia = store.saveMediaAsset(ws.id, {
+        kind: 'audio',
+        filename: `${safeLabel}.${synth.ext}`,
+        mimetype: synth.mimetype,
+        buffer: synth.buffer,
+        ptt: true,
+      });
+      delete savedMedia.absPath;
+    }
+
+    let delivery = null;
+    const sendPhoneRaw = String(req.body?.sendToPhone || '').trim();
+    if (sendPhoneRaw) {
+      const phone = cfg.transport === 'telegram'
+        ? sendPhoneRaw
+        : normalizePhone(sendPhoneRaw, ws.phonePrefix || cfg.phoneCountryPrefix);
+      if (!phone) return res.status(400).json({ ok: false, error: 'Número de destino inválido para envio.' });
+      if (store.isBlacklisted(ws.id, phone, phoneMatchKeys)) {
+        return res.status(403).json({ ok: false, error: 'Este número está na Blacklist (opt-out).' });
+      }
+      const wrappedComp = synth.companionText
+        ? maybeWrapRecoveryLinks(ws.id, { text: synth.companionText, phone, name: sampleRec.name, req })
+        : { text: '' };
+      const sendRes = (cfg.transport || 'whatsapp').toLowerCase() === 'whatsapp' || (cfg.transport || '').toLowerCase() === 'baileys'
+        ? await waManager.sendMessage(
+            ws.id,
+            phone,
+            {
+              text: wrappedComp.text,
+              media: {
+                kind: 'audio',
+                buffer: synth.buffer,
+                mimetype: synth.mimetype,
+                filename: `ptt.${synth.ext}`,
+                ptt: true,
+                seconds: synth.seconds,
+                waveform: synth.waveform,
+                simulateRecording: true,
+              },
+            },
+            String(req.body?.channelId || '').trim()
+          )
+        : { ok: true, status: 200, response: `log-transport: PTT ${synth.voiceName} (${synth.seconds}s)`, provider: cfg.transport || 'log', channelId: '' };
+
+      store.appendSendLog(ws.id, {
+        channelId: sendRes.channelId || '',
+        at: new Date().toISOString(),
+        phone,
+        name: sampleRec.name,
+        occasion: sampleRec.occasion,
+        message: `[PTT ${synth.voiceName} · ${synth.lang} · ${synth.seconds}s] ${synth.spokenScript}`,
+        source: 'voice',
+        ok: Boolean(sendRes.ok),
+        status: sendRes.status,
+        response: sendRes.response,
+        mode: 'voice_studio',
+        provider: sendRes.provider,
+        mediaKind: 'audio',
+      });
+      delivery = { ok: Boolean(sendRes.ok), phone, status: sendRes.status, error: sendRes.ok ? '' : sendRes.response };
+    }
+
+    return res.json({
+      ok: true,
+      audioBase64: synth.buffer.toString('base64'),
+      mimetype: synth.mimetype,
+      ext: synth.ext,
+      seconds: synth.seconds,
+      sizeBytes: synth.sizeBytes,
+      waveform: synth.waveform ? Array.from(synth.waveform) : [],
+      voiceId: synth.voiceId,
+      voiceName: synth.voiceName,
+      cloned: synth.cloned,
+      engine: synth.engine,
+      engineLabel: synth.engineLabel,
+      fallbackNote: synth.fallbackNote || '',
+      lang: synth.lang,
+      langLabel: synth.langLabel,
+      style: synth.style,
+      micProfile: synth.micProfile,
+      translated: synth.translated,
+      translator: synth.translator,
+      spokenScript: synth.spokenScript,
+      companionText: synth.companionText,
+      extractedUrls: synth.extractedUrls || [],
+      humanized: synth.humanized,
+      cached: synth.cached,
+      latencyMs: synth.latencyMs,
+      media: savedMedia,
+      delivery,
+    });
+  } catch (err) {
+    return res.status(502).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
 // Backward-compatible WA status / logout
 app.get('/v1/whatsapp/status', requireAuth, async (req, res) => {
   const wsId = req.ctx.workspace.id;
@@ -2649,6 +3145,7 @@ function buildWebhookConfigPayload(req, ws) {
     autoOptoutEnabled: ws.autoOptoutEnabled,
     autoOptoutKeywords: ws.autoOptoutKeywords,
     cadence: getWorkspaceCadence(ws.id),
+    voice: getWorkspaceWebhookVoice(ws.id),
     platforms: WEBHOOK_PLATFORMS,
   };
 }
@@ -2663,6 +3160,9 @@ app.post('/v1/webhooks/config', requireAuth, (req, res) => {
     const ws = store.updateWebhookSettings(req.ctx.workspace.id, req.body || {});
     if (req.body?.cadence && typeof req.body.cadence === 'object') {
       saveWorkspaceCadence(req.ctx.workspace.id, req.body.cadence);
+    }
+    if (req.body?.voice && typeof req.body.voice === 'object') {
+      saveWorkspaceWebhookVoice(req.ctx.workspace.id, req.body.voice);
     }
     audit(req, 'WEBHOOK_CONFIG_SAVED', ws.name, `auto=${ws.webhookAutoEnabled}, stopOnReply=${ws.webhookStopOnReply}, optOut=${ws.autoOptoutEnabled}`);
     return res.json({ ok: true, ...buildWebhookConfigPayload(req, ws) });
@@ -2916,7 +3416,7 @@ app.post('/v1/campaign/preview', requireAuth, async (req, res) => {
 
   const hasAnyOccasionTpl =
     occasionTemplates && Object.values(occasionTemplates).some((v) => String(v || '').trim().length > 0);
-  if (!message && !hasAnyOccasionTpl && parsed.some((p) => !p.message)) {
+  if (!message && !hasAnyOccasionTpl && parsed.some((p) => !p.message && !p.customCopy && !p.vars?.copy && !p.vars?.mensagem && !p.vars?.roteiro)) {
     return res.status(400).json({ ok: false, error: 'escreva o texto base da fila primeiro' });
   }
 
@@ -3123,7 +3623,11 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
 
   const hasAnyOccasionTpl =
     occasionTemplates && Object.values(occasionTemplates).some((v) => String(v || '').trim().length > 0);
-  const hasAllCustomMessages = parsed.every((p) => typeof p.message === 'string' && p.message.trim());
+  const hasAllCustomMessages = parsed.every((p) =>
+    (typeof p.message === 'string' && p.message.trim()) ||
+    (typeof p.customCopy === 'string' && p.customCopy.trim()) ||
+    Boolean(p.vars?.copy || p.vars?.mensagem || p.vars?.roteiro)
+  );
   if (!message && !mediaId && !hasAnyOccasionTpl && !hasAllCustomMessages) {
     return res.status(400).json({ ok: false, error: 'Informe uma mensagem ou anexe uma mídia.' });
   }
@@ -3151,6 +3655,10 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
     instruction: String(aiReq.instruction || '').slice(0, 600),
     creativity: String(aiReq.creativity || 'media'),
   };
+  const voiceOpts = normalizeVoiceDispatchOptions(req.body?.voice, getWorkspaceVoiceEngineConfig(ws.id));
+  if (voiceOpts.enabled && voiceOpts.voiceId.startsWith('clone:') && !store.getVoiceProfile(ws.id, voiceOpts.voiceId)) {
+    return res.status(400).json({ ok: false, error: 'A voz clonada selecionada para a fila não foi encontrada.' });
+  }
 
   stopWorkspaceCampaign(ws.id);
   const camp = store.createCampaign(ws.id, {
@@ -3162,13 +3670,14 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
     intervalSec,
     intervalMaxSec,
     ai: aiOpts,
+    voice: voiceOpts,
     items: parsed,
   });
 
   if (camp.status === 'running') {
     launchWorkspaceCampaignRunner(ws.id, camp.id, 0);
   }
-  audit(req, scheduledStartAt ? 'CAMPAIGN_SCHEDULED' : 'CAMPAIGN_STARTED', camp.id, `${parsed.length} contato(s)${mediaId ? ' + mídia' : ''}${scheduledStartAt ? ' · agendada p/ ' + scheduledStartAt : ''}`);
+  audit(req, scheduledStartAt ? 'CAMPAIGN_SCHEDULED' : 'CAMPAIGN_STARTED', camp.id, `${parsed.length} contato(s)${voiceOpts.enabled ? ' · Áudio PTT (' + voiceOpts.targetLang + ')' : mediaId ? ' + mídia' : ''}${scheduledStartAt ? ' · agendada p/ ' + scheduledStartAt : ''}`);
   return res.json({ ...campaignStatusForWorkspace(ws.id), skippedRecentTotal, skippedBlacklistTotal });
 });
 
@@ -3178,10 +3687,14 @@ app.post('/v1/messages', requireAuth, async (req, res) => {
   const cfg = readConfig();
   const message = String(req.body?.message || '').trim();
   const mediaId = String(req.body?.mediaId || '').trim();
+  const voiceOpts = normalizeVoiceDispatchOptions(req.body?.voice, getWorkspaceVoiceEngineConfig(ws.id));
   const phoneRaw = String(req.body?.phone || req.body?.to || '').trim();
   const channelId = String(req.body?.channelId || '').trim();
   if (!phoneRaw || (!message && !mediaId)) {
     return res.status(400).json({ ok: false, error: 'Informe o destino e uma mensagem ou mídia anexada.' });
+  }
+  if (voiceOpts.enabled && voiceOpts.voiceId.startsWith('clone:') && !store.getVoiceProfile(ws.id, voiceOpts.voiceId)) {
+    return res.status(400).json({ ok: false, error: 'A voz clonada selecionada não foi encontrada.' });
   }
   const phone = cfg.transport === 'telegram' ? phoneRaw : normalizePhone(phoneRaw, ws.phonePrefix || cfg.phoneCountryPrefix);
   if (!phone) return res.status(400).json({ ok: false, error: 'destino invalido' });
@@ -3195,12 +3708,22 @@ app.post('/v1/messages', requireAuth, async (req, res) => {
       ? maybeWrapRecoveryLinks(ws.id, { text: message, phone, req })
       : { text: message, linksCreated: [] };
     const outboundDirect = wrappedDirect.text;
-    const result = await dispatchForWorkspace(ws.id, phone, { text: outboundDirect, mediaId }, cfg, channelId);
+    const result = await dispatchForWorkspace(
+      ws.id,
+      phone,
+      { text: outboundDirect, mediaId, voice: voiceOpts.enabled ? voiceOpts : null },
+      cfg,
+      channelId
+    );
+    const directLoggedMsg = result.voiceMeta
+      ? `[PTT ${result.voiceMeta.voiceName} · ${result.voiceMeta.lang} · ${result.voiceMeta.seconds}s] ${result.voiceMeta.spokenScript || outboundDirect}`
+      : (outboundDirect || `[${result.mediaKind || 'mídia'}]`);
     store.appendSendLog(ws.id, {
       channelId: result.channelId || channelId,
       at: new Date().toISOString(),
       phone,
-      message: outboundDirect || `[${result.mediaKind || 'mídia'}]`,
+      message: directLoggedMsg,
+      source: result.voiceMeta ? 'voice' : 'base',
       ok: Boolean(result.ok),
       status: result.status,
       response: result.response,
@@ -3215,6 +3738,7 @@ app.post('/v1/messages', requireAuth, async (req, res) => {
         provider: result.provider,
         channelId: result.channelId,
         mediaKind: result.mediaKind || '',
+        voice: result.voiceMeta || null,
         trackedLinks: wrappedDirect.linksCreated.map((l) => l.code),
         providerStatus: result.status,
       });
@@ -4124,7 +4648,7 @@ const port = Number(process.env.PORT || legacyCfg0.port || 8080);
 
 const server = app.listen(port, async () => {
   console.log('');
-  console.log('Dispatch API v3.1 (Split 50/50 + Noctra Auto-Reconciler + Tracked Links /r/ + Payment Claim Trap + Media/PTT + Cadences + 2FA + SaaS Admin) no ar');
+  console.log('Dispatch API v3.2 (Voice Cloning Studio + Multilingual PTT Humanizer + Split 50/50 + Noctra + Cadences + 2FA + SaaS Admin) no ar');
   console.log(`  Painel:  http://localhost:${port}/`);
   console.log(`  Health:  http://localhost:${port}/health`);
   console.log(`  DB:      ${store.dbPath}`);

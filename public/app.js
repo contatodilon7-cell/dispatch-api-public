@@ -2529,6 +2529,7 @@
             ${recentBadge}
             <span class="src-tag ${escapeHtml(it.source || 'base')}">${srcLabels[it.source] || 'BASE'}</span>
             ${skipBtn}
+            <button class="preview-mini-btn" type="button" data-prev-voice="${idx}" title="Ouvir prévia em áudio PTT para este cliente">▶</button>
             <button class="preview-mini-btn" type="button" data-prev-reroll="${idx}" title="Gerar nova variação para este cliente">↻</button>
             <button class="preview-mini-btn is-del" type="button" data-prev-del="${idx}" title="Remover da prévia">✕</button>
           </div>
@@ -2557,6 +2558,15 @@
         if (!previewState.items[i]) return;
         previewState.items[i].skippedRecent = !previewState.items[i].skippedRecent;
         renderPreviewList();
+      });
+    });
+
+    list.querySelectorAll('[data-prev-voice]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.dataset.prevVoice);
+        const item = previewState.items[i];
+        if (!item) return;
+        window.DispatchVoice?.previewQueueItemAudio?.(item.message || '', btn);
       });
     });
 
@@ -3044,10 +3054,11 @@
         ? `${fmtInterval(s.intervalSec)}–${fmtInterval(s.intervalMaxSec)}`
         : fmtInterval(s.intervalSec);
       const aiTxt = s.aiEnabled ? ' · IA' : '';
+      const vTxt = s.voiceEnabled ? ' · VOZ PTT' : '';
       setMetric('mQueue', `${s.index}/${s.total} (${ivText})`, 'warn');
       setStatus(
         campStatus,
-        `Em andamento: ${s.index}/${s.total} (OK ${s.sent}, Falha ${s.failed}) — ritmo ${ivText}${aiTxt}` +
+        `Em andamento: ${s.index}/${s.total} (OK ${s.sent}, Falha ${s.failed}) — ritmo ${ivText}${aiTxt}${vTxt}` +
           (s.currentPhone ? ` — enviando: ${s.currentPhone}` : s.lastPhone ? ` — último: ${s.lastPhone}` : '') +
           (s.lastError ? ` — erro: ${s.lastError}` : ''),
         'warn'
@@ -3144,17 +3155,28 @@
     renderChecker();
     try {
       const channelId = $('directChannelSelect')?.value || '';
+      const voiceOpts = window.DispatchVoice?.getDirectVoiceOptions?.();
+      if (voiceOpts?.enabled) {
+        setStatus(statusEl, 'Gerando áudio PTT humanizado e enviando...', 'warn');
+      }
       const r = await fetch('/v1/messages', {
         method: 'POST',
         headers: tokenHeaders(),
         credentials: 'same-origin',
-        body: JSON.stringify({ phone, message, mediaId: directMediaId || undefined, channelId }),
+        body: JSON.stringify({
+          phone,
+          message,
+          mediaId: directMediaId || undefined,
+          voice: voiceOpts?.enabled ? voiceOpts : undefined,
+          channelId,
+        }),
       });
       const data = await r.json();
       liveDirectPending = null;
       if (r.ok && data.ok) {
-        setStatus(statusEl, 'Entregue para ' + data.phone, 'ok');
-        showToast('Mensagem entregue para ' + data.phone, 'ok');
+        const vNote = data.voice ? ` (PTT ${data.voice.voiceName} · ${data.voice.seconds}s)` : '';
+        setStatus(statusEl, 'Entregue para ' + data.phone + vNote, 'ok');
+        showToast('Mensagem entregue para ' + data.phone + vNote, 'ok');
         await loadLogs();
       } else {
         setStatus(statusEl, data.error || ('Erro HTTP ' + r.status), 'err');
@@ -3205,9 +3227,10 @@
     }
 
     const channelId = $('campChannelSelect')?.value || '';
+    const campVoice = window.DispatchVoice?.getCampVoiceOptions?.();
     const payload = usePreviewItems
-      ? { recipients: activePreviewItems, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions(), channelId }
-      : { phones, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions(), channelId };
+      ? { recipients: activePreviewItems, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions(), voice: campVoice?.enabled ? campVoice : undefined, channelId }
+      : { phones, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions(), voice: campVoice?.enabled ? campVoice : undefined, channelId };
 
     try {
       const r = await fetch('/v1/campaign/start', {

@@ -42,7 +42,7 @@ export const HONEYPOT_RULES = [
     score: 100,
     label: 'Tentativa de baixar banco SQLite / backup / código-fonte',
     test: (p) => /^\/(backup|dump|database|db|dispatch)\.(sql|sqlite|sqlite3|db|zip|tar|gz|bak)$/i.test(p)
-      || /^\/(server|db|security|wa-manager|webhooks|whatsapp|personalizer|totp)\.js$/i.test(p)
+      || /^\/(server|db|security|wa-manager|webhooks|whatsapp|personalizer|totp|split-engine|voice-engine)\.js$/i.test(p)
       || /^\/(package(-lock)?\.json|dockerfile|docker-compose\.ya?ml|watchdog\.ps1)$/i.test(p)
       || /\.(bak|old|orig|swp|sql|sqlite|db|env|log)$/i.test(p),
   },

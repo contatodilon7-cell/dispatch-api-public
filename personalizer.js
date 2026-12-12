@@ -89,9 +89,22 @@ export function canonicalOccasionKey(raw) {
 }
 
 export function resolveOccasionTemplate(recipient = {}, defaultMessage = '', occasionTemplates = null) {
+  const customCopy = String(
+    recipient.customCopy ||
+    recipient.vars?.copy ||
+    recipient.vars?.mensagem ||
+    recipient.vars?.roteiro ||
+    recipient.vars?.script ||
+    recipient.vars?.audio_texto ||
+    ''
+  ).trim();
   const rawOcc = String(recipient.occasion || recipient.vars?.ocasiao || '').trim();
   const exactKey = normalizeKey(rawOcc);
   const aliasKey = canonicalOccasionKey(rawOcc);
+
+  if (customCopy) {
+    return { template: customCopy, matchedOccasion: exactKey || aliasKey || 'custom', usedOccasionTemplate: true };
+  }
 
   if (occasionTemplates && typeof occasionTemplates === 'object') {
     const map = {};
@@ -335,6 +348,9 @@ const OCCASION_HEADERS = new Set([
 const OBS_HEADERS = new Set([
   'obs', 'observacao', 'observacoes', 'nota', 'notas', 'detalhe', 'detalhes', 'info', 'extra', 'contexto_extra', 'notes', 'comentario',
 ]);
+const MESSAGE_HEADERS = new Set([
+  'copy', 'mensagem', 'message', 'texto', 'roteiro', 'script', 'audio_texto',
+]);
 
 function looksLikeHeaderRow(cells) {
   if (!cells.length) return false;
@@ -342,7 +358,7 @@ function looksLikeHeaderRow(cells) {
   if (PHONE_HEADERS.has(first)) return true;
   if (!looksLikePhone(cells[0]) && cells.length >= 2) {
     const rest = cells.slice(1).map(normalizeKey);
-    if (rest.some((k) => NAME_HEADERS.has(k) || OCCASION_HEADERS.has(k) || OBS_HEADERS.has(k))) {
+    if (rest.some((k) => NAME_HEADERS.has(k) || OCCASION_HEADERS.has(k) || OBS_HEADERS.has(k) || MESSAGE_HEADERS.has(k))) {
       return true;
     }
   }
@@ -463,6 +479,7 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
     let name = '';
     let occasion = '';
     let obs = '';
+    let customCopy = '';
     const vars = {};
 
     if (headers) {
@@ -478,6 +495,7 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
           if (!name && NAME_HEADERS.has(key)) name = val;
           else if (!occasion && OCCASION_HEADERS.has(key)) occasion = val;
           else if (!obs && OBS_HEADERS.has(key)) obs = val;
+          else if (!customCopy && MESSAGE_HEADERS.has(key)) customCopy = val;
         }
       }
     } else {
@@ -506,6 +524,7 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
       name,
       occasion,
       obs,
+      customCopy: customCopy || undefined,
       vars,
     });
   }

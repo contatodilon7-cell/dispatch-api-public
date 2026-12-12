@@ -1265,7 +1265,7 @@ html[data-font="brutal"] .tab-btn {
   letter-spacing: 0.01em;
   padding: 0 6px;
 }
-@container pane (min-width: 780px) {
+@container pane (min-width: 840px) {
   .tab-bar {
     flex-wrap: nowrap;
     gap: 2px;
@@ -2295,6 +2295,66 @@ input[type="datetime-local"]:focus {
 .item-row.is-warn-card {
   border-color: rgba(245, 200, 20, 0.34);
   background: rgba(245, 200, 20, 0.05);
+}
+
+/* ===== v3.2 Open-Source Voice Cloning & WhatsApp PTT Humanizer Studio ===== */
+.voice-player-card {
+  padding: 12px;
+  margin-top: 10px;
+  border: 1px solid rgba(var(--accent-rgb), 0.36);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 194, 71, 0.06);
+}
+.voice-wave-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 36px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.voice-wave-bars i {
+  flex: 1 1 0;
+  min-width: 2px;
+  background: linear-gradient(180deg, var(--accent) 0%, rgba(var(--accent-rgb), 0.42) 100%);
+  border-radius: 2px;
+  display: block;
+}
+.voice-spoken-preview {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid var(--line);
+  font-size: 0.75rem;
+  color: var(--ink-2);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.voice-slider-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.voice-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.voice-inline-row input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+@container console (max-width: 500px) {
+  .voice-slider-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
 }
 
 /* ===== Container-Query Fluid Responsiveness (Squeezed Console, All 10 Tabs, All Fonts) ===== */

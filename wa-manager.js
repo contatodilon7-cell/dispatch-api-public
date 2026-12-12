@@ -186,6 +186,9 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage } = {}
         filename: media.filename,
         caption: text,
         ptt: media.ptt !== false,
+        seconds: media.seconds || 0,
+        waveform: media.waveform || null,
+        simulateRecording: media.simulateRecording !== false,
       });
     } else {
       result = await picked.inst.sendText(phoneDigits, text);

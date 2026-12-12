@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=12" />
-  <link rel="stylesheet" href="/hybrid.css?v=14" />
+  <link rel="stylesheet" href="/hybrid.css?v=15" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -528,6 +528,9 @@
           <span class="tab-ico" data-sym="fila" aria-hidden="true"></span>
           <span>Fila</span> <span class="tab-dot-alert" id="tabFilaDot"></span>
         </button>
+        <button class="tab-btn" role="tab" id="tab-voz" aria-controls="view-voz" aria-selected="false" data-tab="voz" type="button">
+          <span>Voz</span> <span class="tab-count" id="tabVozCount" style="display:none">0</span>
+        </button>
         <button class="tab-btn" role="tab" id="tab-bases" aria-controls="view-bases" aria-selected="false" data-tab="bases" type="button">
           <span>Bases</span> <span class="tab-count" id="tabBasesCount">0</span>
         </button>
@@ -981,6 +984,81 @@
             </div>
           </div>
 
+          <div class="hybrid-ai-box" style="margin-bottom:12px">
+            <div class="hybrid-ai-head">
+              <label class="toggle-wrap" for="directVoiceToggle">
+                <input id="directVoiceToggle" type="checkbox" />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Enviar como Áudio (Voz Clonada / PTT)</span>
+              </label>
+              <div class="hybrid-ai-right">
+                <span id="directVoiceBadge" class="ai-pill">texto normal</span>
+                <button id="btnOpenVoiceFromDirect" class="link-btn" type="button">Estúdio ▾</button>
+              </div>
+            </div>
+            <div id="directVoiceOptionsBox" class="hybrid-ai-body" style="display:none">
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="directVoiceId">Voz (Clonada / Masc / Fem)</label>
+                  <select id="directVoiceId"></select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="directVoiceLang">Idioma de saída</label>
+                  <select id="directVoiceLang">
+                    <option value="auto" selected>Mesmo idioma (Auto)</option>
+                    <option value="pt-BR">Português (Brasil)</option>
+                    <option value="es-MX">Espanhol (México)</option>
+                    <option value="es-ES">Espanhol (Espanha / Neutro)</option>
+                    <option value="es-LATAM">Espanhol (LATAM)</option>
+                    <option value="es-AR">Espanhol (Argentina)</option>
+                    <option value="en-US">Inglês (US)</option>
+                    <option value="fr-FR">Francês</option>
+                    <option value="it-IT">Italiano</option>
+                    <option value="de-DE">Alemão</option>
+                  </select>
+                </div>
+              </div>
+              <div class="grid-3">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="directVoiceStyle">Estilo da voz</label>
+                  <select id="directVoiceStyle">
+                    <option value="natural" selected>Natural WhatsApp</option>
+                    <option value="comercial">Comercial / Vendas</option>
+                    <option value="calmo">Calma / Empática</option>
+                    <option value="urgente">Animada / Urgente</option>
+                    <option value="executivo">Firme / Executiva</option>
+                    <option value="amigavel">Próxima / Descontraída</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="directVoiceMic">Microfone WA</label>
+                  <select id="directVoiceMic">
+                    <option value="whatsapp_real" selected>WhatsApp Real</option>
+                    <option value="celular_limpo">Celular Limpo</option>
+                    <option value="ambiente_movimento">Ambiente / Rua</option>
+                    <option value="estudio">Estúdio Limpo</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="directVoiceDelivery">Entrega</label>
+                  <select id="directVoiceDelivery">
+                    <option value="audio_plus_links" selected>Áudio + Links abaixo</option>
+                    <option value="audio_only">Só áudio PTT</option>
+                    <option value="audio_plus_text">Áudio + Texto</option>
+                  </select>
+                </div>
+              </div>
+              <div class="btn-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px">
+                <label class="trk-check">
+                  <input id="directVoiceTranslate" type="checkbox" />
+                  <span>Traduzir texto pro idioma escolhido</span>
+                </label>
+                <button id="btnDirectVoicePreview" class="btn btn-secondary btn-sm" type="button">▶ Ouvir antes de enviar</button>
+              </div>
+              <audio id="directVoicePreviewAudio" controls style="display:none;width:100%;height:30px;margin-top:8px"></audio>
+            </div>
+          </div>
+
           <div class="btn-row">
             <button id="btnSend" class="btn btn-primary" type="button">Enviar agora</button>
             <button id="btnClearDirect" class="btn btn-secondary" type="button">Limpar</button>
@@ -1231,6 +1309,78 @@
             </div>
           </div>
 
+          <div class="hybrid-ai-box">
+            <div class="hybrid-ai-head">
+              <label class="toggle-wrap" for="campVoiceToggle">
+                <input id="campVoiceToggle" type="checkbox" />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Disparar em Áudio (1 PTT único por cliente)</span>
+              </label>
+              <div class="hybrid-ai-right">
+                <span id="campVoiceBadge" class="ai-pill">desligado</span>
+                <button id="btnOpenVoiceFromQueue" class="link-btn" type="button">Estúdio Voz</button>
+              </div>
+            </div>
+            <div id="campVoiceOptionsBox" class="hybrid-ai-body" style="display:none">
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="campVoiceId">Voz da Fila (Clonada / Masc / Fem)</label>
+                  <select id="campVoiceId"></select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="campVoiceLang">Idioma do áudio</label>
+                  <select id="campVoiceLang">
+                    <option value="auto" selected>Mesmo idioma (Auto)</option>
+                    <option value="pt-BR">Português (Brasil)</option>
+                    <option value="es-MX">Espanhol (México)</option>
+                    <option value="es-ES">Espanhol (Espanha / Neutro)</option>
+                    <option value="es-LATAM">Espanhol (LATAM)</option>
+                    <option value="es-AR">Espanhol (Argentina)</option>
+                    <option value="en-US">Inglês (US)</option>
+                    <option value="fr-FR">Francês</option>
+                    <option value="it-IT">Italiano</option>
+                    <option value="de-DE">Alemão</option>
+                  </select>
+                </div>
+              </div>
+              <div class="grid-3">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="campVoiceStyle">Estilo da voz</label>
+                  <select id="campVoiceStyle">
+                    <option value="natural" selected>Natural WhatsApp</option>
+                    <option value="comercial">Comercial / Vendas</option>
+                    <option value="calmo">Calma / Empática</option>
+                    <option value="urgente">Animada / Urgente</option>
+                    <option value="executivo">Firme / Executiva</option>
+                    <option value="amigavel">Próxima / Descontraída</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="campVoiceMic">Realismo Microfone</label>
+                  <select id="campVoiceMic">
+                    <option value="whatsapp_real" selected>WhatsApp Real</option>
+                    <option value="celular_limpo">Celular Limpo</option>
+                    <option value="ambiente_movimento">Ambiente / Rua</option>
+                    <option value="estudio">Estúdio Limpo</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="campVoiceDelivery">Entrega do PTT</label>
+                  <select id="campVoiceDelivery">
+                    <option value="audio_plus_links" selected>Áudio + Links /r/ abaixo</option>
+                    <option value="audio_only">Só áudio PTT</option>
+                    <option value="audio_plus_text">Áudio + Texto completo</option>
+                  </select>
+                </div>
+              </div>
+              <label class="trk-check" style="margin-bottom:6px">
+                <input id="campVoiceTranslate" type="checkbox" />
+                <span>Traduzir / adaptar a copy de cada cliente pro idioma selecionado</span>
+              </label>
+              <p class="helper" style="margin:0">Cada cliente da lista (com variáveis, ocasião, coluna <code class="inline-code">copy</code> individual ou IA) gera um <strong>áudio PTT exclusivo</strong> na voz escolhida — links saem da fala e vão no texto logo em seguida.</p>
+            </div>
+          </div>
+
           <div class="grid-3">
             <div class="field">
               <label for="interval">Pausa mín.</label>
@@ -1303,6 +1453,374 @@
             </div>
             <div class="progress-track"><i id="prog" class="progress-fill"></i></div>
             <div id="campStatus" class="inline-status">Fila parada.</div>
+          </div>
+        </div>
+
+        <!-- VIEW: ESTÚDIO DE VOZ OPEN-SOURCE (CLONAGEM + MULTILÍNGUE + WHATSAPP PTT HUMANIZER) -->
+        <div id="view-voz" class="view" role="tabpanel" aria-labelledby="tab-voz">
+          <div class="section-head">
+            <div class="section-title-wrap">
+              <h2>Estúdio de Voz</h2>
+              <span id="vsEnginePill" class="sec-shield-pill ok">OPEN-SOURCE · GRÁTIS</span>
+            </div>
+            <span id="vsFfmpegBadge" class="mini-tag ok">FFMPEG DSP</span>
+          </div>
+
+          <div class="sub-tabs sec-sub-tabs" role="tablist" aria-label="Módulos do estúdio de voz">
+            <button class="sub-tab-btn" type="button" role="tab" data-vs-sub="synth" aria-selected="true">Gerar &amp; Testar</button>
+            <button class="sub-tab-btn" type="button" role="tab" data-vs-sub="voices" aria-selected="false">Clonar &amp; Vozes (<span id="vsClonedCount">0</span>)</button>
+            <button class="sub-tab-btn" type="button" role="tab" data-vs-sub="engine" aria-selected="false">Motor Open-Source</button>
+          </div>
+
+          <!-- VOICE SUB 1: SYNTHESIZE & TEST -->
+          <div id="vsPaneSynth">
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Escolha a voz, idioma e estilo</strong>
+                <div class="seg-group" role="group" aria-label="Filtrar gênero de voz">
+                  <button class="seg-btn" type="button" data-vs-gender="all" aria-pressed="true">Todas</button>
+                  <button class="seg-btn" type="button" data-vs-gender="cloned" aria-pressed="false">Clonadas</button>
+                  <button class="seg-btn" type="button" data-vs-gender="male" aria-pressed="false">♂ Masc</button>
+                  <button class="seg-btn" type="button" data-vs-gender="female" aria-pressed="false">♀ Fem</button>
+                </div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsVoiceSelect">Voz (Clonada AES-256 ou Pronta)</label>
+                  <select id="vsVoiceSelect"></select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsLangSelect">Idioma de saída (transforma 1 voz em 23 idiomas)</label>
+                  <select id="vsLangSelect">
+                    <option value="auto" selected>Mesmo idioma do texto (Auto)</option>
+                    <option value="pt-BR">🇧🇷 Português (Brasil)</option>
+                    <option value="es-MX">🇲🇽 Espanhol (México)</option>
+                    <option value="es-ES">🇪🇸 Espanhol (Espanha / Neutro)</option>
+                    <option value="es-LATAM">🇨🇴 Espanhol (LATAM)</option>
+                    <option value="es-AR">🇦🇷 Espanhol (Argentina)</option>
+                    <option value="en-US">🇺🇸 Inglês (Estados Unidos)</option>
+                    <option value="fr-FR">🇫🇷 Francês</option>
+                    <option value="it-IT">🇮🇹 Italiano</option>
+                    <option value="de-DE">🇩🇪 Alemão</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid-3">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsStyleSelect">Estilo da fala</label>
+                  <select id="vsStyleSelect">
+                    <option value="natural" selected>Natural WhatsApp</option>
+                    <option value="comercial">Comercial / Vendas</option>
+                    <option value="calmo">Calma / Empática</option>
+                    <option value="urgente">Animada / Urgente</option>
+                    <option value="executivo">Firme / Executiva</option>
+                    <option value="amigavel">Próxima / Descontraída</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsMicSelect">Filtro Microfone WA</label>
+                  <select id="vsMicSelect">
+                    <option value="whatsapp_real" selected>WhatsApp Real (Mic + Ambiente)</option>
+                    <option value="celular_limpo">Celular Limpo</option>
+                    <option value="ambiente_movimento">Ambiente / Movimento</option>
+                    <option value="estudio">Estúdio Limpo (Sem Filtro)</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsDeliveryMode">Quando tiver link</label>
+                  <select id="vsDeliveryMode">
+                    <option value="audio_plus_links" selected>Tira link da fala + envia abaixo</option>
+                    <option value="audio_only">Só áudio PTT</option>
+                    <option value="audio_plus_text">Áudio + Texto completo</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="sec-rule-row" style="margin-bottom:8px">
+                <label class="toggle-wrap" for="vsAutoTranslate">
+                  <input id="vsAutoTranslate" type="checkbox" />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Traduzir e adaptar copy automaticamente pro idioma escolhido (ex.: PT → Espanhol Mexicano)</span>
+                </label>
+              </div>
+
+              <details class="api-ref" style="margin-top:0;margin-bottom:10px">
+                <summary>Ajuste fino de prosódia (velocidade, tom, expressividade)</summary>
+                <div class="voice-slider-grid" style="margin-top:8px">
+                  <div class="slider-row" style="margin-top:0">
+                    <div class="slider-head"><span>Velocidade</span><span id="vsSpeedVal" class="slider-val">1.00x</span></div>
+                    <input id="vsSpeed" type="range" min="0.85" max="1.20" step="0.02" value="1.00" />
+                  </div>
+                  <div class="slider-row" style="margin-top:0">
+                    <div class="slider-head"><span>Tom (Pitch)</span><span id="vsPitchVal" class="slider-val">0.0 st</span></div>
+                    <input id="vsPitch" type="range" min="-3" max="3" step="0.5" value="0" />
+                  </div>
+                  <div class="slider-row" style="margin-top:0">
+                    <div class="slider-head"><span>Expressividade</span><span id="vsExagVal" class="slider-val">52%</span></div>
+                    <input id="vsExag" type="range" min="0.20" max="1.00" step="0.04" value="0.52" />
+                  </div>
+                </div>
+              </details>
+
+              <div class="field" style="margin-bottom:8px">
+                <div class="field-row">
+                  <label for="vsScriptInput">Roteiro do áudio (aceita variáveis por cliente)</label>
+                </div>
+                <div id="vsVarChips" class="var-chips">
+                  <button class="var-chip" type="button" data-vs-var="{{primeiro_nome}}">+ primeiro_nome</button>
+                  <button class="var-chip" type="button" data-vs-var="{{ocasiao}}">+ ocasião</button>
+                  <button class="var-chip" type="button" data-vs-var="{{valor}}">+ valor</button>
+                  <button class="var-chip is-spin" type="button" data-vs-var="{Fala|Oi|Opa}">+ {Fala|Oi|Opa}</button>
+                </div>
+                <textarea id="vsScriptInput" rows="3" placeholder="Ex.: Fala {{primeiro_nome}}, beleza? Vi aqui que seu pagamento de {{valor}} ficou em aberto, te mandei o link aqui embaixo se quiser finalizar agora."></textarea>
+              </div>
+
+              <div class="grid-3" style="margin-bottom:8px">
+                <div class="field" style="margin-bottom:0">
+                  <label for="vsSampleName">Nome teste (opcional)</label>
+                  <input id="vsSampleName" type="text" placeholder="Lucas" />
+                </div>
+                <div class="field" style="margin-bottom:0">
+                  <label for="vsSampleOccasion">Ocasião teste</label>
+                  <input id="vsSampleOccasion" type="text" placeholder="pendente" />
+                </div>
+                <div class="field" style="margin-bottom:0">
+                  <label for="vsSampleValor">Valor teste</label>
+                  <input id="vsSampleValor" type="text" placeholder="R$ 197,00" />
+                </div>
+              </div>
+
+              <div class="btn-row" style="flex-wrap:wrap;gap:6px">
+                <button id="btnVsGenerate" class="btn btn-primary btn-sm" type="button">▶ Gerar &amp; Ouvir PTT</button>
+                <button id="btnVsSaveLib" class="btn btn-secondary btn-sm" type="button">+ Salvar na Biblioteca</button>
+                <button id="btnVsApplyToQueue" class="btn btn-secondary btn-sm" type="button">Aplicar na Fila →</button>
+              </div>
+
+              <div class="voice-inline-row" style="margin-top:8px">
+                <input id="vsSendPhone" class="mono" type="tel" placeholder="Disparar teste direto p/ número (ex.: 5511999991111)" />
+                <button id="btnVsSendNow" class="btn btn-secondary btn-sm" type="button">➤ Enviar no WhatsApp</button>
+              </div>
+
+              <div id="vsSynthStatus" class="inline-status" style="margin-top:8px"></div>
+            </div>
+
+            <!-- Result Player Card -->
+            <div id="vsPlayerCard" class="voice-player-card" style="display:none">
+              <div class="panel-box-head" style="margin-bottom:6px">
+                <strong id="vsResultTitle">Áudio PTT gerado</strong>
+                <button id="btnVsDownloadAudio" class="link-btn is-accent" type="button">⬇ Baixar .ogg</button>
+              </div>
+              <div id="vsWaveBars" class="voice-wave-bars" aria-hidden="true"></div>
+              <audio id="vsAudioEl" controls style="width:100%;height:34px;margin-top:6px"></audio>
+              <div id="vsResultMeta" class="split-proof-line" style="margin-top:6px"></div>
+              <div id="vsResultSpoken" class="voice-spoken-preview"></div>
+              <div id="vsResultCompText" class="split-proof-line" style="display:none;color:var(--ok)"></div>
+              <div id="vsResultFallback" class="split-proof-line" style="display:none;color:var(--gold)"></div>
+            </div>
+          </div>
+
+          <!-- VOICE SUB 2: CLONE MY VOICE + PRESET CATALOG -->
+          <div id="vsPaneVoices" style="display:none">
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Clonar Nova Voz (Criptografada AES-256-GCM)</strong>
+                <span class="mini-tag ok">ZERO CUSTO</span>
+              </div>
+              <p class="helper" style="margin-top:0">Suba 1 áudio de <strong>10s a 30s</strong> da voz falando normal (pode baixar direto do WhatsApp em <code class="inline-code">.ogg/.mp3/.m4a/.wav</code>). A amostra é condicionada pra 24kHz mono e salva <strong>criptografada</strong> na VPS — e consegue falar em PT-BR, Espanhol Mexicano, Inglês e mais 20 idiomas.</p>
+
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsCloneName">Nome da voz</label>
+                  <input id="vsCloneName" type="text" placeholder="Ex.: Minha Voz Principal / Atendente Ana" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsCloneGender">Gênero da voz</label>
+                  <select id="vsCloneGender">
+                    <option value="male">♂ Masculina</option>
+                    <option value="female">♀ Feminina</option>
+                    <option value="neutral">Neutra</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid-3">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsCloneLang">Idioma da amostra</label>
+                  <select id="vsCloneLang">
+                    <option value="pt-BR" selected>Português (BR)</option>
+                    <option value="es-MX">Espanhol (MX)</option>
+                    <option value="es-ES">Espanhol (ES)</option>
+                    <option value="en-US">Inglês (US)</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsCloneStyle">Estilo padrão</label>
+                  <select id="vsCloneStyle">
+                    <option value="natural" selected>Natural WhatsApp</option>
+                    <option value="comercial">Comercial</option>
+                    <option value="calmo">Calma / Empática</option>
+                    <option value="urgente">Animada / Urgente</option>
+                    <option value="executivo">Firme / Executiva</option>
+                    <option value="amigavel">Próxima</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsCloneMic">Microfone padrão</label>
+                  <select id="vsCloneMic">
+                    <option value="whatsapp_real" selected>WhatsApp Real</option>
+                    <option value="celular_limpo">Celular Limpo</option>
+                    <option value="ambiente_movimento">Ambiente / Rua</option>
+                    <option value="estudio">Estúdio</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field" style="margin-bottom:8px">
+                <label for="vsCloneNotes">Observação (opcional)</label>
+                <input id="vsCloneNotes" type="text" placeholder="Ex.: Voz para recuperação de Pix e pós-venda" />
+              </div>
+
+              <div class="media-dock-row" style="margin-bottom:8px">
+                <label class="btn btn-secondary btn-sm file-link-btn">
+                  <input id="vsCloneFile" type="file" accept="audio/*,.ogg,.opus,.mp3,.wav,.m4a,.webm" />
+                  Subir áudio de voz (.ogg/.mp3/.wav)
+                </label>
+                <button id="btnVsRecSample" class="btn btn-secondary btn-sm" type="button">● Gravar amostra</button>
+                <span id="vsCloneRecTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
+              </div>
+
+              <audio id="vsClonePreviewAudio" controls style="display:none;width:100%;height:30px;margin-bottom:8px"></audio>
+
+              <div class="btn-row">
+                <button id="btnVsSaveClone" class="btn btn-primary btn-sm" type="button">Salvar &amp; Criptografar Voz</button>
+                <span id="vsCloneStatus" class="inline-status"></span>
+              </div>
+            </div>
+
+            <div class="section-head" style="margin-top:8px">
+              <h2>Minhas Vozes Clonadas</h2>
+              <span class="section-meta">AES-256-GCM na VPS</span>
+            </div>
+            <div id="vsProfilesList" class="item-list" style="margin-bottom:14px">
+              <div class="stage-feed-empty">Nenhuma voz clonada salva ainda.</div>
+            </div>
+
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Catálogo de Vozes Prontas (Masculinas &amp; Femininas · Grátis)</strong>
+              </div>
+              <div class="grid-2" style="margin-bottom:8px">
+                <select id="vsCatalogGenderFilter">
+                  <option value="all" selected>Todos os gêneros</option>
+                  <option value="male">♂ Masculinas</option>
+                  <option value="female">♀ Femininas</option>
+                </select>
+                <select id="vsCatalogLangFilter">
+                  <option value="all" selected>Todos os idiomas</option>
+                  <option value="pt-BR">🇧🇷 Português (BR)</option>
+                  <option value="es-MX">🇲🇽 Espanhol (México)</option>
+                  <option value="es-ES">🇪🇸 Espanhol (Espanha)</option>
+                  <option value="es-LATAM">🇨🇴 Espanhol (LATAM)</option>
+                  <option value="es-AR">🇦🇷 Espanhol (Argentina)</option>
+                  <option value="en-US">🇺🇸 Inglês / Multilíngue</option>
+                  <option value="fr-FR">🇫🇷 Francês</option>
+                  <option value="it-IT">🇮🇹 Italiano</option>
+                  <option value="de-DE">🇩🇪 Alemão</option>
+                </select>
+              </div>
+              <div id="vsPresetCatalogList" class="item-list"></div>
+            </div>
+          </div>
+
+          <!-- VOICE SUB 3: OPEN-SOURCE ENGINE SETTINGS -->
+          <div id="vsPaneEngine" style="display:none">
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Motor Open-Source de Clonagem &amp; Síntese</strong>
+                <span class="mini-tag ok">R$ 0 PADRÃO</span>
+              </div>
+              <p class="helper" style="margin-top:0">Por padrão, o Dispatch roda <strong>100% open-source e grátis</strong>: usa <strong>Chatterbox Multilingual V3/V2 (ZeroGPU)</strong> para clonar sua voz em 23 idiomas e <strong>Vozes Neurais Grátis</strong> (masculinas/femininas) para síntese instantânea e fallback anti-trava.</p>
+
+              <div class="field" style="margin-bottom:8px">
+                <label for="vsCfgMode">Modo do motor</label>
+                <select id="vsCfgMode">
+                  <option value="auto_opensource" selected>Auto Open-Source (Chatterbox ZeroGPU Grátis → Fallback Neural)</option>
+                  <option value="chatterbox_hf">Somente Clonagem Chatterbox ZeroGPU (23 idiomas · Grátis)</option>
+                  <option value="edge_neural">Somente Vozes Neurais Prontas (Grátis · Ilimitado · ~1,5s)</option>
+                  <option value="self_hosted">Servidor Próprio / Google Colab (Chatterbox · F5-TTS · XTTS)</option>
+                  <option value="elevenlabs">ElevenLabs (Upgrade opcional futuro)</option>
+                </select>
+              </div>
+
+              <div class="field" style="margin-bottom:8px">
+                <div class="field-row">
+                  <label for="vsCfgHfToken">Token HuggingFace gratuito (opcional · libera mais cota ZeroGPU)</label>
+                  <span id="vsCfgHfHint" class="field-meta">opcional</span>
+                </div>
+                <input id="vsCfgHfToken" class="mono" type="password" placeholder="hf_... (opcional, grátis em huggingface.co/settings/tokens)" autocomplete="off" />
+              </div>
+
+              <div id="vsCfgSelfHostedBox" class="panel-box" style="margin-bottom:8px;background:rgba(0,0,0,0.28)">
+                <div class="panel-box-head"><strong>Servidor Próprio / Google Colab (opcional · 100% Open-Source)</strong></div>
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="vsCfgCustomUrl">Endpoint URL (Chatterbox / F5-TTS / OpenAI-TTS)</label>
+                    <input id="vsCfgCustomUrl" class="mono" type="url" placeholder="https://seu-colab-ou-gpu.ngrok-free.app/tts" />
+                  </div>
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="vsCfgCustomModel">Modelo / Tag</label>
+                    <input id="vsCfgCustomModel" class="mono" type="text" value="chatterbox" />
+                  </div>
+                </div>
+                <div class="field" style="margin-bottom:0">
+                  <label for="vsCfgCustomKey">Bearer Key (opcional)</label>
+                  <input id="vsCfgCustomKey" class="mono" type="password" placeholder="Opcional" autocomplete="off" />
+                </div>
+              </div>
+
+              <div id="vsCfgElevenBox" class="field" style="display:none;margin-bottom:8px">
+                <div class="field-row">
+                  <label for="vsCfgElevenKey">API Key ElevenLabs (opcional)</label>
+                  <span id="vsCfgElevenHint" class="field-meta">opcional</span>
+                </div>
+                <input id="vsCfgElevenKey" class="mono" type="password" placeholder="sk_..." autocomplete="off" />
+              </div>
+
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsCfgDefaultMic">Filtro Microfone Padrão</label>
+                  <select id="vsCfgDefaultMic">
+                    <option value="whatsapp_real" selected>WhatsApp Real (Mic + Ambiente)</option>
+                    <option value="celular_limpo">Celular Limpo</option>
+                    <option value="ambiente_movimento">Ambiente / Rua</option>
+                    <option value="estudio">Estúdio Limpo</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="vsCfgDefaultDelivery">Entrega Padrão</label>
+                  <select id="vsCfgDefaultDelivery">
+                    <option value="audio_plus_links" selected>Áudio + Links /r/ abaixo</option>
+                    <option value="audio_only">Só áudio PTT</option>
+                    <option value="audio_plus_text">Áudio + Texto</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="sec-rule-row" style="margin-bottom:10px">
+                <label class="toggle-wrap" for="vsCfgFallbackNeural">
+                  <input id="vsCfgFallbackNeural" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Fallback automático pra voz neural do mesmo gênero/idioma se o ZeroGPU lotar (nunca trava a Fila)</span>
+                </label>
+              </div>
+
+              <div class="btn-row">
+                <button id="btnVsSaveEngineCfg" class="btn btn-primary btn-sm" type="button">Salvar configuração</button>
+                <span id="vsEngineCfgStatus" class="inline-status"></span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1487,6 +2005,71 @@
             </div>
 
             <p class="helper" style="margin-top:8px">Se o cliente pagar ou responder antes do próximo toque, o Dispatch <strong>cancela a cadência sozinho</strong> e contabiliza o ROI na aba Visão.</p>
+
+            <div class="cadence-box" style="margin-top:8px;margin-bottom:10px">
+              <div class="panel-box-head" style="margin-bottom:6px">
+                <label class="toggle-wrap" for="whVoiceToggle">
+                  <input id="whVoiceToggle" type="checkbox" />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Recuperar Webhooks em Áudio (Voz Clonada / PTT único por lead)</span>
+                </label>
+                <button id="btnOpenVoiceFromWh" class="link-btn" type="button">Estúdio Voz</button>
+              </div>
+              <div id="whVoiceOptionsBox" style="display:none;margin-top:8px">
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:8px">
+                    <label for="whVoiceId">Voz da Automação</label>
+                    <select id="whVoiceId"></select>
+                  </div>
+                  <div class="field" style="margin-bottom:8px">
+                    <label for="whVoiceLang">Idioma do áudio</label>
+                    <select id="whVoiceLang">
+                      <option value="auto" selected>Mesmo idioma (Auto)</option>
+                      <option value="pt-BR">Português (Brasil)</option>
+                      <option value="es-MX">Espanhol (México)</option>
+                      <option value="es-ES">Espanhol (Espanha / Neutro)</option>
+                      <option value="es-LATAM">Espanhol (LATAM)</option>
+                      <option value="en-US">Inglês (US)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid-3">
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="whVoiceStyle">Estilo</label>
+                    <select id="whVoiceStyle">
+                      <option value="natural" selected>Natural WhatsApp</option>
+                      <option value="comercial">Comercial</option>
+                      <option value="calmo">Calma / Empática</option>
+                      <option value="urgente">Animada / Urgente</option>
+                      <option value="executivo">Firme / Executiva</option>
+                      <option value="amigavel">Próxima</option>
+                    </select>
+                  </div>
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="whVoiceMic">Microfone WA</label>
+                    <select id="whVoiceMic">
+                      <option value="whatsapp_real" selected>WhatsApp Real</option>
+                      <option value="celular_limpo">Celular Limpo</option>
+                      <option value="ambiente_movimento">Ambiente / Rua</option>
+                      <option value="estudio">Estúdio</option>
+                    </select>
+                  </div>
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="whVoiceDelivery">Entrega</label>
+                    <select id="whVoiceDelivery">
+                      <option value="audio_plus_links" selected>Áudio + Links /r/</option>
+                      <option value="audio_only">Só áudio PTT</option>
+                      <option value="audio_plus_text">Áudio + Texto</option>
+                    </select>
+                  </div>
+                </div>
+                <label class="trk-check">
+                  <input id="whVoiceTranslate" type="checkbox" />
+                  <span>Traduzir / adaptar automaticamente pro idioma escolhido</span>
+                </label>
+              </div>
+            </div>
+
             <div class="btn-row">
               <button id="btnSaveWhCfg" class="btn btn-primary btn-sm" type="button">Salvar regras</button>
               <span id="whCfgStatus" class="inline-status"></span>
@@ -2320,7 +2903,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=17" defer></script>
-  <script src="/workspace.js?v=4" defer></script>
+  <script src="/app.js?v=18" defer></script>
+  <script src="/workspace.js?v=5" defer></script>
+  <script src="/voice-studio.js?v=1" defer></script>
 </body>
 </html>

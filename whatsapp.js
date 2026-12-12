@@ -397,7 +397,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
     return results;
   }
 
-  async function sendContentInternal(phoneDigits, contentObj, { extraTextAfter = '' } = {}) {
+  async function sendContentInternal(phoneDigits, contentObj, { extraTextAfter = '', simulatePresence = '', presenceMs = 0 } = {}) {
     await ensureStarted();
     if (state.status !== 'ready' || !state.sock) {
       return {
@@ -426,8 +426,22 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
         };
       }
 
+      if (simulatePresence && typeof state.sock.sendPresenceUpdate === 'function') {
+        try {
+          await state.sock.sendPresenceUpdate(simulatePresence, jid);
+          if (presenceMs > 0) await new Promise((r) => setTimeout(r, Math.min(3500, presenceMs)));
+          await state.sock.sendPresenceUpdate('paused', jid).catch(() => {});
+        } catch {}
+      }
+
       const result = await state.sock.sendMessage(jid, contentObj);
       if (extraTextAfter && String(extraTextAfter).trim()) {
+        await new Promise((r) => setTimeout(r, 650));
+        if (typeof state.sock.sendPresenceUpdate === 'function') {
+          await state.sock.sendPresenceUpdate('composing', jid).catch(() => {});
+          await new Promise((r) => setTimeout(r, 550));
+          await state.sock.sendPresenceUpdate('paused', jid).catch(() => {});
+        }
         await state.sock.sendMessage(jid, { text: String(extraTextAfter).trim() }).catch(() => {});
       }
       return {
@@ -444,6 +458,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
           const fallbackJid = `${digits}@s.whatsapp.net`;
           const result = await state.sock.sendMessage(fallbackJid, contentObj);
           if (extraTextAfter && String(extraTextAfter).trim()) {
+            await new Promise((r) => setTimeout(r, 650));
             await state.sock.sendMessage(fallbackJid, { text: String(extraTextAfter).trim() }).catch(() => {});
           }
           return {
@@ -474,7 +489,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
     return sendContentInternal(phoneDigits, { text: String(text) });
   }
 
-  async function sendMedia(phoneDigits, { kind, buffer, mimetype, filename, caption = '', ptt = true } = {}) {
+  async function sendMedia(phoneDigits, { kind, buffer, mimetype, filename, caption = '', ptt = true, seconds = 0, waveform = null, simulateRecording = true } = {}) {
     if (!Buffer.isBuffer(buffer) || !buffer.length) {
       return { ok: false, status: 400, response: 'Arquivo de mídia vazio ou inválido.', provider: 'whatsapp' };
     }
@@ -489,15 +504,26 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
       });
     }
     if (k === 'audio') {
-      // WhatsApp PTT voice notes do not support captions natively; if text is also supplied, send text immediately after
+      const isPtt = ptt !== false;
+      const audioPayload = {
+        audio: buffer,
+        mimetype: mimetype || 'audio/ogg; codecs=opus',
+        ptt: isPtt,
+      };
+      if (Number(seconds) > 0) audioPayload.seconds = Math.round(Number(seconds));
+      if (waveform && waveform.length === 64) {
+        audioPayload.waveform = waveform instanceof Uint8Array ? waveform : new Uint8Array(waveform);
+      }
+      const recMs = isPtt && simulateRecording ? Math.min(2600, Math.max(1100, Math.round((Number(seconds) || 6) * 140))) : 0;
+      // WhatsApp PTT voice notes do not support captions natively; if text/links are also supplied, send right after
       return sendContentInternal(
         phoneDigits,
+        audioPayload,
         {
-          audio: buffer,
-          mimetype: mimetype || 'audio/ogg; codecs=opus',
-          ptt: ptt !== false,
-        },
-        { extraTextAfter: cleanCaption }
+          extraTextAfter: cleanCaption,
+          simulatePresence: isPtt && simulateRecording ? 'recording' : '',
+          presenceMs: recMs,
+        }
       );
     }
     return sendContentInternal(phoneDigits, {

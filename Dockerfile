@@ -2,9 +2,10 @@ FROM node:22-bookworm-slim
 
 WORKDIR /app
 
-# deps nativas que o Baileys/sharp às vezes precisa
+# deps nativas que o Baileys/sharp/voz precisa (ffmpeg para humanizador WhatsApp PTT OGG/Opus)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    ffmpeg \
     python3 \
     make \
     g++ \
@@ -13,11 +14,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY package.json ./
 RUN npm install --omit=dev
 
-COPY server.js whatsapp.js wa-manager.js personalizer.js db.js webhooks.js security.js totp.js split-engine.js ./
+COPY server.js whatsapp.js wa-manager.js personalizer.js db.js webhooks.js security.js totp.js split-engine.js voice-engine.js ./
 COPY public ./public
 COPY config.docker.json ./config.json
 
-RUN mkdir -p /app/data/wa-auth /app/data/wa-channels /app/data/logs /app/data/media \
+RUN mkdir -p /app/data/wa-auth /app/data/wa-channels /app/data/logs /app/data/media /app/data/voices /app/data/voice-cache \
   && chown -R node:node /app
 
 USER node
