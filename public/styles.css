@@ -1930,15 +1930,23 @@ details.drawer-more summary {
 .api-ref-body { font-family: var(--font-mono); font-size: 0.74rem; color: var(--ink-2); }
 .code-line {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
   padding: 7px 9px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--line);
   border-radius: 4px;
-  overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.code-line > span {
+  min-width: 0;
+  flex: 1 1 140px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .drawer-scrim {
