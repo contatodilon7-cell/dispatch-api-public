@@ -10,6 +10,7 @@ const ROOT = __dirname;
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 const DATA_DIR = path.join(ROOT, 'data');
 const LOG_FILE = path.join(DATA_DIR, 'sends.jsonl');
+const THEME_FILE = path.join(DATA_DIR, 'panel-theme.json');
 const WA_AUTH_DIR = path.join(DATA_DIR, 'wa-auth');
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -263,8 +264,46 @@ function auth(req, res, next) {
 }
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
-app.use(express.static(path.join(ROOT, 'public')));
+app.use(express.json({ limit: '4mb' }));
+
+// Static bundled artwork store (works seamlessly across UTF-8 git pushes + Docker)
+const ASSET_BUFFERS = new Map();
+try {
+  const storePath = path.join(ROOT, 'public', 'assets-store.json');
+  if (fs.existsSync(storePath)) {
+    const parsed = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+    for (const [name, entry] of Object.entries(parsed)) {
+      if (entry && entry.data && entry.mime) {
+        ASSET_BUFFERS.set(name, { mime: entry.mime, buf: Buffer.from(entry.data, 'base64') });
+      }
+    }
+  }
+} catch {}
+
+app.get('/assets/:name', (req, res, next) => {
+  const item = ASSET_BUFFERS.get(req.params.name);
+  if (!item) return next();
+  res.setHeader('Content-Type', item.mime);
+  res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+  return res.send(item.buf);
+});
+
+app.use(
+  '/assets',
+  express.static(path.join(ROOT, 'public', 'assets'), {
+    maxAge: '7d',
+    etag: true,
+  })
+);
+app.use(
+  express.static(path.join(ROOT, 'public'), {
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('.html')) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      }
+    },
+  })
+);
 
 function healthPayload() {
   const cfg = readConfig();
@@ -290,6 +329,33 @@ app.get('/health', (_req, res) => {
 
 app.get('/v1/health', (_req, res) => {
   res.json(healthPayload());
+});
+
+app.get('/v1/panel-config', (_req, res) => {
+  try {
+    if (!fs.existsSync(THEME_FILE)) return res.json({ ok: true, config: null });
+    const raw = fs.readFileSync(THEME_FILE, 'utf8');
+    return res.json({ ok: true, config: JSON.parse(raw) });
+  } catch {
+    return res.json({ ok: true, config: null });
+  }
+});
+
+app.post('/v1/panel-config', auth, (req, res) => {
+  try {
+    const incoming = req.body?.config;
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+      return res.status(400).json({ ok: false, error: 'config invalida' });
+    }
+    const serialized = JSON.stringify(incoming);
+    if (serialized.length > 3_500_000) {
+      return res.status(413).json({ ok: false, error: 'imagem ou config grande demais (max 3MB)' });
+    }
+    fs.writeFileSync(THEME_FILE, serialized, 'utf8');
+    return res.json({ ok: true, savedAt: new Date().toISOString() });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
 });
 
 app.get('/v1/whatsapp/status', auth, async (_req, res) => {
