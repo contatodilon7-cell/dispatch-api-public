@@ -42,13 +42,35 @@
   --art-bright: 1;
   --art-scrim: 0.14;
 
-  --font-display: "Barlow Condensed", system-ui, -apple-system, sans-serif;
-  --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Chakra Petch", system-ui, -apple-system, sans-serif;
+  --font-motto: "Cinzel", Georgia, serif;
+  --font-ui: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --topbar-h: 58px;
+}
+
+html[data-font="cyber"] {
+  --font-display: "Oxanium", system-ui, sans-serif;
+  --font-motto: "Oxanium", system-ui, sans-serif;
+  --font-ui: "Space Grotesk", system-ui, sans-serif;
+  --font-mono: "Space Mono", ui-monospace, monospace;
+}
+
+html[data-font="imperial"] {
+  --font-display: "Cinzel", Georgia, serif;
+  --font-motto: "Cinzel", Georgia, serif;
+  --font-ui: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+html[data-font="brutal"] {
+  --font-display: "Syne", system-ui, sans-serif;
+  --font-motto: "Syne", system-ui, sans-serif;
+  --font-ui: "Space Grotesk", system-ui, sans-serif;
+  --font-mono: "Space Mono", ui-monospace, monospace;
 }
 
 html[data-theme="ouro-yuba"] {
@@ -289,9 +311,10 @@ html[data-logo-frame="livre"] .brand-mark {
 .brand-name {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.52rem;
-  font-weight: 800;
-  letter-spacing: 0.05em;
+  font-size: 1.38rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
   line-height: 1;
   color: var(--ink);
   white-space: nowrap;
@@ -326,12 +349,12 @@ html[data-logo-frame="livre"] .brand-mark {
 .brand-motto {
   display: inline-flex;
   align-items: center;
-  padding-left: 11px;
+  padding-left: 12px;
   border-left: 1px solid var(--line-strong);
-  font-family: var(--font-display);
-  font-size: 0.94rem;
-  font-weight: 800;
-  letter-spacing: 0.13em;
+  font-family: var(--font-motto);
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   line-height: 1;
   white-space: nowrap;
@@ -438,8 +461,8 @@ html[data-motto-style="mono"] .brand-motto .motto-b {
   .brand-motto {
     padding-left: 0;
     border-left: 0;
-    font-size: 0.72rem;
-    letter-spacing: 0.11em;
+    font-size: 0.64rem;
+    letter-spacing: 0.13em;
   }
   html[data-motto-style="flag-faixa"] .brand-motto {
     padding: 2px 6px;
@@ -521,7 +544,7 @@ html[data-motto-style="mono"] .brand-motto .motto-b {
   .topbar { padding: 0 10px; gap: 6px; }
   .brand-cluster { gap: 8px; }
   .brand-mark { width: min(var(--logo-size), 34px); height: min(var(--logo-size), 34px); }
-  .brand-name { font-size: 1.24rem; }
+  .brand-name { font-size: 1.12rem; letter-spacing: 0.07em; }
   .brand-badge { font-size: 0.62rem; padding: 2px 6px 2px 8px; }
   .icon-btn { min-width: 38px; height: 38px; padding: 0 9px; }
   .icon-btn .btn-label { display: none; }
@@ -740,10 +763,10 @@ html[data-stage-overlay="feed"] .stage-sigil { display: inline-flex; }
   color: var(--ink);
 }
 .stage-sigil-motto {
-  font-family: var(--font-display);
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
+  font-family: var(--font-motto);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   display: inline-flex;
   align-items: baseline;
@@ -929,10 +952,10 @@ html[data-stage-overlay="faixa"] .stage-ribbon { display: flex; }
   min-width: 0;
 }
 .stage-ribbon-motto {
-  font-family: var(--font-display);
-  font-size: 0.92rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
+  font-family: var(--font-motto);
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   display: inline-flex;
   align-items: center;
@@ -982,9 +1005,9 @@ html[data-stage-overlay="checker"] .stage-checker { display: flex; }
 .chk-title-wrap h3 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.02rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--ink-2);
   line-height: 1;
@@ -1210,6 +1233,9 @@ html[data-stage-overlay="checker"] .stage-checker { display: flex; }
   font-family: var(--font-mono);
   font-size: 0.76rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "zero" 1, "ss01" 1;
+  letter-spacing: 0.01em;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -1309,18 +1335,22 @@ html[data-stage-overlay="checker"] .stage-checker { display: flex; }
 }
 .metric:last-child { border-right: 0; }
 .metric-label {
-  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   color: var(--ink-3);
-  margin-bottom: 2px;
+  margin-bottom: 3px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .metric-val {
   font-family: var(--font-mono);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "zero" 1, "ss01" 1;
   color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
@@ -1409,9 +1439,11 @@ html[data-stage-overlay="checker"] .stage-checker { display: flex; }
   background: transparent;
   border: 0;
   color: var(--ink-3);
-  font-family: var(--font-ui);
-  font-size: 0.83rem;
-  font-weight: 500;
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -1537,9 +1569,10 @@ html[data-layout="wide"] #view-rastro { grid-column: 1 / -1; }
 .section-head h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.32rem;
+  font-size: 1.14rem;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
   color: var(--ink);
 }
 .section-meta {
@@ -1587,7 +1620,7 @@ select {
   outline: none;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
-input.mono, textarea.mono { font-family: var(--font-mono); font-size: 0.84rem; }
+input.mono, textarea.mono { font-family: var(--font-mono); font-size: 0.84rem; font-feature-settings: "zero" 1, "ss01" 1; }
 input:focus, textarea:focus, select:focus {
   border-color: var(--accent);
   background: rgba(6, 9, 8, 0.94);
@@ -1651,6 +1684,11 @@ select {
 .btn:disabled { opacity: 0.48; cursor: not-allowed; }
 
 .btn-primary {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
   background: var(--accent);
   color: var(--accent-ink);
   border-color: rgba(255, 255, 255, 0.14);
@@ -1902,7 +1940,7 @@ details.drawer-more summary {
   justify-content: space-between;
   gap: 10px;
 }
-.drawer-head h2 { margin: 0; font-family: var(--font-display); font-size: 1.32rem; font-weight: 700; letter-spacing: 0.03em; }
+.drawer-head h2 { margin: 0; font-family: var(--font-display); font-size: 1.16rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
 .drawer-body {
   flex: 1 1 auto;
   overflow-y: auto;
