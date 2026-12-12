@@ -1,0 +1,21 @@
+{
+  "port": 8080,
+  "apiKeys": ["CHANGE_ME"],
+  "phoneCountryPrefix": "55",
+  "transport": "whatsapp",
+  "webhook": {
+    "url": "",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "bodyTemplate": {
+      "number": "{{phone}}",
+      "text": "{{message}}"
+    }
+  },
+  "telegram": {
+    "botToken": "",
+    "parseMode": "HTML"
+  },
+  "minIntervalSec": 60
+}

@@ -1,0 +1,15 @@
+node_modules
+data
+logs
+*.log
+KEY.txt
+CURRENT_URL.txt
+watchdog.ps1
+ABRIR.bat
+ABRIR-WATCHDOG.bat
+message-panel
+.git
+*.zip
+ROIZAP.txt
+LEIA-ME.txt
+config.json

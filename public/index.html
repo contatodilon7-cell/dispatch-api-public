@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dispatch API — Painel</title>
+  <style>
+    :root {
+      --bg: #0f1419; --card: #1a2332; --line: #2a3548;
+      --text: #e8eef7; --muted: #8b9bb4; --accent: #3d8bfd;
+      --ok: #3dd68c; --err: #ff6b6b; --warn: #f0c14a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: radial-gradient(1200px 600px at 10% -10%, #1b2a44, var(--bg));
+      color: var(--text); min-height: 100vh;
+    }
+    .wrap { max-width: 760px; margin: 0 auto; padding: 28px 16px 48px; }
+    h1 { font-size: 1.35rem; margin: 0 0 4px; font-weight: 650; }
+    h2 { font-size: 1rem; margin: 0 0 12px; }
+    .sub { color: var(--muted); font-size: 0.92rem; margin-bottom: 16px; }
+    .banner {
+      border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;
+      font-size: 0.92rem; border: 1px solid var(--line);
+    }
+    .banner.ok { background: rgba(61,214,140,.12); border-color: rgba(61,214,140,.35); color: var(--ok); }
+    .banner.warn { background: rgba(240,193,74,.12); border-color: rgba(240,193,74,.35); color: var(--warn); }
+    .banner.err { background: rgba(255,107,107,.12); border-color: rgba(255,107,107,.35); color: var(--err); }
+    .card {
+      background: var(--card); border: 1px solid var(--line);
+      border-radius: 14px; padding: 18px; margin-bottom: 16px;
+    }
+    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }
+    input, textarea, select {
+      width: 100%; background: #101820; border: 1px solid var(--line);
+      color: var(--text); border-radius: 10px; padding: 12px 14px;
+      font: inherit; margin-bottom: 14px;
+    }
+    textarea { min-height: 100px; resize: vertical; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } }
+    button {
+      background: var(--accent); color: #fff; border: 0; border-radius: 10px;
+      padding: 12px 18px; font: inherit; font-weight: 600; cursor: pointer;
+    }
+    button.secondary { background: transparent; border: 1px solid var(--line); color: var(--text); }
+    button.danger { background: var(--err); }
+    button:disabled { opacity: 0.55; cursor: wait; }
+    #status, #campStatus, #waLine { font-size: 0.9rem; min-height: 1.2em; }
+    .ok { color: var(--ok); } .err { color: var(--err); } .warn { color: var(--warn); }
+    .bar {
+      height: 8px; background: #101820; border-radius: 99px; overflow: hidden; margin: 8px 0 12px;
+    }
+    .bar > i { display: block; height: 100%; background: var(--accent); width: 0%; transition: width .3s; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 500; }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+    .pill.ok { background: rgba(61,214,140,.15); color: var(--ok); }
+    .pill.err { background: rgba(255,107,107,.15); color: var(--err); }
+    .msg { max-width: 260px; white-space: pre-wrap; word-break: break-word; color: var(--muted); }
+    .hint { font-size: 0.8rem; color: var(--muted); margin-top: -8px; margin-bottom: 12px; }
+    #qrBox { text-align: center; display: none; margin-top: 10px; }
+    #qrBox img { width: 240px; height: 240px; background: #fff; border-radius: 12px; padding: 10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Dispatch API</h1>
+    <p class="sub">Protegido: chave obrigatoria · intervalo minimo 60s · alerta de queda.</p>
+    <div id="banner" class="banner warn">Checando saude do sistema...</div>
+
+    <div class="card">
+      <label for="token">API Key (obrigatoria)</label>
+      <input id="token" type="password" placeholder="cole a chave do arquivo KEY.txt" autocomplete="off" />
+      <p class="hint">A chave fica salva so neste navegador. Sem ela o painel nao dispara.</p>
+    </div>
+
+    <div class="card">
+      <h2>0) WhatsApp</h2>
+      <div id="waLine" class="warn">Checando canal...</div>
+      <div id="qrBox">
+        <p class="hint">WhatsApp → Aparelhos conectados → Conectar um aparelho:</p>
+        <img id="qrImg" alt="QR WhatsApp" />
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button id="btnWa" class="secondary" type="button">Atualizar WhatsApp</button>
+        <button id="btnLogout" class="danger" type="button">Desconectar / novo QR</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>1) Disparo unico</h2>
+      <label for="phone">Telefone (DDI+DDD — outro numero, nao o conectado)</label>
+      <input id="phone" type="tel" placeholder="5511999999999" />
+      <label for="message">Mensagem</label>
+      <textarea id="message" placeholder="Mensagem de teste..."></textarea>
+      <div class="row">
+        <button id="btnSend" type="button">Disparar agora</button>
+        <span id="status"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2) Automatico</h2>
+      <label for="phones">Lista de telefones (um por linha)</label>
+      <textarea id="phones" style="min-height:110px" placeholder="5511...&#10;5521..."></textarea>
+      <label for="campMessage">Mensagem</label>
+      <textarea id="campMessage"></textarea>
+      <div class="grid2">
+        <div>
+          <label for="interval">Intervalo (minimo 60s)</label>
+          <input id="interval" type="number" min="60" value="60" />
+        </div>
+        <div>
+          <label for="unit">Unidade</label>
+          <select id="unit">
+            <option value="seconds" selected>Segundos</option>
+            <option value="minutes">Minutos</option>
+          </select>
+        </div>
+      </div>
+      <p class="hint">Servidor recusa intervalo menor que 60 segundos.</p>
+      <div class="row">
+        <button id="btnStart" type="button">Iniciar automatico</button>
+        <button id="btnStop" class="danger" type="button">Parar</button>
+        <button id="btnRefresh" class="secondary" type="button">Atualizar status</button>
+      </div>
+      <div class="bar"><i id="prog"></i></div>
+      <div id="campStatus" class="warn">Nenhuma campanha rodando.</div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <h2 style="margin:0">Ultimos disparos</h2>
+        <button id="btnLogs" class="secondary" type="button">Atualizar historico</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr><th>Quando</th><th>Telefone</th><th>Modo</th><th>Status</th><th>Mensagem</th></tr>
+          </thead>
+          <tbody id="logsBody">
+            <tr><td colspan="5" style="color:var(--muted)">Nenhum envio ainda.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const KEY_LS = 'dispatch_api_key';
+    const statusEl = document.getElementById('status');
+    const campStatus = document.getElementById('campStatus');
+    const logsBody = document.getElementById('logsBody');
+    const prog = document.getElementById('prog');
+    const waLine = document.getElementById('waLine');
+    const qrBox = document.getElementById('qrBox');
+    const qrImg = document.getElementById('qrImg');
+    const banner = document.getElementById('banner');
+    const tokenInput = document.getElementById('token');
+    let pollTimer = null;
+
+    tokenInput.value = localStorage.getItem(KEY_LS) || '';
+    tokenInput.addEventListener('change', () => {
+      localStorage.setItem(KEY_LS, tokenInput.value.trim());
+      refreshAll();
+    });
+    tokenInput.addEventListener('blur', () => {
+      localStorage.setItem(KEY_LS, tokenInput.value.trim());
+    });
+
+    function tokenHeaders() {
+      const t = tokenInput.value.trim();
+      const h = { 'Content-Type': 'application/json' };
+      if (t) h['X-Api-Key'] = t;
+      return h;
+    }
+    function setStatus(el, text, kind) {
+      el.textContent = text || '';
+      el.className = kind || '';
+    }
+    function fmtTime(iso) {
+      try { return new Date(iso).toLocaleString('pt-BR'); } catch { return iso || ''; }
+    }
+    function fmtInterval(sec) {
+      if (sec >= 60 && sec % 60 === 0) return (sec / 60) + ' min';
+      return sec + ' s';
+    }
+    function setBanner(text, kind) {
+      banner.textContent = text;
+      banner.className = 'banner ' + (kind || 'warn');
+    }
+
+    async function refreshHealth() {
+      try {
+        const r = await fetch('/health');
+        const data = await r.json();
+        if (!r.ok) {
+          setBanner('API respondeu com erro. Tente atualizar a pagina.', 'err');
+          return data;
+        }
+        const wa = data.whatsapp || {};
+        if (wa.ready) {
+          setBanner('Sistema ok · API no ar · WhatsApp conectado', 'ok');
+        } else if (wa.hasQr || wa.status === 'qr') {
+          setBanner('API no ar, mas WhatsApp precisa do QR. Escaneie abaixo.', 'warn');
+        } else {
+          setBanner('API no ar, WhatsApp offline (' + (wa.status || '?') + '). Reconecte.', 'err');
+        }
+        return data;
+      } catch {
+        setBanner('Sem contato com a API (link/tunel/servidor caiu). Avise pra subir de novo.', 'err');
+        return null;
+      }
+    }
+
+    async function refreshWa() {
+      if (!tokenInput.value.trim()) {
+        setStatus(waLine, 'Cole a API Key primeiro', 'warn');
+        qrBox.style.display = 'none';
+        return;
+      }
+      try {
+        const r = await fetch('/v1/whatsapp/status', { headers: tokenHeaders() });
+        const data = await r.json();
+        if (!r.ok) {
+          setStatus(waLine, data.error || 'Erro no status WhatsApp', 'err');
+          qrBox.style.display = 'none';
+          return;
+        }
+        if (data.ready) {
+          setStatus(waLine, 'WhatsApp conectado' + (data.me?.id ? (' · ' + data.me.id) : ''), 'ok');
+          qrBox.style.display = 'none';
+        } else if (data.qrDataUrl) {
+          setStatus(waLine, 'Escaneie o QR com o WhatsApp do celular', 'warn');
+          qrImg.src = data.qrDataUrl;
+          qrBox.style.display = 'block';
+        } else {
+          setStatus(waLine, 'Status: ' + (data.status || '...') + (data.lastError ? (' · ' + data.lastError) : ''), 'warn');
+          qrBox.style.display = 'none';
+        }
+      } catch {
+        setStatus(waLine, 'Sem conexao com a API', 'err');
+      }
+    }
+
+    async function loadLogs() {
+      if (!tokenInput.value.trim()) return;
+      try {
+        const r = await fetch('/v1/logs', { headers: tokenHeaders() });
+        const data = await r.json();
+        if (!r.ok) { setStatus(statusEl, data.error || 'Erro ao ler logs', 'err'); return; }
+        const items = data.items || [];
+        if (!items.length) {
+          logsBody.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">Nenhum envio ainda.</td></tr>';
+          return;
+        }
+        logsBody.innerHTML = items.map(i => `
+          <tr>
+            <td>${fmtTime(i.at)}</td>
+            <td>${i.phone || ''}</td>
+            <td>${i.mode || '-'} / ${i.provider || '-'}</td>
+            <td><span class="pill ${i.ok ? 'ok' : 'err'}">${i.ok ? 'OK' : 'Falha'}</span></td>
+            <td class="msg">${(i.message || '').replace(/</g,'&lt;')}</td>
+          </tr>`).join('');
+      } catch {
+        setStatus(statusEl, 'Falha de rede ao ler logs', 'err');
+      }
+    }
+
+    function renderCampaign(s) {
+      if (!s) return;
+      const pct = s.total ? Math.round((s.index / s.total) * 100) : 0;
+      prog.style.width = pct + '%';
+      if (s.running) {
+        setStatus(
+          campStatus,
+          `Rodando: ${s.index}/${s.total} · ok ${s.sent} · falha ${s.failed} · intervalo ${fmtInterval(s.intervalSec)}` +
+            (s.lastPhone ? ` · ultimo ${s.lastPhone}` : '') +
+            (s.lastError ? ` · erro: ${s.lastError}` : ''),
+          'warn'
+        );
+      } else if (s.total > 0 && s.index >= s.total) {
+        setStatus(campStatus, `Finalizada: ${s.sent} ok, ${s.failed} falha de ${s.total}`, 'ok');
+      } else if (s.total > 0 && s.index > 0) {
+        setStatus(campStatus, `Parada em ${s.index}/${s.total}`, 'warn');
+      } else {
+        setStatus(campStatus, 'Nenhuma campanha rodando.', '');
+      }
+    }
+
+    async function refreshCampaign() {
+      if (!tokenInput.value.trim()) return null;
+      try {
+        const r = await fetch('/v1/campaign', { headers: tokenHeaders() });
+        const data = await r.json();
+        if (!r.ok) { setStatus(campStatus, data.error || 'Erro de status', 'err'); return data; }
+        renderCampaign(data);
+        if (data.running) {
+          if (!pollTimer) pollTimer = setInterval(async () => {
+            const d = await refreshCampaign();
+            if (d && !d.running) { clearInterval(pollTimer); pollTimer = null; loadLogs(); }
+          }, 2000);
+        }
+        return data;
+      } catch {
+        setStatus(campStatus, 'Sem conexao com a API', 'err');
+        return null;
+      }
+    }
+
+    async function refreshAll() {
+      await refreshHealth();
+      await refreshWa();
+      await refreshCampaign();
+      await loadLogs();
+    }
+
+    document.getElementById('btnSend').addEventListener('click', async () => {
+      const phone = document.getElementById('phone').value.trim();
+      const message = document.getElementById('message').value.trim();
+      if (!tokenInput.value.trim()) { setStatus(statusEl, 'Cole a API Key', 'err'); return; }
+      if (!phone || !message) { setStatus(statusEl, 'Preencha telefone e mensagem', 'err'); return; }
+      const btn = document.getElementById('btnSend');
+      btn.disabled = true;
+      setStatus(statusEl, 'Enviando...', '');
+      try {
+        const r = await fetch('/v1/messages', {
+          method: 'POST', headers: tokenHeaders(),
+          body: JSON.stringify({ phone, message })
+        });
+        const data = await r.json();
+        if (r.ok && data.ok) {
+          setStatus(statusEl, 'Enviado para ' + data.phone, 'ok');
+          await loadLogs();
+        } else {
+          setStatus(statusEl, data.error || ('Falha HTTP ' + r.status), 'err');
+          await loadLogs();
+        }
+      } catch {
+        setStatus(statusEl, 'Erro de conexao com a API', 'err');
+        await refreshHealth();
+      } finally { btn.disabled = false; }
+    });
+
+    document.getElementById('btnStart').addEventListener('click', async () => {
+      if (!tokenInput.value.trim()) { setStatus(campStatus, 'Cole a API Key', 'err'); return; }
+      const phones = document.getElementById('phones').value.trim();
+      let message = document.getElementById('campMessage').value.trim();
+      if (!message) message = document.getElementById('message').value.trim();
+      let interval = Number(document.getElementById('interval').value || 60);
+      if (interval < 60 && document.getElementById('unit').value === 'seconds') interval = 60;
+      const unit = document.getElementById('unit').value;
+      if (!phones || !message) {
+        setStatus(campStatus, 'Informe telefones e mensagem', 'err');
+        return;
+      }
+      try {
+        const r = await fetch('/v1/campaign/start', {
+          method: 'POST', headers: tokenHeaders(),
+          body: JSON.stringify({ phones, message, interval, unit })
+        });
+        const data = await r.json();
+        if (!r.ok) {
+          setStatus(campStatus, data.error || 'Nao iniciou', 'err');
+          return;
+        }
+        renderCampaign(data);
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(async () => {
+          const d = await refreshCampaign();
+          if (d && !d.running) { clearInterval(pollTimer); pollTimer = null; loadLogs(); }
+        }, 2000);
+      } catch {
+        setStatus(campStatus, 'Erro ao iniciar campanha', 'err');
+      }
+    });
+
+    document.getElementById('btnStop').addEventListener('click', async () => {
+      try {
+        const r = await fetch('/v1/campaign/stop', { method: 'POST', headers: tokenHeaders() });
+        const data = await r.json();
+        renderCampaign(data);
+        await loadLogs();
+      } catch {
+        setStatus(campStatus, 'Erro ao parar', 'err');
+      }
+    });
+
+    document.getElementById('btnLogout').addEventListener('click', async () => {
+      try {
+        await fetch('/v1/whatsapp/logout', { method: 'POST', headers: tokenHeaders() });
+        await refreshWa();
+        await refreshHealth();
+      } catch {
+        setStatus(waLine, 'Falha ao desconectar', 'err');
+      }
+    });
+
+    document.getElementById('btnWa').addEventListener('click', refreshWa);
+    document.getElementById('btnRefresh').addEventListener('click', refreshCampaign);
+    document.getElementById('btnLogs').addEventListener('click', loadLogs);
+
+    refreshAll();
+    setInterval(refreshHealth, 8000);
+    setInterval(refreshWa, 5000);
+  </script>
+</body>
+</html>
