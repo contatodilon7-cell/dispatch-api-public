@@ -519,6 +519,25 @@
 
 
 /* ===== v2 Commercial Platform: Login, Multi-Tab, Multi-Chip, Bases, Automação & Contas ===== */
+input[type="email"],
+input[type="time"] {
+  width: 100%;
+  background: rgba(4, 6, 5, 0.78);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  padding: 10px 12px;
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  line-height: 1.45;
+  outline: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+input[type="email"]:focus,
+input[type="time"]:focus {
+  border-color: var(--accent);
+  background: rgba(6, 9, 8, 0.94);
+}
 body.auth-loading .shell,
 body.auth-loading .topbar-actions > :not(#btnPeekArt) { opacity: 0; pointer-events: none; }
 body.auth-locked .shell { display: none; }
@@ -719,10 +738,15 @@ body.auth-locked .auth-overlay { display: flex; }
 .tab-bar::-webkit-scrollbar { display: none; }
 .tab-btn {
   flex: 1 0 auto;
-  padding: 0 9px;
-  font-size: 0.76rem;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
   white-space: nowrap;
 }
+.tab-btn .tab-ico { display: none; }
+.tab-btn::after { left: 4px; right: 4px; }
+.tab-btn .tab-count { font-size: 0.62rem; padding: 1px 4px; }
 .tab-btn.is-hidden { display: none !important; }
 html[data-layout="wide"] .tab-bar { display: none !important; }
 html[data-layout="wide"] #view-contas.is-admin-hidden { display: none !important; }
