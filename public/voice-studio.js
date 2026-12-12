@@ -28,7 +28,26 @@
   let cloneRecChunks = [];
   let cloneRecTimer = null;
   let cloneRecSec = 0;
+  let cloneRecMonitor = null;
   let pendingCloneData = null; // { dataBase64, filename, mimetype }
+
+  async function refreshMicDevicesList(activeDeviceId = '') {
+    const sel = $('vsCloneMicDevice');
+    if (!sel || !navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices.filter((d) => d.kind === 'audioinput');
+      if (!inputs.length) return;
+      const prev = activeDeviceId || sel.value || '';
+      sel.innerHTML = `<option value="">Microfone padrão do sistema</option>${inputs.map((d, i) => {
+        const lbl = d.label ? d.label : `Microfone ${i + 1}`;
+        return `<option value="${esc(d.deviceId)}"${d.deviceId === prev ? ' selected' : ''}>${esc(lbl)}</option>`;
+      }).join('')}`;
+      if (inputs.length > 0 && inputs.some((d) => d.label)) {
+        sel.style.display = '';
+      }
+    } catch {}
+  }
 
   async function apiFetch(url, opts = {}) {
     const res = await fetch(url, {
@@ -506,6 +525,7 @@
   $('btnVsRecSample')?.addEventListener('click', async () => {
     const btn = $('btnVsRecSample');
     const timerEl = $('vsCloneRecTimer');
+    const monitorEl = $('vsCloneRecMonitor');
     if (cloneRecInstance && cloneRecInstance.state === 'recording') {
       cloneRecInstance.stop();
       return;
@@ -515,34 +535,71 @@
       return;
     }
     try {
-      cloneRecStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chosenDeviceId = ($('vsCloneMicDevice')?.value || '').trim();
+      const audioConstraint = chosenDeviceId
+        ? { deviceId: { exact: chosenDeviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+      try {
+        cloneRecStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+      } catch {
+        cloneRecStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+      const activeTrackId = cloneRecStream.getAudioTracks?.()[0]?.getSettings?.()?.deviceId || chosenDeviceId;
+      refreshMicDevicesList(activeTrackId);
+
       const mime = MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')
         ? 'audio/ogg;codecs=opus'
         : MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
           ? 'audio/webm;codecs=opus'
-          : '';
+          : MediaRecorder.isTypeSupported('audio/webm')
+            ? 'audio/webm'
+            : '';
       cloneRecChunks = [];
       cloneRecInstance = mime ? new MediaRecorder(cloneRecStream, { mimeType: mime }) : new MediaRecorder(cloneRecStream);
       cloneRecInstance.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) cloneRecChunks.push(ev.data); };
       cloneRecInstance.onstop = async () => {
         clearInterval(cloneRecTimer);
+        const summary = cloneRecMonitor ? cloneRecMonitor.stop() : null;
+        cloneRecMonitor = null;
         if (timerEl) timerEl.style.display = 'none';
-        if (btn) btn.textContent = '● Gravar amostra';
+        if (btn) {
+          btn.classList.remove('is-recording');
+          btn.textContent = '● Gravar amostra';
+        }
         try { cloneRecStream?.getTracks()?.forEach((t) => t.stop()); } catch {}
-        const blob = new Blob(cloneRecChunks, { type: mime || 'audio/webm' });
+        const effectiveMime = (mime || cloneRecInstance?.mimeType || 'audio/webm').split(';')[0].trim();
+        const ext = effectiveMime.includes('ogg') ? 'ogg' : effectiveMime.includes('mp4') ? 'm4a' : 'webm';
+        const blob = new Blob(cloneRecChunks, { type: effectiveMime });
+        if (blob.size < 512) {
+          setSt($('vsCloneStatus'), 'Gravação muito curta — fale por pelo menos 5 segundos antes de parar.', 'err');
+          return;
+        }
         const dataBase64 = await fileToDataUrl(blob);
-        pendingCloneData = { dataBase64, filename: `gravacao-${cloneRecSec}s.webm`, mimetype: blob.type || 'audio/webm' };
-        setSt($('vsCloneStatus'), `Gravação capturada (${cloneRecSec}s). Ouça abaixo e clique em "Salvar & Criptografar Voz".`, 'ok');
+        pendingCloneData = {
+          dataBase64,
+          filename: `gravacao-${Math.max(1, cloneRecSec)}s.${ext}`,
+          mimetype: effectiveMime,
+        };
+        if (summary && !summary.hadSpeech) {
+          setSt($('vsCloneStatus'), `⚠ Gravado (${cloneRecSec}s), mas quase sem som captado (${summary.peakDb} dB). Teste no player abaixo ou troque o microfone ao lado!`, 'err');
+        } else {
+          const sigNote = summary ? ` · voz captada (${summary.peakDb} dB)` : '';
+          setSt($('vsCloneStatus'), `Gravação pronta (${cloneRecSec}s${sigNote}). Ouça abaixo e clique em "Salvar & Criptografar Voz".`, 'ok');
+        }
         if ($('vsClonePreviewAudio')) {
           $('vsClonePreviewAudio').src = dataBase64;
           $('vsClonePreviewAudio').style.display = '';
         }
       };
-      cloneRecInstance.start();
+      cloneRecInstance.start(250);
       cloneRecSec = 0;
-      if (btn) btn.textContent = '■ Parar gravação';
+      if (btn) {
+        btn.classList.add('is-recording');
+        btn.textContent = '■ Parar gravação';
+      }
       if (timerEl) { timerEl.style.display = ''; timerEl.textContent = '00:00'; }
-      setSt($('vsCloneStatus'), 'Gravando... fale normalmente por 10 a 25 segundos como no WhatsApp.', 'warn');
+      cloneRecMonitor = core()?.createMicMonitor ? core().createMicMonitor(monitorEl, cloneRecStream) : null;
+      setSt($('vsCloneStatus'), 'Gravando... observe as barras verdes acima e fale por 10 a 25 segundos como no WhatsApp.', 'warn');
       cloneRecTimer = setInterval(() => {
         cloneRecSec++;
         if (timerEl) timerEl.textContent = `${String(Math.floor(cloneRecSec / 60)).padStart(2, '0')}:${String(cloneRecSec % 60).padStart(2, '0')}`;
@@ -558,6 +615,10 @@
     if (!name) {
       setSt($('vsCloneStatus'), 'Dê um nome para esta voz (ex.: Minha Voz, Atendente Ana).', 'err');
       $('vsCloneName')?.focus();
+      return;
+    }
+    if (cloneRecInstance && cloneRecInstance.state === 'recording') {
+      setSt($('vsCloneStatus'), 'Clique em "■ Parar gravação" primeiro para finalizar o áudio.', 'warn');
       return;
     }
     if (!pendingCloneData?.dataBase64) {

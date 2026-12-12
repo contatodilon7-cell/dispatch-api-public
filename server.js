@@ -2453,14 +2453,28 @@ app.get('/v1/media', requireAuth, (req, res) => {
   return res.json({ ok: true, items: store.listMediaAssets(req.ctx.workspace.id, 30) });
 });
 
+function decodeBase64DataPayload(rawB64, fallbackMime = 'application/octet-stream') {
+  const str = String(rawB64 || '').trim();
+  const match = /^data:([^,]*);base64,(.*)$/is.exec(str);
+  const headerMime = match ? String(match[1] || '').split(';')[0].trim() : '';
+  const b64Clean = (match ? match[2] : str).replace(/\s+/g, '');
+  const cleanFallback = String(fallbackMime || 'application/octet-stream').split(';')[0].trim();
+  return {
+    mimetype: headerMime || cleanFallback || 'application/octet-stream',
+    buffer: Buffer.from(b64Clean, 'base64'),
+  };
+}
+
 app.post('/v1/media/upload', requireAuth, (req, res) => {
   try {
     const rawB64 = String(req.body?.dataBase64 || '').trim();
     if (!rawB64) return res.status(400).json({ ok: false, error: 'Conteúdo do arquivo vazio.' });
-    const match = /^data:([^;]+);base64,(.*)$/s.exec(rawB64);
-    const mimetype = String(req.body?.mimetype || (match ? match[1] : 'application/octet-stream')).trim();
-    const b64Clean = match ? match[2] : rawB64;
-    const buffer = Buffer.from(b64Clean, 'base64');
+    const decoded = decodeBase64DataPayload(rawB64, req.body?.mimetype || 'application/octet-stream');
+    const mimetype = String(req.body?.mimetype || decoded.mimetype || 'application/octet-stream').trim();
+    const buffer = decoded.buffer;
+    if (buffer.length < 128) {
+      return res.status(400).json({ ok: false, error: 'Arquivo muito curto ou corrompido.' });
+    }
     let kind = String(req.body?.kind || '').toLowerCase();
     if (!['image', 'audio', 'document'].includes(kind)) {
       if (mimetype.startsWith('image/')) kind = 'image';
@@ -2517,10 +2531,9 @@ app.post('/v1/voices/clone', requireAuth, async (req, res) => {
     const wsId = req.ctx.workspace.id;
     const rawB64 = String(req.body?.dataBase64 || '').trim();
     if (!rawB64) return res.status(400).json({ ok: false, error: 'Envie ou grave um áudio de referência da voz (5s a 30s).' });
-    const match = /^data:([^;]+);base64,(.*)$/s.exec(rawB64);
-    const mimetype = String(req.body?.mimetype || (match ? match[1] : 'audio/ogg')).trim();
-    const b64Clean = match ? match[2] : rawB64;
-    const rawBuffer = Buffer.from(b64Clean, 'base64');
+    const decoded = decodeBase64DataPayload(rawB64, req.body?.mimetype || 'audio/ogg');
+    const mimetype = String(req.body?.mimetype || decoded.mimetype || 'audio/ogg').split(';')[0].trim();
+    const rawBuffer = decoded.buffer;
     if (rawBuffer.length < 512) {
       return res.status(400).json({ ok: false, error: 'Áudio muito curto ou corrompido.' });
     }

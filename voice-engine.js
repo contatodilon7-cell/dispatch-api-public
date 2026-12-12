@@ -362,6 +362,7 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
     ].join(',');
 
     let stderr = '';
+    let needFallback = false;
     try {
       const res = await runFfmpeg([
         '-y', '-i', inFile,
@@ -373,11 +374,18 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
         outFile,
       ], 30000);
       stderr = res.stderr || '';
+      const trimmedSize = fs.existsSync(outFile) ? fs.statSync(outFile).size : 0;
+      if (trimmedSize < 48044) needFallback = true; // <1s left after silence trim (quiet mic)
     } catch {
-      // Fallback without silenceremove in case clip is very quiet
+      needFallback = true;
+    }
+
+    if (needFallback) {
+      // Fallback without silenceremove so quiet mic recordings are preserved & leveled cleanly
       const res2 = await runFfmpeg([
         '-y', '-i', inFile,
         '-t', '28',
+        '-af', 'highpass=f=70,dynaudnorm=f=150:g=15:p=0.92',
         '-ac', '1',
         '-ar', '24000',
         '-c:a', 'pcm_s16le',

@@ -1445,6 +1445,8 @@
     let recChunks = [];
     let recInterval = null;
     let recSec = 0;
+    let recMonitor = null;
+    const recMonitorEl = $(`${target}RecMonitor`);
 
     recBtn?.addEventListener('click', async () => {
       if (recorder && recorder.state === 'recording') {
@@ -1465,7 +1467,10 @@
         recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
         recorder.onstop = () => {
           clearInterval(recInterval);
+          const summary = recMonitor ? recMonitor.stop() : null;
+          recMonitor = null;
           if (recTimer) recTimer.style.display = 'none';
+          recBtn.classList.remove('is-recording');
           recBtn.textContent = '● Gravar áudio PTT';
           recStream?.getTracks().forEach((t) => t.stop());
           const finalMime = chosenMime || recorder.mimeType || 'audio/ogg; codecs=opus';
@@ -1475,21 +1480,26 @@
             setStatus(stEl, 'Gravação muito curta.', 'warn');
             return;
           }
+          if (summary && !summary.hadSpeech) {
+            setStatus(stEl, `Áudio gravado, mas quase sem som (${summary.peakDb} dB). Cheque se o microfone não está mutado.`, 'warn');
+          }
           const rd = new FileReader();
           rd.onload = () => {
             uploadMediaBase64(target, {
               kind: 'audio',
               filename: `audio-ptt-${Date.now().toString().slice(-5)}${ext}`,
-              mimetype: finalMime,
+              mimetype: finalMime.split(';')[0].trim(),
               dataBase64: String(rd.result || ''),
               ptt: true,
             });
           };
           rd.readAsDataURL(blob);
         };
-        recorder.start();
+        recorder.start(250);
+        recBtn.classList.add('is-recording');
         recBtn.textContent = '■ Parar gravação';
         if (recTimer) { recTimer.style.display = ''; recTimer.textContent = '00:00'; }
+        recMonitor = createMicMonitor(recMonitorEl, recStream);
         setStatus(stEl, 'Gravando áudio PTT ao vivo...', 'warn');
         recInterval = setInterval(() => {
           recSec++;
@@ -3435,6 +3445,167 @@
   renderAiStatusUI();
   updateQueuePreview();
 
+  // ===== Live WebAudio Microphone Voice Capture Monitor (VU + 28-bar spectrum) =====
+  function createMicMonitor(containerEl, stream) {
+    if (!containerEl || !stream) {
+      return { stop: () => ({ hadSpeech: true, peakRms: 0, peakDb: -60, speechMs: 0, deviceLabel: '' }) };
+    }
+    const BAR_COUNT = 28;
+    const track = stream.getAudioTracks?.()[0];
+    const deviceLabel = (track?.label || 'Microfone padrão do sistema').trim();
+
+    containerEl.className = 'mic-live-box is-silent';
+    containerEl.style.display = '';
+    containerEl.innerHTML = `
+      <div class="mic-live-head">
+        <span class="mic-live-state"><span class="mic-live-dot"></span><span data-mic-txt>OUVINDO MICROFONE...</span></span>
+        <span class="mic-live-db" data-mic-db>-- dB</span>
+      </div>
+      <div class="mic-live-bars" data-mic-bars>${Array.from({ length: BAR_COUNT }, () => '<i></i>').join('')}</div>
+      <div class="mic-live-vu-track"><div class="mic-live-vu-fill" data-mic-vu></div></div>
+      <div class="mic-live-foot">
+        <span class="mic-live-device">Mic: ${escapeHtml(deviceLabel)}</span>
+        <span data-mic-hint>Fale normalmente perto do mic</span>
+      </div>
+    `;
+
+    const txtEl = containerEl.querySelector('[data-mic-txt]');
+    const dbEl = containerEl.querySelector('[data-mic-db]');
+    const vuEl = containerEl.querySelector('[data-mic-vu]');
+    const hintEl = containerEl.querySelector('[data-mic-hint]');
+    const bars = Array.from(containerEl.querySelectorAll('[data-mic-bars] i'));
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let ctx = null;
+    let analyser = null;
+    let source = null;
+    let rafId = 0;
+    let stopped = false;
+
+    const startedAt = Date.now();
+    let lastSpeechAt = 0;
+    let lastFrameAt = startedAt;
+    let peakRmsEver = 0;
+    let speechMs = 0;
+    let smoothLevel = 0;
+
+    try {
+      if (AudioCtx) {
+        ctx = new AudioCtx();
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        source = ctx.createMediaStreamSource(stream);
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.72;
+        source.connect(analyser);
+      }
+    } catch {
+      ctx = null;
+      analyser = null;
+    }
+
+    const timeData = analyser ? new Uint8Array(analyser.fftSize) : null;
+    const freqData = analyser ? new Uint8Array(analyser.frequencyBinCount) : null;
+
+    function tick() {
+      if (stopped || !analyser) return;
+      const now = Date.now();
+      const dt = Math.min(120, Math.max(0, now - lastFrameAt));
+      lastFrameAt = now;
+
+      analyser.getByteTimeDomainData(timeData);
+      analyser.getByteFrequencyData(freqData);
+
+      let sumSq = 0;
+      let peak = 0;
+      for (let i = 0; i < timeData.length; i++) {
+        const v = (timeData[i] - 128) / 128;
+        const av = Math.abs(v);
+        if (av > peak) peak = av;
+        sumSq += v * v;
+      }
+      const rms = Math.sqrt(sumSq / timeData.length);
+      if (rms > peakRmsEver) peakRmsEver = rms;
+
+      const isSpeaking = rms >= 0.015 || peak >= 0.06;
+      const isClipping = peak >= 0.94;
+      if (isSpeaking) {
+        lastSpeechAt = now;
+        speechMs += dt;
+      }
+
+      const db = rms > 0.0001 ? Math.max(-60, Math.round(20 * Math.log10(rms))) : -60;
+      const targetPct = Math.min(100, Math.max(0, Math.round(Math.pow(Math.min(1, rms * 4.2), 0.72) * 100)));
+      smoothLevel = smoothLevel * 0.55 + targetPct * 0.45;
+
+      if (vuEl) vuEl.style.width = `${Math.round(smoothLevel)}%`;
+      if (dbEl) dbEl.textContent = rms > 0.0004 ? `${db} dB · ${Math.round(smoothLevel)}%` : 'sem sinal';
+
+      // Vocal band bins (skip DC/sub-bass, span ~150Hz..5kHz across 28 bars)
+      const usableBins = Math.min(freqData.length - 2, 42);
+      for (let b = 0; b < BAR_COUNT; b++) {
+        const binIdx = 1 + Math.floor((b / BAR_COUNT) * usableBins);
+        const fVal = (freqData[binIdx] || 0) / 255;
+        const combined = Math.min(1, fVal * 0.78 + Math.min(1, rms * 3.8) * 0.42);
+        const hPct = Math.max(10, Math.round(combined * 100));
+        const bar = bars[b];
+        if (!bar) continue;
+        bar.style.height = `${hPct}%`;
+        if (combined > 0.85) bar.style.background = '#ff4757';
+        else if (combined > 0.58) bar.style.background = '#f5c814';
+        else if (combined > 0.14) bar.style.background = '#00c247';
+        else bar.style.background = 'rgba(255,255,255,0.16)';
+      }
+
+      const silenceMs = lastSpeechAt ? (now - lastSpeechAt) : (now - startedAt);
+      if (isClipping) {
+        containerEl.className = 'mic-live-box is-clip';
+        if (txtEl) txtEl.textContent = 'VOZ MUITO ALTA · ESTOURANDO';
+        if (hintEl) hintEl.textContent = 'Afaste um pouco o microfone';
+      } else if (isSpeaking || (lastSpeechAt && silenceMs < 550)) {
+        containerEl.className = 'mic-live-box is-hot';
+        if (txtEl) txtEl.textContent = 'CAPTANDO VOZ · SINAL OK';
+        if (hintEl) hintEl.textContent = 'Áudio entrando limpo';
+      } else if (silenceMs >= 3500 && speechMs < 250) {
+        containerEl.className = 'mic-live-box is-dead';
+        if (txtEl) txtEl.textContent = 'SEM SINAL — CHEQUE O MICROFONE';
+        if (hintEl) hintEl.textContent = 'Troque o mic ou desmute no Windows';
+      } else if (silenceMs >= 1100) {
+        containerEl.className = 'mic-live-box is-silent';
+        if (txtEl) txtEl.textContent = 'SILÊNCIO — FALE NO MICROFONE';
+        if (hintEl) hintEl.textContent = 'Aguardando sua voz...';
+      }
+
+      rafId = requestAnimationFrame(tick);
+    }
+
+    if (analyser) {
+      rafId = requestAnimationFrame(tick);
+    } else if (txtEl) {
+      txtEl.textContent = 'GRAVANDO (MEDIDOR INDISPONÍVEL)';
+    }
+
+    return {
+      stop() {
+        stopped = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        try { source?.disconnect(); } catch {}
+        try { analyser?.disconnect(); } catch {}
+        try { ctx?.close(); } catch {}
+        containerEl.style.display = 'none';
+        containerEl.innerHTML = '';
+        const peakDb = peakRmsEver > 0.0001 ? Math.max(-60, Math.round(20 * Math.log10(peakRmsEver))) : -60;
+        return {
+          hadSpeech: peakRmsEver >= 0.012 || speechMs >= 200,
+          peakRms: peakRmsEver,
+          peakDb,
+          speechMs,
+          deviceLabel,
+        };
+      },
+    };
+  }
+
   window.DispatchCore = {
     setAuthed(val) {
       sessionAuthed = Boolean(val);
@@ -3470,6 +3641,7 @@
     fmtTime,
     setStatus,
     tokenHeaders,
+    createMicMonitor,
     loadCsvIntoQueue(csvText, sourceLabel = 'Base') {
       if (!csvText) return;
       $('phones').value = csvText;
