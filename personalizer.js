@@ -342,6 +342,41 @@ const PHONE_HEADERS = new Set([
 const NAME_HEADERS = new Set([
   'nome', 'name', 'cliente', 'nome_completo', 'lead', 'pessoa', 'destinatario', 'primeiro_nome',
 ]);
+const HEADER_ALIASES = {
+  nome_completo: 'nome',
+  full_name: 'nome',
+  nombre: 'nome',
+  e_mail: 'email',
+  correo: 'email',
+  mail: 'email',
+  cpf: 'documento',
+  rfc: 'documento',
+  curp: 'documento',
+  dni: 'documento',
+  cedula: 'documento',
+  nif: 'documento',
+  doc: 'documento',
+  id_documento: 'documento',
+  documento: 'documento',
+  valor: 'valor_simulado',
+  monto: 'valor_simulado',
+  amount: 'valor_simulado',
+  etapa: 'etapa',
+  estagio: 'etapa',
+  stage: 'etapa',
+  onde_parou: 'etapa',
+  status: 'etapa',
+};
+const HEADER_KNOWN = new Set([
+  ...PHONE_HEADERS,
+  ...NAME_HEADERS,
+  'email', 'documento', 'valor_simulado', 'valor_pedido', 'etapa', 'ocasiao', 'obs', 'copy', 'mensagem',
+]);
+
+export function canonicalHeader(raw) {
+  const k = normalizeKey(raw);
+  return HEADER_ALIASES[k] || k;
+}
 const OCCASION_HEADERS = new Set([
   'ocasiao', 'assunto', 'motivo', 'campanha', 'tema', 'evento', 'produto', 'servico', 'contexto', 'occasion', 'tipo',
 ]);
@@ -353,16 +388,10 @@ const MESSAGE_HEADERS = new Set([
 ]);
 
 function looksLikeHeaderRow(cells) {
-  if (!cells.length) return false;
-  const first = normalizeKey(cells[0]);
-  if (PHONE_HEADERS.has(first)) return true;
-  if (!looksLikePhone(cells[0]) && cells.length >= 2) {
-    const rest = cells.slice(1).map(normalizeKey);
-    if (rest.some((k) => NAME_HEADERS.has(k) || OCCASION_HEADERS.has(k) || OBS_HEADERS.has(k) || MESSAGE_HEADERS.has(k))) {
-      return true;
-    }
-  }
-  return false;
+  if (!cells.length || cells.length < 2) return false;
+  if (cells.some((c) => looksLikePhone(c))) return false;
+  const hits = cells.map((c) => canonicalHeader(c)).filter((k) => HEADER_KNOWN.has(k)).length;
+  return hits >= 2;
 }
 
 export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', transport = 'whatsapp' } = {}) {
@@ -423,7 +452,7 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
   if (firstDelim) {
     const firstCells = splitCsvLine(lines[0], firstDelim);
     if (looksLikeHeaderRow(firstCells)) {
-      headers = firstCells.map((c, idx) => normalizeKey(c) || `col_${idx + 1}`);
+      headers = firstCells.map((c, idx) => canonicalHeader(c) || `col_${idx + 1}`);
       startIdx = 1;
     }
   }
@@ -492,10 +521,21 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
         if (!val) continue;
         vars[key] = val;
         if (c !== phoneIdx) {
-          if (!name && NAME_HEADERS.has(key)) name = val;
-          else if (!occasion && OCCASION_HEADERS.has(key)) occasion = val;
+          if (!name && (NAME_HEADERS.has(key) || key === 'nome')) name = val;
+          else if (!occasion && (OCCASION_HEADERS.has(key) || key === 'etapa')) occasion = canonicalOccasionKey(val) || val;
           else if (!obs && OBS_HEADERS.has(key)) obs = val;
           else if (!customCopy && MESSAGE_HEADERS.has(key)) customCopy = val;
+          if (key === 'documento') {
+            vars.documento = val;
+            vars.cpf = val;
+          }
+          if (key === 'etapa') {
+            vars.etapa = val;
+            vars.onde_parou = val;
+            vars.ocasiao = vars.ocasiao || (canonicalOccasionKey(val) || val);
+          }
+          if (key === 'valor_simulado') vars.valor_simulado = val;
+          if (key === 'email') vars.email = val;
         }
       }
     } else {

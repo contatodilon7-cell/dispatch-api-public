@@ -1082,6 +1082,18 @@
             <select id="campChannelSelect"></select>
           </div>
 
+          <div class="panel-box" id="filaStartCard">
+            <div class="panel-box-head">
+              <strong>Passo 1 · Manda a lista já</strong>
+              <span class="field-meta">6 colunas, nesta ordem</span>
+            </div>
+            <p class="helper" style="margin-top:0">Nome completo, número com DDI, e-mail, documento (CPF, RFC, DNI ou o que o país usar), valor simulado e a etapa onde a pessoa parou (<code class="inline-code">simulou</code>, <code class="inline-code">pendente</code> ou <code class="inline-code">expirou</code>).</p>
+            <div class="btn-row">
+              <button id="btnLoadStarterList" class="btn btn-primary btn-sm" type="button">Carregar lista modelo</button>
+              <button id="btnDownloadStarterCsv" class="btn btn-secondary btn-sm" type="button">Baixar .csv</button>
+            </div>
+          </div>
+
           <div class="field">
             <div class="field-row">
               <label for="phones">Lista de clientes (1 por linha)</label>
@@ -1107,7 +1119,7 @@
                 <button id="btnDedup" class="link-btn" type="button">Deduplicar</button>
               </div>
             </div>
-            <p class="helper">Puxe do Tracking, das Bases salvas ou cole qualquer lista: <code class="inline-code">número;nome;ocasião;obs</code> (ou CSV com cabeçalho próprio).</p>
+            <p class="helper">Modelo: <code class="inline-code">nome_completo;numero;email;documento;valor_simulado;etapa</code>. Também aceita o formato antigo <code class="inline-code">número;nome;ocasião;obs</code>.</p>
 
             <div id="trackingPullBox" class="tracking-pull-box" style="display:none">
               <div class="tracking-pull-head">
@@ -1205,7 +1217,10 @@
             <div id="varChipsBar" class="var-chips" aria-label="Inserir variável ou variação">
               <button class="var-chip" type="button" data-insert-var="{{primeiro_nome}}">+ primeiro_nome</button>
               <button class="var-chip" type="button" data-insert-var="{{nome}}">+ nome</button>
-              <button class="var-chip" type="button" data-insert-var="{{ocasiao}}">+ ocasião</button>
+              <button class="var-chip" type="button" data-insert-var="{{email}}">+ email</button>
+              <button class="var-chip" type="button" data-insert-var="{{documento}}">+ documento</button>
+              <button class="var-chip" type="button" data-insert-var="{{valor_simulado}}">+ valor</button>
+              <button class="var-chip" type="button" data-insert-var="{{etapa}}">+ etapa</button>
               <button class="var-chip" type="button" data-insert-var="{{obs}}">+ obs</button>
               <button class="var-chip" type="button" data-insert-var="{{saudacao}}">+ saudação</button>
               <button class="var-chip is-spin" type="button" data-insert-var="{Oi|Olá|Salve}">+ {Oi|Olá|Salve}</button>

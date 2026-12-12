@@ -1569,8 +1569,8 @@
 
   const BUILTIN_VAR_CHIPS = new Set(['primeiro_nome', 'nome', 'ocasiao', 'obs', 'saudacao', 'phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel']);
   const PHONE_HEADERS_C = new Set(['phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel', 'chat_id']);
-  const OCC_HEADERS_C = new Set(['ocasiao', 'assunto', 'motivo', 'campanha', 'tema', 'evento', 'produto', 'servico', 'contexto', 'occasion', 'tipo']);
-  const KNOWN_COL_HEADERS_C = new Set(['nome', 'name', 'cliente', 'nome_completo', 'ocasiao', 'assunto', 'motivo', 'obs', 'observacao', 'detalhes', 'email', 'valor_simulado', 'valor_pedido', 'status_pagamento', 'onde_parou']);
+  const OCC_HEADERS_C = new Set(['ocasiao', 'assunto', 'motivo', 'campanha', 'tema', 'evento', 'produto', 'servico', 'contexto', 'occasion', 'tipo', 'etapa', 'onde_parou', 'estagio', 'stage']);
+  const KNOWN_COL_HEADERS_C = new Set(['nome', 'name', 'cliente', 'nome_completo', 'nombre', 'full_name', 'ocasiao', 'assunto', 'motivo', 'obs', 'observacao', 'detalhes', 'email', 'e_mail', 'correo', 'mail', 'valor_simulado', 'valor', 'monto', 'valor_pedido', 'status_pagamento', 'onde_parou', 'etapa', 'estagio', 'stage', 'documento', 'cpf', 'rfc', 'curp', 'dni', 'cedula', 'doc', ...PHONE_HEADERS_C]);
 
   function canonicalOccClient(raw) {
     const k = normKeyClient(raw);
@@ -1637,8 +1637,8 @@
     const d0 = detectDelimClient(lines[0]);
     if (d0) {
       const c0 = splitCsvClient(lines[0], d0);
-      const k0 = normKeyClient(c0[0]);
-      if (PHONE_HEADERS_C.has(k0) || (!looksPhoneClient(c0[0]) && c0.slice(1).some((c) => KNOWN_COL_HEADERS_C.has(normKeyClient(c))))) {
+      const headerHits = c0.filter((c) => KNOWN_COL_HEADERS_C.has(normKeyClient(c)) && !looksPhoneClient(c)).length;
+      if (headerHits >= 2 && !c0.some((c) => looksPhoneClient(c))) {
         hasHeader = true;
         headers = c0.map((c, idx) => normKeyClient(c) || `col_${idx + 1}`);
         startIdx = 1;
@@ -2213,17 +2213,31 @@
     e.target.value = '';
   });
 
-  $('btnLoadSample')?.addEventListener('click', () => {
-    $('phones').value = [
-      'numero;nome;ocasiao;valor_simulado;valor_pedido;onde_parou',
-      '5511999991111;João Silva;simulou;R$ 4.500,00;;checkout',
-      '5521988882222;Maria Souza;pendente;R$ 2.800,00;R$ 290,00;pagamento_pendente',
-      '5531977773333;Carlos Lima;expirou;R$ 6.200,00;R$ 420,00;pagamento_expirado',
-    ].join('\n');
+  const STARTER_LIST = [
+    'nome_completo;numero;email;documento;valor_simulado;etapa',
+    'Ana Souza Exemplo;5511900001001;ana.exemplo@email.test;000.000.000-00;R$ 4.500,00;simulou',
+    'Luis Perez Exemplo;5215500001002;luis.exemplo@email.test;XAXX010101000;MXN 2.800;pendente',
+    'Carla Dias Exemplo;5511900001003;carla.exemplo@email.test;111.111.111-11;R$ 890,00;expirou',
+  ].join('\n');
+  const STARTER_COPY = '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Vi que você parou na etapa {{etapa|seu atendimento}}, no valor de {{valor_simulado|seu pedido}}. Quer que eu te ajude a concluir agora?';
+
+  function loadStarterList() {
+    $('phones').value = STARTER_LIST;
+    if ($('campMessage') && !$('campMessage').value.trim()) $('campMessage').value = STARTER_COPY;
     updateQueuePreview();
-    selectOccasionTab('simulou');
     clearPreviewUI();
-    showToast('Lista multi-ocasião preenchida. Clique em "Gerar prévia" para conferir cada caso.', 'ok');
+    showToast('Lista modelo carregada. Troque pelos seus clientes e gere a prévia.', 'ok');
+  }
+
+  $('btnLoadSample')?.addEventListener('click', loadStarterList);
+  $('btnLoadStarterList')?.addEventListener('click', loadStarterList);
+  $('btnDownloadStarterCsv')?.addEventListener('click', () => {
+    const blob = new Blob(['\uFEFF' + STARTER_LIST + '\n'], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'lista-modelo-dispatch.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
   });
 
   $('btnDedup').addEventListener('click', () => {
