@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=8" />
+  <link rel="stylesheet" href="/styles.css?v=9" />
 </head>
 <body>
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -121,7 +121,10 @@
 
           <div class="chk-foot">
             <span id="chkFootMeta" class="chk-foot-meta">pronto · 0 registros</span>
-            <button id="btnChkRastro" class="link-btn" type="button">Rastro →</button>
+            <div class="chk-foot-actions">
+              <button id="btnChkClear" class="link-btn is-danger" type="button" style="display:none">Limpar</button>
+              <button id="btnChkRastro" class="link-btn" type="button">Rastro →</button>
+            </div>
           </div>
         </aside>
       </div>
@@ -355,6 +358,11 @@
                 <tr><td colspan="4" style="color:var(--ink-3)">Nenhum envio registrado ainda.</td></tr>
               </tbody>
             </table>
+          </div>
+
+          <div class="rastro-foot">
+            <span id="rastroFootNote" class="rastro-foot-note">Nenhum registro salvo</span>
+            <button id="btnClearLogs" class="btn btn-danger btn-sm" type="button" disabled>Limpar histórico</button>
           </div>
         </div>
 
@@ -672,6 +680,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=8" defer></script>
+  <script src="/app.js?v=9" defer></script>
 </body>
 </html>
