@@ -180,6 +180,22 @@
   let toastTimer = null;
   let logoutConfirmArmed = false;
   let logoutConfirmTimer = null;
+  let aiState = {
+    configured: false,
+    source: 'none',
+    provider: 'openai',
+    model: 'gpt-4o-mini',
+    baseUrl: '',
+    keyHint: '',
+    providers: [
+      { id: 'openai', label: 'OpenAI', defaultModel: 'gpt-4o-mini', models: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4.1-nano', 'gpt-4o'] },
+      { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-2.5-flash', models: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'] },
+      { id: 'groq', label: 'Groq (Ultra rápido)', defaultModel: 'llama-3.3-70b-versatile', models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'] },
+      { id: 'openrouter', label: 'OpenRouter', defaultModel: 'openai/gpt-4o-mini', models: ['openai/gpt-4o-mini', 'google/gemini-2.5-flash', 'meta-llama/llama-3.3-70b-instruct'] },
+      { id: 'custom', label: 'Custom (OpenAI-compat)', defaultModel: 'gpt-4o-mini', models: [] },
+    ],
+  };
+  let previewState = { items: [], truncated: false, totalParsed: 0, stale: false };
 
   const $ = (id) => document.getElementById(id);
   const tokenInput = $('token');
@@ -855,32 +871,630 @@
     setStatus(statusEl, '', '');
   });
 
-  function updateQueuePreview() {
-    const lines = $('phones').value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean);
-    $('listCount').textContent = lines.length + (lines.length === 1 ? ' destino' : ' destinos');
-    const unit = $('unit').value;
-    let iv = Number($('interval').value || 60);
-    if (!Number.isFinite(iv) || iv < 1) iv = 60;
-    let sec = unit === 'minutes' ? iv * 60 : Math.max(60, iv);
-    if (lines.length > 1) {
-      const totalMin = Math.ceil(((lines.length - 1) * sec) / 60);
-      $('etaLabel').textContent = `~${totalMin} min estimados`;
-    } else {
-      $('etaLabel').textContent = 'Intervalo mínimo 60s';
+  const BUILTIN_VAR_CHIPS = new Set(['primeiro_nome', 'nome', 'ocasiao', 'obs', 'saudacao', 'phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel']);
+  const PHONE_HEADERS_C = new Set(['phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel', 'chat_id']);
+  const KNOWN_COL_HEADERS_C = new Set(['nome', 'name', 'cliente', 'nome_completo', 'ocasiao', 'assunto', 'motivo', 'obs', 'observacao', 'detalhes']);
+
+  function normKeyClient(s) {
+    return String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+  }
+
+  function detectDelimClient(line) {
+    if (line.includes('\t')) return '\t';
+    if (line.includes(';')) return ';';
+    if (line.includes('|')) return '|';
+    if (line.includes(',')) return ',';
+    return null;
+  }
+
+  function splitCsvClient(line, delim) {
+    const out = [];
+    let cur = '';
+    let inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+        else inQ = !inQ;
+      } else if (ch === delim && !inQ) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  }
+
+  function looksPhoneClient(cell) {
+    const s = String(cell || '').trim();
+    if (!s || /[a-zA-ZÀ-ÿ]/.test(s)) return false;
+    const d = s.replace(/\D/g, '');
+    return d.length >= 8 && d.length <= 16;
+  }
+
+  function analyzeRecipientInput(rawText) {
+    const lines = String(rawText || '')
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('#'));
+
+    if (!lines.length) return { count: 0, hasVars: false, customCols: [], hasHeader: false, headerLine: '' };
+
+    let hasHeader = false;
+    let headers = [];
+    let startIdx = 0;
+    const d0 = detectDelimClient(lines[0]);
+    if (d0) {
+      const c0 = splitCsvClient(lines[0], d0);
+      const k0 = normKeyClient(c0[0]);
+      if (PHONE_HEADERS_C.has(k0) || (!looksPhoneClient(c0[0]) && c0.slice(1).some((c) => KNOWN_COL_HEADERS_C.has(normKeyClient(c))))) {
+        hasHeader = true;
+        headers = c0.map((c, idx) => normKeyClient(c) || `col_${idx + 1}`);
+        startIdx = 1;
+      }
+    }
+
+    let count = 0;
+    let hasVars = hasHeader;
+    for (let i = startIdx; i < lines.length; i++) {
+      const line = lines[i];
+      const d = hasHeader ? (detectDelimClient(line) || d0) : detectDelimClient(line);
+      if (!d) {
+        count += 1;
+      } else {
+        const cells = splitCsvClient(line, d);
+        if (!hasHeader && cells.length > 1 && cells.every((c) => !c || looksPhoneClient(c))) {
+          count += cells.filter(Boolean).length;
+        } else {
+          count += 1;
+          if (cells.length > 1 && cells.slice(1).some(Boolean)) hasVars = true;
+        }
+      }
+    }
+
+    const customCols = headers.filter((h) => h && !BUILTIN_VAR_CHIPS.has(h));
+    return { count, hasVars, customCols, hasHeader, headerLine: hasHeader ? lines[0] : '' };
+  }
+
+  function renderCustomVarChips(customCols) {
+    const bar = $('varChipsBar');
+    if (!bar) return;
+    bar.querySelectorAll('.var-chip.is-custom').forEach((el) => el.remove());
+    customCols.slice(0, 8).forEach((col) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'var-chip is-custom';
+      btn.dataset.insertVar = `{{${col}}}`;
+      btn.textContent = `+ ${col}`;
+      bar.appendChild(btn);
+    });
+  }
+
+  function markPreviewStaleIfNeeded() {
+    if (previewState.items.length && !previewState.stale) {
+      previewState.stale = true;
+      updatePreviewHeaderUI();
     }
   }
-  $('phones').addEventListener('input', updateQueuePreview);
+
+  function updateStartBtnLabel() {
+    const btn = $('btnStart');
+    if (!btn) return;
+    if (previewState.items.length && !previewState.truncated && !previewState.stale) {
+      btn.textContent = `Iniciar fila (${previewState.items.length} prontos)`;
+    } else {
+      btn.textContent = 'Iniciar fila';
+    }
+  }
+
+  function updateQueuePreview() {
+    const info = analyzeRecipientInput($('phones').value);
+    renderCustomVarChips(info.customCols);
+    $('listCount').textContent =
+      info.count +
+      (info.count === 1 ? ' cliente' : ' clientes') +
+      (info.hasVars ? ' · c/ variáveis' : '');
+
+    const unit = $('unit').value;
+    const minFloor = unit === 'minutes' ? 1 : 60;
+    $('interval').min = String(minFloor);
+    $('intervalMax').min = String(minFloor);
+
+    let iv = Number($('interval').value || minFloor);
+    if (!Number.isFinite(iv) || iv < minFloor) iv = minFloor;
+    const rawMax = $('intervalMax').value.trim();
+    let ivMax = rawMax ? Number(rawMax) : iv;
+    if (!Number.isFinite(ivMax) || ivMax < iv) ivMax = iv;
+
+    const minSec = unit === 'minutes' ? iv * 60 : Math.max(60, iv);
+    const maxSec = unit === 'minutes' ? ivMax * 60 : Math.max(minSec, ivMax);
+    const avgSec = (minSec + maxSec) / 2;
+
+    if (info.count > 1) {
+      const totalMin = Math.ceil(((info.count - 1) * avgSec) / 60);
+      const rangeTxt = maxSec > minSec ? ` (${fmtInterval(minSec)}–${fmtInterval(maxSec)})` : '';
+      $('etaLabel').textContent = `~${totalMin} min${rangeTxt}`;
+    } else {
+      $('etaLabel').textContent = maxSec > minSec ? `Ritmo ${fmtInterval(minSec)}–${fmtInterval(maxSec)}` : 'Intervalo mínimo 60s';
+    }
+  }
+  $('phones').addEventListener('input', () => { updateQueuePreview(); markPreviewStaleIfNeeded(); });
+  $('campMessage').addEventListener('input', markPreviewStaleIfNeeded);
   $('interval').addEventListener('input', updateQueuePreview);
-  $('unit').addEventListener('change', updateQueuePreview);
+  $('intervalMax').addEventListener('input', updateQueuePreview);
+  $('unit').addEventListener('change', () => {
+    if ($('unit').value === 'minutes') {
+      if (Number($('interval').value) >= 60) $('interval').value = '1';
+      if (Number($('intervalMax').value) >= 60) $('intervalMax').value = '2';
+    } else {
+      if (Number($('interval').value) < 60) $('interval').value = '60';
+      if ($('intervalMax').value && Number($('intervalMax').value) < 60) $('intervalMax').value = '85';
+    }
+    updateQueuePreview();
+  });
+
+  $('varChipsBar')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-insert-var]');
+    if (!chip) return;
+    const token = chip.dataset.insertVar;
+    const ta = $('campMessage');
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? ta.value.length;
+    const before = ta.value.slice(0, start);
+    const after = ta.value.slice(end);
+    const padLeft = before && !/\s$/.test(before) ? ' ' : '';
+    const insert = padLeft + token;
+    ta.value = before + insert + after;
+    const pos = start + insert.length;
+    ta.focus();
+    ta.setSelectionRange(pos, pos);
+    markPreviewStaleIfNeeded();
+  });
+
+  $('csvFileUpload')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || '').replace(/^\uFEFF/, '').trim();
+      if (!content) {
+        showToast('Arquivo vazio.', 'err');
+        return;
+      }
+      $('phones').value = content;
+      updateQueuePreview();
+      clearPreviewUI();
+      const info = analyzeRecipientInput(content);
+      showToast(`${info.count} cliente(s) importado(s) de ${file.name}.`, 'ok');
+    };
+    reader.readAsText(file, 'UTF-8');
+    e.target.value = '';
+  });
+
+  $('btnLoadSample')?.addEventListener('click', () => {
+    $('phones').value = [
+      'numero;nome;ocasiao;obs',
+      '5511999999999;João Silva;renovação;plano vence dia 15',
+      '5521988887777;Maria Souza;aniversário;cliente VIP com 10% off',
+      '5531977776666;Carlos Lima;retorno;pediu orçamento ontem',
+    ].join('\n');
+    if (!$('campMessage').value.trim()) {
+      $('campMessage').value = '{Oi|Olá|Salve} {{primeiro_nome}}, {{saudacao}}! Passando rapidinho sobre {{ocasiao}} ({{obs}}). Posso te passar os detalhes?';
+    }
+    updateQueuePreview();
+    clearPreviewUI();
+    showToast('Modelo preenchido. Clique em "Gerar prévia" para ver o resultado.', 'ok');
+  });
 
   $('btnDedup').addEventListener('click', () => {
-    const lines = $('phones').value.split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean);
-    const unique = Array.from(new Set(lines));
-    const removed = lines.length - unique.length;
-    $('phones').value = unique.join('\n');
+    const rawLines = $('phones').value.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (!rawLines.length) { showToast('Lista vazia.'); return; }
+    const info = analyzeRecipientInput($('phones').value);
+    const out = [];
+    const seen = new Set();
+    let removed = 0;
+    let startIdx = 0;
+    if (info.hasHeader) {
+      out.push(rawLines[0]);
+      startIdx = 1;
+    }
+    for (let i = startIdx; i < rawLines.length; i++) {
+      const line = rawLines[i];
+      if (line.startsWith('#')) { out.push(line); continue; }
+      const d = detectDelimClient(line);
+      if (d && !info.hasHeader) {
+        const cells = splitCsvClient(line, d);
+        if (cells.length > 1 && cells.every((c) => !c || looksPhoneClient(c))) {
+          for (const c of cells) {
+            if (!c) continue;
+            const k = normalizePhoneClient(c) || c;
+            if (seen.has(k)) { removed++; continue; }
+            seen.add(k);
+            out.push(c);
+          }
+          continue;
+        }
+      }
+      const firstCell = d ? splitCsvClient(line, d)[0] : line;
+      const key = normalizePhoneClient(firstCell) || firstCell.toLowerCase();
+      if (seen.has(key)) { removed++; continue; }
+      seen.add(key);
+      out.push(line);
+    }
+    $('phones').value = out.join('\n');
     updateQueuePreview();
+    markPreviewStaleIfNeeded();
     showToast(removed > 0 ? `${removed} duplicado(s) removido(s).` : 'Nenhum duplicado na lista.', 'ok');
   });
+
+  function getAiOptions() {
+    return {
+      enabled: !!$('aiEnabledToggle')?.checked,
+      tone: $('aiTone')?.value || 'natural',
+      creativity: $('aiCreativity')?.value || 'media',
+      instruction: ($('aiInstruction')?.value || '').trim(),
+    };
+  }
+
+  function renderAiProviderModels(providerId, preserveModel = false) {
+    const prov = (aiState.providers || []).find((p) => p.id === providerId) || aiState.providers[0];
+    const dl = $('aiModelHints');
+    if (dl && prov) {
+      dl.innerHTML = (prov.models || []).map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
+    }
+    const baseWrap = $('aiBaseUrlField');
+    if (baseWrap) baseWrap.style.display = providerId === 'custom' ? '' : 'none';
+    if (!preserveModel && prov) {
+      $('aiModel').value = prov.defaultModel || '';
+      $('aiModel').placeholder = prov.defaultModel || 'modelo';
+    }
+  }
+
+  function renderAiStatusUI() {
+    const badge = $('aiStatusBadge');
+    const srcEl = $('aiConfigSource');
+    const hintEl = $('aiKeyHint');
+    const delBtn = $('btnDeleteAiCfg');
+    if (badge) {
+      if (aiState.configured) {
+        badge.className = 'ai-pill ok';
+        badge.textContent = `IA pronta · ${aiState.provider}`;
+      } else {
+        badge.className = 'ai-pill warn';
+        badge.textContent = 'sem chave';
+      }
+    }
+    if (srcEl) {
+      srcEl.textContent =
+        aiState.source === 'panel' ? 'salva na VPS' :
+        aiState.source === 'env' ? 'env Coolify' : 'não configurada';
+    }
+    if (hintEl) {
+      hintEl.textContent = aiState.keyHint ? `ativa: ${aiState.keyHint}` : 'salva só na VPS';
+    }
+    if (delBtn) {
+      delBtn.style.display = aiState.source === 'panel' ? '' : 'none';
+    }
+  }
+
+  async function loadAiConfig() {
+    if (!getKey()) return;
+    try {
+      const r = await fetch('/v1/ai/config', { headers: tokenHeaders() });
+      const data = await r.json();
+      if (!r.ok || !data.ok) return;
+      aiState = { ...aiState, ...data };
+      if ($('aiProvider')) $('aiProvider').value = aiState.provider || 'openai';
+      renderAiProviderModels(aiState.provider || 'openai', true);
+      if ($('aiModel') && aiState.model) $('aiModel').value = aiState.model;
+      if ($('aiBaseUrl') && aiState.baseUrl) $('aiBaseUrl').value = aiState.baseUrl;
+      renderAiStatusUI();
+    } catch {}
+  }
+
+  $('aiEnabledToggle')?.addEventListener('change', () => {
+    const on = $('aiEnabledToggle').checked;
+    $('aiOptionsBox').style.display = on ? '' : 'none';
+    markPreviewStaleIfNeeded();
+    if (on && !aiState.configured) {
+      showToast('IA ativada. Configure uma chave em "Configurar IA" (sem chave, usa o texto-base).', '');
+    }
+  });
+  $('aiTone')?.addEventListener('change', markPreviewStaleIfNeeded);
+  $('aiCreativity')?.addEventListener('change', markPreviewStaleIfNeeded);
+  $('aiInstruction')?.addEventListener('input', markPreviewStaleIfNeeded);
+
+  $('btnToggleAiConfig')?.addEventListener('click', () => {
+    const panel = $('aiConfigPanel');
+    const open = panel.style.display === 'none';
+    panel.style.display = open ? '' : 'none';
+    $('btnToggleAiConfig').setAttribute('aria-expanded', String(open));
+    if (open) {
+      renderAiProviderModels($('aiProvider').value, true);
+      loadAiConfig();
+    }
+  });
+
+  $('aiProvider')?.addEventListener('change', (e) => {
+    renderAiProviderModels(e.target.value, false);
+  });
+
+  $('btnSaveAiCfg')?.addEventListener('click', async () => {
+    if (!getKey()) {
+      keyGate.classList.add('open');
+      quickToken.focus();
+      showToast('Informe a API Key do painel primeiro.', 'err');
+      return;
+    }
+    const btn = $('btnSaveAiCfg');
+    btn.disabled = true;
+    setStatus($('aiCfgStatus'), 'Salvando na VPS...', '');
+    try {
+      const r = await fetch('/v1/ai/config', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({
+          provider: $('aiProvider').value,
+          model: $('aiModel').value.trim(),
+          baseUrl: $('aiBaseUrl').value.trim(),
+          apiKey: $('aiApiKey').value.trim(),
+        }),
+      });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        aiState = { ...aiState, ...data };
+        $('aiApiKey').value = '';
+        renderAiStatusUI();
+        setStatus($('aiCfgStatus'), `Salvo (${data.provider} · ${data.model}).`, 'ok');
+        showToast('Chave de IA salva na VPS.', 'ok');
+      } else {
+        setStatus($('aiCfgStatus'), data.error || 'Falha ao salvar.', 'err');
+      }
+    } catch {
+      setStatus($('aiCfgStatus'), 'Erro de rede ao salvar na VPS.', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btnTestAi')?.addEventListener('click', async () => {
+    if (!getKey()) {
+      keyGate.classList.add('open');
+      quickToken.focus();
+      showToast('Informe a API Key do painel primeiro.', 'err');
+      return;
+    }
+    const btn = $('btnTestAi');
+    btn.disabled = true;
+    setStatus($('aiCfgStatus'), 'Testando chamada de IA...', 'warn');
+    try {
+      const r = await fetch('/v1/ai/test', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({
+          provider: $('aiProvider').value,
+          model: $('aiModel').value.trim(),
+          baseUrl: $('aiBaseUrl').value.trim(),
+          apiKey: $('aiApiKey').value.trim(),
+          ...getAiOptions(),
+        }),
+      });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        setStatus($('aiCfgStatus'), `OK (${data.latencyMs}ms · ${data.model}): "${data.sample}"`, 'ok');
+      } else {
+        setStatus($('aiCfgStatus'), data.error || 'Falha no teste de IA.', 'err');
+      }
+    } catch {
+      setStatus($('aiCfgStatus'), 'Erro de rede ao testar IA.', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btnDeleteAiCfg')?.addEventListener('click', async () => {
+    if (!getKey()) return;
+    try {
+      const r = await fetch('/v1/ai/config', { method: 'DELETE', headers: tokenHeaders() });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        aiState = { ...aiState, ...data };
+        renderAiStatusUI();
+        setStatus($('aiCfgStatus'), 'Chave removida da VPS.', '');
+        showToast('Chave de IA removida.');
+      }
+    } catch {
+      setStatus($('aiCfgStatus'), 'Erro ao remover chave.', 'err');
+    }
+  });
+
+  function clearPreviewUI() {
+    previewState = { items: [], truncated: false, totalParsed: 0, stale: false };
+    const panel = $('previewPanel');
+    if (panel) panel.style.display = 'none';
+    if ($('previewList')) $('previewList').innerHTML = '';
+    updateStartBtnLabel();
+  }
+
+  function updatePreviewHeaderUI() {
+    const items = previewState.items;
+    if (!items.length) {
+      clearPreviewUI();
+      return;
+    }
+    const aiCnt = items.filter((i) => i.source === 'ai').length;
+    const editCnt = items.filter((i) => i.source === 'edited').length;
+    const fbCnt = items.filter((i) => i.source === 'fallback').length;
+    $('previewTitle').textContent = `Prévia (${items.length})`;
+    const bits = [];
+    if (aiCnt) bits.push(`${aiCnt} IA`);
+    if (editCnt) bits.push(`${editCnt} editado(s)`);
+    if (fbCnt) bits.push(`${fbCnt} fallback`);
+    if (!bits.length) bits.push('variáveis/spintax');
+    $('previewMeta').textContent = bits.join(' · ');
+
+    const notice = $('previewNotice');
+    if (previewState.stale) {
+      notice.style.display = '';
+      notice.textContent = 'Lista ou texto mudou — clique em "Re-sortear" para atualizar a prévia antes de iniciar.';
+    } else if (previewState.truncated) {
+      notice.style.display = '';
+      notice.textContent = `Exibindo amostra dos primeiros ${items.length} de ${previewState.totalParsed} clientes. Ao iniciar, toda a lista será personalizada na fila.`;
+    } else {
+      notice.style.display = 'none';
+      notice.textContent = '';
+    }
+    updateStartBtnLabel();
+  }
+
+  function renderPreviewList() {
+    const panel = $('previewPanel');
+    const list = $('previewList');
+    if (!previewState.items.length) {
+      clearPreviewUI();
+      return;
+    }
+    panel.style.display = '';
+    updatePreviewHeaderUI();
+
+    const srcLabels = { ai: 'IA', spintax: 'SPINTAX', template: 'VARS', edited: 'EDITADO', fallback: 'FALLBACK', base: 'BASE' };
+    list.innerHTML = previewState.items.map((it, idx) => `
+      <div class="preview-item" data-prev-idx="${idx}">
+        <div class="preview-item-top">
+          <div class="preview-who">
+            <span class="preview-seq">#${idx + 1}</span>
+            ${it.name ? `<span class="preview-name">${escapeHtml(it.name)}</span>` : ''}
+            <span class="preview-phone">${escapeHtml(it.phone)}</span>
+            ${it.occasion ? `<span class="preview-occ">${escapeHtml(it.occasion)}</span>` : ''}
+          </div>
+          <div class="preview-item-controls">
+            <span class="src-tag ${escapeHtml(it.source || 'base')}">${srcLabels[it.source] || 'BASE'}</span>
+            <button class="preview-mini-btn" type="button" data-prev-reroll="${idx}" title="Gerar nova variação para este cliente">↻</button>
+            <button class="preview-mini-btn is-del" type="button" data-prev-del="${idx}" title="Remover da prévia">✕</button>
+          </div>
+        </div>
+        <textarea class="preview-edit" data-prev-edit="${idx}" rows="2">${escapeHtml(it.message || '')}</textarea>
+        ${it.aiError ? `<div class="preview-item-err">Aviso: ${escapeHtml(it.aiError)}</div>` : ''}
+      </div>
+    `).join('');
+
+    list.querySelectorAll('[data-prev-edit]').forEach((ta) => {
+      ta.addEventListener('input', () => {
+        const i = Number(ta.dataset.prevEdit);
+        if (!previewState.items[i]) return;
+        previewState.items[i].message = ta.value;
+        previewState.items[i].source = 'edited';
+        const card = ta.closest('.preview-item');
+        const badge = card?.querySelector('.src-tag');
+        if (badge) { badge.className = 'src-tag edited'; badge.textContent = 'EDITADO'; }
+        updatePreviewHeaderUI();
+      });
+    });
+
+    list.querySelectorAll('[data-prev-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.dataset.prevDel);
+        previewState.items.splice(i, 1);
+        renderPreviewList();
+      });
+    });
+
+    list.querySelectorAll('[data-prev-reroll]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const i = Number(btn.dataset.prevReroll);
+        const item = previewState.items[i];
+        if (!item) return;
+        const message = $('campMessage').value.trim() || $('message').value.trim();
+        if (!message) { showToast('Preencha o texto-base para re-sortear.', 'err'); return; }
+        btn.disabled = true;
+        btn.textContent = '…';
+        try {
+          const r = await fetch('/v1/campaign/preview', {
+            method: 'POST',
+            headers: tokenHeaders(),
+            body: JSON.stringify({ recipients: [item], message, ai: getAiOptions(), limit: 1 }),
+          });
+          const data = await r.json();
+          if (r.ok && data.ok && data.items?.[0]) {
+            previewState.items[i] = { ...data.items[0], seq: i + 1 };
+            renderPreviewList();
+          } else {
+            showToast(data.error || 'Falha ao re-sortear.', 'err');
+          }
+        } catch {
+          showToast('Erro de rede ao re-sortear.', 'err');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '↻';
+        }
+      });
+    });
+  }
+
+  async function generatePreview() {
+    if (!getKey()) {
+      setStatus(campStatus, 'Informe a API Key primeiro.', 'err');
+      keyGate.classList.add('open');
+      quickToken.focus();
+      return;
+    }
+    const phones = $('phones').value.trim();
+    const message = $('campMessage').value.trim() || $('message').value.trim();
+    if (!phones || !message) {
+      setStatus(campStatus, 'Informe a lista de clientes e o texto-base para gerar prévia.', 'err');
+      return;
+    }
+    const aiOpts = getAiOptions();
+    const btn = $('btnPreview');
+    const btnRe = $('btnRerollPreview');
+    btn.disabled = true;
+    if (btnRe) btnRe.disabled = true;
+    btn.textContent = aiOpts.enabled ? 'Gerando com IA...' : 'Gerando...';
+    try {
+      const r = await fetch('/v1/campaign/preview', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({ phones, message, ai: aiOpts }),
+      });
+      const data = await r.json();
+      if (!r.ok || !data.ok) {
+        setStatus(campStatus, data.error || 'Falha ao gerar prévia.', 'err');
+        return;
+      }
+      previewState = {
+        items: data.items || [],
+        truncated: !!data.truncated,
+        totalParsed: Number(data.totalParsed || 0),
+        stale: false,
+      };
+      renderPreviewList();
+      if (aiOpts.enabled && !data.aiConfigured) {
+        showToast('Prévia gerada sem IA (configure a chave para ativar reescrita).', '');
+      } else if (data.aiFallbacks > 0) {
+        showToast(`Prévia gerada (${data.aiUsed} IA · ${data.aiFallbacks} fallback).`, '');
+      } else {
+        showToast(`Prévia pronta para ${previewState.items.length} cliente(s).`, 'ok');
+      }
+    } catch {
+      setStatus(campStatus, 'Erro de conexão ao gerar prévia.', 'err');
+    } finally {
+      btn.disabled = false;
+      if (btnRe) btnRe.disabled = false;
+      btn.textContent = 'Gerar prévia';
+    }
+  }
+
+  $('btnPreview')?.addEventListener('click', generatePreview);
+  $('btnRerollPreview')?.addEventListener('click', generatePreview);
+  $('btnClearPreview')?.addEventListener('click', clearPreviewUI);
 
   async function refreshHealth() {
     try {
@@ -894,6 +1508,13 @@
       const wa = data.whatsapp || {};
       connectedMeRaw = wa.me || '';
       $('waTransportLabel').textContent = (data.transport || 'whatsapp').toUpperCase();
+      if (data.ai) {
+        aiState.configured = !!data.ai.configured;
+        if (data.ai.provider) aiState.provider = data.ai.provider;
+        if (data.ai.model) aiState.model = data.ai.model;
+        if (data.ai.source) aiState.source = data.ai.source;
+        renderAiStatusUI();
+      }
 
       if (wa.ready) {
         const meNum = cleanJid(wa.me);
@@ -1037,8 +1658,9 @@
           state: 'send',
           group: 'processing',
           phone: it.phone || it.raw,
+          name: it.name || '',
           time: fmtShortTime(it.at),
-          sub: `enviando agora (#${it.seq || '?'})`,
+          sub: it.message ? `${it.source === 'ai' ? '[IA] ' : ''}${it.message}` : `enviando agora (#${it.seq || '?'})`,
         });
       });
       queued.forEach((it) => {
@@ -1046,20 +1668,23 @@
           state: 'queue',
           group: 'processing',
           phone: it.phone || it.raw,
+          name: it.name || '',
           time: `#${it.seq || ''}`,
-          sub: 'na fila aguardando ritmo',
+          sub: it.message ? `${it.source === 'ai' ? '[IA] ' : ''}${it.message}` : (it.occasion ? `na fila · ${it.occasion}` : 'na fila aguardando ritmo'),
         });
       });
     }
 
     allLogs.slice(0, 40).forEach((l) => {
       const errReason = !l.ok ? String(l.response || 'falha no envio') : '';
+      const srcPref = l.ok && l.source === 'ai' ? '[IA] ' : '';
       rows.push({
         state: l.ok ? 'ok' : 'fail',
         group: l.ok ? 'ok' : 'failed',
         phone: l.phone || '',
+        name: l.name || '',
         time: fmtShortTime(l.at),
-        sub: l.ok ? (l.message || 'entregue') : errReason,
+        sub: l.ok ? (srcPref + (l.message || 'entregue')) : errReason,
       });
     });
 
@@ -1094,6 +1719,7 @@
         <div class="chk-row-top">
           <span class="chk-tag ${r.state}">${tagLabel[r.state]}</span>
           <button class="chk-num" type="button" data-chk-pick="${escapeHtml(r.phone)}" title="Carregar no disparo direto">${escapeHtml(r.phone)}</button>
+          ${r.name ? `<span class="chk-name-chip">${escapeHtml(r.name)}</span>` : ''}
           <span class="chk-time">${escapeHtml(r.time)}</span>
         </div>
         ${r.sub ? `<div class="chk-sub">${escapeHtml(r.sub)}</div>` : ''}
@@ -1148,7 +1774,7 @@
       if (logFilter === 'ok' && !i.ok) return false;
       if (logFilter === 'err' && i.ok) return false;
       if (q) {
-        const hay = `${i.phone || ''} ${i.message || ''} ${i.provider || ''}`.toLowerCase();
+        const hay = `${i.phone || ''} ${i.name || ''} ${i.occasion || ''} ${i.message || ''} ${i.provider || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1173,6 +1799,7 @@
         <td class="td-time">${escapeHtml(fmtTime(i.at))}</td>
         <td class="td-phone">
           <button class="phone-pick" type="button" data-pick-phone="${escapeHtml(i.phone)}" title="Usar no disparo direto">${escapeHtml(i.phone)}</button>
+          ${i.name ? `<span class="td-sub-name">${escapeHtml(i.name)}${i.occasion ? ' · ' + escapeHtml(i.occasion) : ''}</span>` : ''}
         </td>
         <td><span class="badge-pill ${i.ok ? 'ok' : 'err'}">${i.ok ? 'OK' : 'Falha'}</span></td>
         <td class="td-msg">${escapeHtml(i.message)}</td>
@@ -1220,10 +1847,14 @@
 
     if (s.running) {
       tabFilaDot.classList.add('show');
-      setMetric('mQueue', `${s.index}/${s.total} (${fmtInterval(s.intervalSec)})`, 'warn');
+      const ivText = s.intervalMaxSec && s.intervalMaxSec > s.intervalSec
+        ? `${fmtInterval(s.intervalSec)}–${fmtInterval(s.intervalMaxSec)}`
+        : fmtInterval(s.intervalSec);
+      const aiTxt = s.aiEnabled ? ' · IA' : '';
+      setMetric('mQueue', `${s.index}/${s.total} (${ivText})`, 'warn');
       setStatus(
         campStatus,
-        `Em andamento: ${s.index}/${s.total} (OK ${s.sent}, Falha ${s.failed}) — ritmo ${fmtInterval(s.intervalSec)}` +
+        `Em andamento: ${s.index}/${s.total} (OK ${s.sent}, Falha ${s.failed}) — ritmo ${ivText}${aiTxt}` +
           (s.currentPhone ? ` — enviando: ${s.currentPhone}` : s.lastPhone ? ` — último: ${s.lastPhone}` : '') +
           (s.lastError ? ` — erro: ${s.lastError}` : ''),
         'warn'
@@ -1280,6 +1911,7 @@
   async function refreshAll() {
     await refreshHealth();
     await refreshWa();
+    await loadAiConfig();
     await refreshCampaign();
     await loadLogs();
   }
@@ -1341,19 +1973,31 @@
       return;
     }
     const phones = $('phones').value.trim();
-    let message = $('campMessage').value.trim() || $('message').value.trim();
+    const message = $('campMessage').value.trim() || $('message').value.trim();
     let interval = Number($('interval').value || 60);
     const unit = $('unit').value;
     if (unit === 'seconds' && interval < 60) interval = 60;
-    if (!phones || !message) {
-      setStatus(campStatus, 'Informe a lista de destinos e a mensagem.', 'err');
+    const rawMax = $('intervalMax')?.value?.trim();
+    let intervalMax = rawMax ? Number(rawMax) : undefined;
+    if (intervalMax !== undefined && (!Number.isFinite(intervalMax) || intervalMax <= interval)) {
+      intervalMax = undefined;
+    }
+
+    const usePreviewItems = previewState.items.length > 0 && !previewState.truncated && !previewState.stale;
+    if (!usePreviewItems && (!phones || !message)) {
+      setStatus(campStatus, 'Informe a lista de clientes e a mensagem.', 'err');
       return;
     }
+
+    const payload = usePreviewItems
+      ? { recipients: previewState.items, message, interval, intervalMax, unit, ai: getAiOptions() }
+      : { phones, message, interval, intervalMax, unit, ai: getAiOptions() };
+
     try {
       const r = await fetch('/v1/campaign/start', {
         method: 'POST',
         headers: tokenHeaders(),
-        body: JSON.stringify({ phones, message, interval, unit }),
+        body: JSON.stringify(payload),
       });
       const data = await r.json();
       if (!r.ok) {
@@ -1362,7 +2006,7 @@
       }
       lastCampProcessed = -1;
       renderCampaign(data);
-      showToast('Fila iniciada.', 'ok');
+      showToast(usePreviewItems ? `Fila iniciada com ${previewState.items.length} mensagens personalizadas.` : 'Fila iniciada.', 'ok');
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       startCampaignPoll();
     } catch {
@@ -1490,6 +2134,7 @@
   const origin = location.origin;
   $('apiUrlSend').textContent = `POST ${origin}/v1/messages`;
   $('apiUrlCamp').textContent = `POST ${origin}/v1/campaign/start`;
+  if ($('apiUrlPreview')) $('apiUrlPreview').textContent = `POST ${origin}/v1/campaign/preview`;
   $('apiUrlHealth').textContent = `GET ${origin}/health`;
   document.querySelectorAll('[data-copy-target]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -1503,6 +2148,9 @@
     });
   });
 
+  renderAiProviderModels(aiState.provider, true);
+  renderAiStatusUI();
+  updateQueuePreview();
   loadServerThemeIfNeeded();
   refreshAll();
   setInterval(refreshHealth, 8000);
