@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-theme="br-brutal" data-layout="split" data-fit="contain" data-logo-frame="tatico" data-flag-bar="brasil" data-motto-style="flag-tricolor" data-symbols="anon-br" data-stage-overlay="selo">
+<html lang="pt-BR" data-theme="br-brutal" data-layout="split" data-fit="contain" data-logo-frame="tatico" data-flag-bar="brasil" data-motto-style="flag-tricolor" data-symbols="anon-br" data-stage-overlay="feed">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -245,13 +245,13 @@
       display: block;
     }
 
-    /* Logo Frame Styles */
+    /* Logo Frame Styles (synced with panel surface & accent) */
     html[data-logo-frame="tatico"] .brand-mark {
       padding: 3px;
       border-radius: 7px;
-      background: linear-gradient(155deg, #0D120F 0%, #050706 100%);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 14px -6px rgba(0, 194, 71, 0.35);
+      background: linear-gradient(155deg, rgba(var(--surface-2-rgb), 0.96) 0%, rgba(var(--surface-rgb), 0.98) 100%);
+      border: 1px solid var(--line-strong);
+      box-shadow: inset 0 1px 0 var(--catchlight), 0 4px 14px -6px rgba(var(--accent-rgb), 0.40);
     }
     html[data-logo-frame="tatico"] .brand-mark::before,
     html[data-logo-frame="tatico"] .brand-mark::after {
@@ -287,12 +287,19 @@
       clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
     }
 
+    html[data-flag-bar="accent"] .brand-mark::before,
+    html[data-flag-bar="accent"] .brand-mark::after {
+      border-color: var(--accent);
+    }
+    html[data-flag-bar="accent"] .brand-badge::before {
+      background: var(--accent);
+    }
     html[data-logo-frame="circulo"] .brand-mark {
       padding: 4px;
       border-radius: 50%;
-      background: radial-gradient(circle at 30% 25%, #0D1611, #040605);
-      border: 1.5px solid var(--br-green);
-      box-shadow: 0 0 0 1px rgba(245, 200, 20, 0.32), 0 4px 14px -4px rgba(0, 194, 71, 0.35);
+      background: radial-gradient(circle at 30% 25%, rgba(var(--surface-2-rgb), 0.96), rgba(var(--surface-rgb), 0.98));
+      border: 1.5px solid var(--accent);
+      box-shadow: 0 0 0 1px rgba(var(--gold-rgb), 0.32), 0 4px 14px -4px rgba(var(--accent-rgb), 0.38);
     }
     html[data-logo-frame="circulo"] .brand-mark-inner { border-radius: 50%; }
 
@@ -300,7 +307,7 @@
       padding: 0;
       background: transparent;
       border: 0;
-      filter: drop-shadow(0 2px 10px rgba(0, 194, 71, 0.25));
+      filter: drop-shadow(0 2px 10px rgba(var(--accent-rgb), 0.28));
     }
 
     .brand-titles {
@@ -353,7 +360,7 @@
     }
 
     /* ============================================================
-       BRAZILIAN FLAG MOTTO ("ORDEM E PROGRESSO") — 4 CUSTOM STYLES
+       BRAZILIAN FLAG MOTTO ("ORDEM E PROGRESSO") — 5 CUSTOM STYLES
        ============================================================ */
     .brand-motto {
       display: inline-flex;
@@ -462,6 +469,20 @@
       border-bottom: 0;
       padding-bottom: 0;
       text-shadow: none;
+    }
+
+    html[data-motto-style="tema"] .brand-motto .br-bars .b-g,
+    html[data-motto-style="tema"] .brand-motto .br-bars .b-y,
+    html[data-motto-style="tema"] .brand-motto .br-bars .b-b {
+      background: var(--accent);
+    }
+    html[data-motto-style="tema"] .brand-motto .motto-g,
+    html[data-motto-style="tema"] .brand-motto .motto-y,
+    html[data-motto-style="tema"] .brand-motto .motto-b,
+    html[data-motto-style="tema"] .brand-motto .motto-star {
+      color: var(--accent);
+      border-bottom-color: rgba(var(--accent-rgb), 0.55);
+      text-shadow: 0 0 12px rgba(var(--accent-rgb), 0.28);
     }
 
     html[data-motto-style="mono"] .brand-motto {
@@ -584,18 +605,21 @@
     }
 
     /* ============================================================
-       MAIN WORKSPACE SHELL (3 LAYOUT MODES)
+       MAIN WORKSPACE SHELL (3 LAYOUT MODES — SYNCHRONIZED)
        ============================================================ */
     .shell {
       position: relative;
       z-index: 10;
       padding-top: var(--topbar-h);
+      min-height: 100vh;
       min-height: 100dvh;
       display: grid;
       grid-template-columns: minmax(0, 1fr) clamp(430px, 41vw, 540px);
     }
 
     body.peek-art .console-pane { display: none; }
+    body.peek-art .stage-live-dock,
+    body.peek-art .stage-ribbon { display: none !important; }
     body.peek-art .shell,
     html[data-layout="full"] body.peek-art .shell { grid-template-columns: 1fr; }
     body.peek-art .stage-pane { width: 100%; }
@@ -606,10 +630,19 @@
     }
     html[data-layout="full"] .stage-pane { background: transparent; }
     html[data-layout="full"] .stage-canvas { visibility: hidden; pointer-events: none; }
+    html[data-layout="full"] .stage-bottom-stack {
+      margin: 0 16px 16px 16px;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      box-shadow: 0 24px 64px -24px rgba(0, 0, 0, 0.85), inset 0 1px 0 var(--catchlight);
+    }
+    html[data-layout="full"] .stage-live-dock { border-top: 0; }
     html[data-layout="full"] .console-pane {
       margin: 16px 16px 16px 0;
       border: 1px solid var(--line-strong);
       border-radius: var(--radius-lg);
+      height: calc(100vh - var(--topbar-h) - 32px);
       height: calc(100dvh - var(--topbar-h) - 32px);
       box-shadow: 0 24px 64px -24px rgba(0, 0, 0, 0.85), inset 0 1px 0 var(--catchlight);
     }
@@ -630,17 +663,28 @@
     html[data-layout="wide"] .wide-telemetry { display: grid; }
 
     /* ============================================================
-       LEFT STAGE PANE (Uncropped Full Artwork Showcase)
+       LEFT STAGE PANE (Uncropped Full Artwork Showcase + Synced Feed)
        ============================================================ */
     .stage-pane {
       position: sticky;
       top: var(--topbar-h);
+      height: calc(100vh - var(--topbar-h));
       height: calc(100dvh - var(--topbar-h));
       background: var(--bg);
       display: flex;
       flex-direction: column;
       overflow: hidden;
       min-width: 0;
+    }
+
+    .stage-bottom-stack {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      background: rgba(var(--surface-rgb), var(--panel-alpha));
+      backdrop-filter: blur(var(--panel-blur)) saturate(130%);
+      -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(130%);
+      transition: background-color 180ms ease, border-radius 180ms ease;
     }
 
     .stage-canvas {
@@ -652,7 +696,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 18px 20px 10px;
+      padding: 16px 20px 8px;
     }
     html[data-fit="cover"] .stage-canvas { padding: 0; }
 
@@ -709,10 +753,11 @@
       gap: 9px;
       padding: 7px 11px 7px 10px;
       border-radius: var(--radius-sm);
-      background: rgba(5, 8, 6, 0.78);
-      border: 1px solid rgba(255, 255, 255, 0.11);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
+      background: rgba(var(--surface-rgb), calc(var(--panel-alpha) * 0.88));
+      border: 1px solid var(--line-strong);
+      backdrop-filter: blur(var(--panel-blur)) saturate(130%);
+      -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(130%);
+      box-shadow: 0 10px 28px -14px rgba(0, 0, 0, 0.85);
       overflow: hidden;
       pointer-events: none;
     }
@@ -725,10 +770,9 @@
       width: 3px;
       background: linear-gradient(180deg, var(--br-green) 0%, var(--br-green) 36%, var(--br-gold) 36%, var(--br-gold) 68%, var(--br-blue) 68%, var(--br-blue) 100%);
     }
+    html[data-flag-bar="accent"] .stage-sigil::before { background: var(--accent); }
     html[data-stage-overlay="selo"] .stage-sigil,
-    html[data-stage-overlay="feed"] .stage-sigil {
-      display: inline-flex;
-    }
+    html[data-stage-overlay="feed"] .stage-sigil { display: inline-flex; }
     .stage-sigil-logo {
       width: 24px;
       height: 24px;
@@ -770,79 +814,160 @@
       padding-bottom: 1px;
       border-bottom-width: 1.5px;
     }
+    html[data-motto-style="tema"] .stage-sigil-motto .motto-g,
+    html[data-motto-style="tema"] .stage-sigil-motto .motto-y,
+    html[data-motto-style="tema"] .stage-sigil-motto .motto-b,
+    html[data-motto-style="tema"] .stage-ribbon-motto .motto-g,
+    html[data-motto-style="tema"] .stage-ribbon-motto .motto-y,
+    html[data-motto-style="tema"] .stage-ribbon-motto .motto-b {
+      color: var(--accent);
+      border-bottom-color: rgba(var(--accent-rgb), 0.55);
+      text-shadow: none;
+    }
+    html[data-motto-style="mono"] .stage-sigil-motto .motto-g,
+    html[data-motto-style="mono"] .stage-sigil-motto .motto-y,
+    html[data-motto-style="mono"] .stage-sigil-motto .motto-b {
+      color: var(--ink-2);
+      border-bottom: 0;
+      text-shadow: none;
+    }
 
+    /* Left-Screen Live Dispatches Dock ("Últimos envios") — 100% synced with panel theme/radius/blur/accent */
     .stage-live-dock {
       flex: 0 0 auto;
       display: none;
       border-top: 1px solid var(--line);
-      background: rgba(6, 9, 8, 0.90);
-      padding: 9px 16px;
+      padding: 12px 16px 12px;
+      background: rgba(var(--surface-2-rgb), 0.36);
     }
-    html[data-stage-overlay="feed"] .stage-live-dock { display: block; }
+    html[data-stage-overlay="feed"] .stage-live-dock,
+    html[data-stage-overlay="feed-clean"] .stage-live-dock { display: block; }
     .stage-live-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 6px;
-      font-family: var(--font-mono);
-      font-size: 0.7rem;
-      color: var(--ink-2);
-      letter-spacing: 0.06em;
+      gap: 10px;
+      margin-bottom: 9px;
+    }
+    .stage-live-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .stage-live-title h3 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.02rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
       text-transform: uppercase;
+      color: var(--ink);
     }
     .live-beacon {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      color: var(--br-green);
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--accent);
       font-weight: 600;
+      padding: 2px 7px;
+      border-radius: var(--radius-sm);
+      border: 1px solid rgba(var(--accent-rgb), 0.30);
+      background: rgba(var(--accent-rgb), 0.10);
+      white-space: nowrap;
     }
     .live-beacon i {
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background: var(--br-green);
-      box-shadow: 0 0 8px rgba(0, 194, 71, 0.8);
+      background: var(--accent);
+      box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.85);
+    }
+    .stage-live-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .stage-feed-meta {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--ink-3);
+      font-variant-numeric: tabular-nums;
     }
     .stage-feed-list {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 148px;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
     }
     .stage-feed-item {
-      padding: 6px 8px;
-      border-radius: 4px;
-      border: 1px solid var(--line);
-      background: rgba(255, 255, 255, 0.025);
-      min-width: 0;
-    }
-    .stage-feed-top {
-      display: flex;
+      display: grid;
+      grid-template-columns: auto auto 1fr auto;
       align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      margin-bottom: 2px;
+      gap: 10px;
+      padding: 8px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line);
+      border-left: 2px solid var(--accent);
+      background: rgba(var(--surface-2-rgb), 0.72);
+      min-width: 0;
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .stage-feed-item.is-err { border-left-color: var(--err); }
+    @media (hover: hover) and (pointer: fine) {
+      .stage-feed-item:hover {
+        border-color: var(--line-strong);
+        border-left-color: var(--accent);
+        background: rgba(var(--surface-2-rgb), 0.94);
+      }
+      .stage-feed-item.is-err:hover { border-left-color: var(--err); }
+    }
+    .stage-feed-time {
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      color: var(--ink-3);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
     .stage-feed-phone {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
       font-family: var(--font-mono);
-      font-size: 0.72rem;
+      font-size: 0.78rem;
+      font-weight: 600;
       color: var(--ink);
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .stage-feed-phone:hover {
+        color: var(--accent);
+        text-decoration: underline;
+      }
     }
     .stage-feed-msg {
-      font-size: 0.72rem;
-      color: var(--ink-3);
+      font-size: 0.78rem;
+      color: var(--ink-2);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      min-width: 0;
     }
     .stage-feed-empty {
-      font-family: var(--font-mono);
-      font-size: 0.74rem;
+      font-size: 0.8rem;
       color: var(--ink-3);
-      padding: 4px 0;
+      padding: 11px 12px;
+      border: 1px dashed var(--line-strong);
+      border-radius: var(--radius-sm);
+      background: rgba(0, 0, 0, 0.24);
     }
 
     .stage-ribbon {
@@ -853,7 +978,7 @@
       gap: 12px;
       padding: 8px 16px;
       border-top: 1px solid var(--line);
-      background: linear-gradient(90deg, rgba(0, 156, 59, 0.14) 0%, rgba(245, 200, 20, 0.10) 52%, rgba(10, 42, 104, 0.22) 100%);
+      background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.16) 0%, rgba(245, 200, 20, 0.10) 52%, rgba(10, 42, 104, 0.22) 100%);
     }
     html[data-stage-overlay="faixa"] .stage-ribbon { display: flex; }
     .stage-ribbon-left {
@@ -884,9 +1009,7 @@
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
       border-top: 1px solid var(--line);
-      background: rgba(var(--surface-rgb), 0.84);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      background: rgba(var(--surface-rgb), 0.55);
     }
     .wide-telemetry {
       display: none;
@@ -929,6 +1052,7 @@
       position: relative;
       display: flex;
       flex-direction: column;
+      height: calc(100vh - var(--topbar-h));
       height: calc(100dvh - var(--topbar-h));
       background: rgba(var(--surface-rgb), var(--panel-alpha));
       backdrop-filter: blur(var(--panel-blur)) saturate(130%);
@@ -1347,23 +1471,6 @@
     .inline-status.err { color: var(--err); }
     .inline-status.warn { color: var(--warn); }
 
-    .sub-block {
-      margin-top: 22px;
-      padding-top: 16px;
-      border-top: 1px solid var(--line);
-    }
-    .sub-block-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 10px;
-    }
-    .sub-block-head h3 {
-      margin: 0;
-      font-size: 0.82rem;
-      font-weight: 600;
-      color: var(--ink-2);
-    }
     .link-btn {
       appearance: none;
       background: transparent;
@@ -1377,41 +1484,6 @@
     }
     @media (hover: hover) and (pointer: fine) {
       .link-btn:hover { text-decoration: underline; }
-    }
-
-    .mini-feed {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .mini-row {
-      display: grid;
-      grid-template-columns: auto 1fr auto;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 10px;
-      border: 1px solid var(--line);
-      border-radius: var(--radius-sm);
-      background: rgba(0, 0, 0, 0.34);
-      font-size: 0.8rem;
-    }
-    .mini-phone {
-      font-family: var(--font-mono);
-      font-size: 0.78rem;
-      color: var(--ink);
-    }
-    .mini-text {
-      color: var(--ink-3);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .mini-empty {
-      padding: 12px;
-      border: 1px dashed var(--line);
-      border-radius: var(--radius-sm);
-      font-size: 0.8rem;
-      color: var(--ink-3);
     }
 
     .progress-box {
@@ -1442,7 +1514,7 @@
       display: block;
       height: 100%;
       width: 0%;
-      background: linear-gradient(90deg, var(--br-green), var(--br-gold), var(--br-blue));
+      background: linear-gradient(90deg, var(--accent), var(--br-gold), var(--br-blue));
       transition: width 260ms var(--ease-out);
     }
 
@@ -1664,7 +1736,7 @@
       bottom: 0;
       width: min(430px, 100vw);
       z-index: 110;
-      background: rgba(10, 12, 11, 0.97);
+      background: rgba(var(--surface-rgb), 0.97);
       backdrop-filter: blur(24px) saturate(140%);
       -webkit-backdrop-filter: blur(24px) saturate(140%);
       border-left: 1px solid var(--line-strong);
@@ -2061,7 +2133,9 @@
       .stage-sigil-logo { width: 18px; height: 18px; }
       .stage-sigil-tag { font-size: 0.62rem; }
       .stage-sigil-motto { font-size: 0.62rem; }
-      .stage-feed-list { grid-template-columns: 1fr; }
+      .stage-feed-item { grid-template-columns: auto 1fr auto; gap: 8px; }
+      .stage-feed-time { display: none; }
+      html[data-layout="full"] .stage-bottom-stack { margin: 0; border-radius: 0; border-left: 0; border-right: 0; box-shadow: none; }
       .telemetry-dock { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .metric {
         padding: 9px 12px;
@@ -2098,7 +2172,7 @@
     }
 
     @media (prefers-reduced-transparency: reduce) {
-      .topbar, .console-pane, .telemetry-dock, .drawer {
+      .topbar, .console-pane, .stage-bottom-stack, .stage-sigil, .drawer {
         backdrop-filter: none;
         -webkit-backdrop-filter: none;
         background: #0A0C0B;
@@ -2154,7 +2228,7 @@
   </header>
 
   <main class="shell">
-    <section class="stage-pane" aria-label="Palco visual e telemetria">
+    <section class="stage-pane" aria-label="Palco visual, últimos envios e telemetria">
       <div class="stage-canvas">
         <img id="stageImg" class="stage-img" src="/assets/yuba-dispatch.webp" alt="Arte oficial do painel Dispatch Ordem e Progresso" />
         <div class="stage-scrim"></div>
@@ -2169,40 +2243,49 @@
         </div>
       </div>
 
-      <div class="stage-live-dock" aria-label="Feed ao vivo dos disparos">
-        <div class="stage-live-head">
-          <span class="live-beacon"><i></i> Disparos ao vivo</span>
-          <span id="stageFeedMeta">Aguardando envios</span>
+      <div class="stage-bottom-stack">
+        <div class="stage-live-dock" aria-label="Últimos envios ao vivo">
+          <div class="stage-live-head">
+            <div class="stage-live-title">
+              <span class="sec-ico" data-sym="rastro" aria-hidden="true"></span>
+              <h3>Últimos envios</h3>
+              <span class="live-beacon"><i></i> ao vivo</span>
+            </div>
+            <div class="stage-live-right">
+              <span id="stageFeedMeta" class="stage-feed-meta">0 registros</span>
+              <button id="btnJumpRastro" class="link-btn" type="button">Ver histórico completo</button>
+            </div>
+          </div>
+          <div id="stageFeedList" class="stage-feed-list">
+            <div class="stage-feed-empty">Nenhum disparo registrado nesta sessão ainda.</div>
+          </div>
         </div>
-        <div id="stageFeedList" class="stage-feed-list">
-          <div class="stage-feed-empty">Nenhum disparo registrado ainda.</div>
-        </div>
-      </div>
 
-      <div class="stage-ribbon" aria-hidden="true">
-        <div class="stage-ribbon-left">
-          <span class="br-bars"><i class="b-g"></i><i class="b-y"></i><i class="b-b"></i></span>
-          <span id="stageRibbonMotto" class="stage-ribbon-motto"></span>
+        <div class="stage-ribbon" aria-hidden="true">
+          <div class="stage-ribbon-left">
+            <span class="br-bars"><i class="b-g"></i><i class="b-y"></i><i class="b-b"></i></span>
+            <span id="stageRibbonMotto" class="stage-ribbon-motto"></span>
+          </div>
+          <span id="stageRibbonTag" class="stage-ribbon-tag">(J) · YUBA</span>
         </div>
-        <span id="stageRibbonTag" class="stage-ribbon-tag">(J) · YUBA</span>
-      </div>
 
-      <div class="telemetry-dock" aria-label="Indicadores em tempo real">
-        <div class="metric">
-          <div class="metric-label">Sessão WhatsApp</div>
-          <div class="metric-val warn" id="mChannel">Aguardando</div>
-        </div>
-        <div class="metric">
-          <div class="metric-label">Enviados (histórico)</div>
-          <div class="metric-val ok" id="mSent">0</div>
-        </div>
-        <div class="metric">
-          <div class="metric-label">Falhas</div>
-          <div class="metric-val" id="mFailed">0</div>
-        </div>
-        <div class="metric">
-          <div class="metric-label">Fila / Ritmo mín.</div>
-          <div class="metric-val" id="mQueue">Parada (60s)</div>
+        <div class="telemetry-dock" aria-label="Indicadores em tempo real">
+          <div class="metric">
+            <div class="metric-label">Sessão WhatsApp</div>
+            <div class="metric-val warn" id="mChannel">Aguardando</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Enviados (histórico)</div>
+            <div class="metric-val ok" id="mSent">0</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Falhas</div>
+            <div class="metric-val" id="mFailed">0</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Fila / Ritmo mín.</div>
+            <div class="metric-val" id="mQueue">Parada (60s)</div>
+          </div>
         </div>
       </div>
     </section>
@@ -2294,16 +2377,6 @@
             <button id="btnSend" class="btn btn-primary" type="button">Enviar agora</button>
             <button id="btnClearDirect" class="btn btn-secondary" type="button">Limpar</button>
             <span id="status" class="inline-status" role="status" aria-live="polite"></span>
-          </div>
-
-          <div class="sub-block">
-            <div class="sub-block-head">
-              <h3>Últimos envios</h3>
-              <button id="btnJumpRastro" class="link-btn" type="button">Ver histórico completo</button>
-            </div>
-            <div id="miniFeed" class="mini-feed">
-              <div class="mini-empty">Nenhum disparo registrado nesta sessão ainda.</div>
-            </div>
           </div>
         </div>
 
@@ -2531,15 +2604,16 @@
           <button class="choice-btn" type="button" data-motto-style-opt="flag-tricolor" aria-pressed="true">Bandeira BR (Tricolor)</button>
           <button class="choice-btn" type="button" data-motto-style-opt="flag-faixa" aria-pressed="false">Faixa Esfera Azul</button>
           <button class="choice-btn" type="button" data-motto-style-opt="flag-gradiente" aria-pressed="false">Letreiro Gradiente</button>
-          <button class="choice-btn" type="button" data-motto-style-opt="mono" aria-pressed="false">Discreto Mono</button>
+          <button class="choice-btn" type="button" data-motto-style-opt="tema" aria-pressed="false">Cor do Painel</button>
+          <button class="choice-btn" type="button" data-motto-style-opt="mono" aria-pressed="false" style="grid-column:1/-1">Discreto Mono</button>
         </div>
 
-        <span class="drawer-sub-label">Elemento no palco da arte</span>
-        <div class="choice-grid-4" role="group" aria-label="Elemento no palco">
-          <button class="choice-btn" type="button" data-stage-overlay-opt="selo" aria-pressed="true">Selo canto</button>
-          <button class="choice-btn" type="button" data-stage-overlay-opt="feed" aria-pressed="false">Feed vivo</button>
-          <button class="choice-btn" type="button" data-stage-overlay-opt="faixa" aria-pressed="false">Faixa BR</button>
-          <button class="choice-btn" type="button" data-stage-overlay-opt="limpo" aria-pressed="false">Só arte</button>
+        <span class="drawer-sub-label">Tela esquerda (Arte + Envios)</span>
+        <div class="choice-grid-2" role="group" aria-label="Elemento na tela esquerda">
+          <button class="choice-btn" type="button" data-stage-overlay-opt="feed" aria-pressed="true">Selo + Últimos envios</button>
+          <button class="choice-btn" type="button" data-stage-overlay-opt="feed-clean" aria-pressed="false">Só Últimos envios</button>
+          <button class="choice-btn" type="button" data-stage-overlay-opt="selo" aria-pressed="false">Só Selo canto</button>
+          <button class="choice-btn" type="button" data-stage-overlay-opt="limpo" aria-pressed="false">Só Arte pura</button>
         </div>
 
         <span class="drawer-sub-label">Filete superior da barra</span>
@@ -2740,7 +2814,7 @@
   <script>
     (() => {
       const KEY_LS = 'dispatch_api_key';
-      const THEME_LS = 'dispatch_panel_theme_v3';
+      const THEME_LS = 'dispatch_panel_theme_v4';
       const REMOVED_BGS = new Set(['/assets/anon-hood.jpg', '/assets/mask-br.jpg']);
 
       let svgUidCounter = 0;
@@ -2893,8 +2967,9 @@
         logoSize: 36,
         symbolPack: 'anon-br',
         mottoStyle: 'flag-tricolor',
-        stageOverlay: 'selo',
+        stageOverlay: 'feed',
         flagBar: 'brasil',
+        updatedAt: 0,
       };
 
       const THEME_ACCENTS = {
@@ -2931,7 +3006,6 @@
       const prog = $('prog');
       const progPct = $('progPct');
       const logsBody = $('logsBody');
-      const miniFeed = $('miniFeed');
       const stageFeedList = $('stageFeedList');
       const stageFeedMeta = $('stageFeedMeta');
       const tabRastroCount = $('tabRastroCount');
@@ -3164,6 +3238,7 @@
         });
 
         if (persistLocal) {
+          themeCfg.updatedAt = Date.now();
           try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
         }
       }
@@ -3175,13 +3250,25 @@
         applyTheme(DEFAULT_THEME, false);
       }
 
+      window.addEventListener('storage', (e) => {
+        if (e.key === THEME_LS && e.newValue) {
+          try { applyTheme(JSON.parse(e.newValue), false); } catch {}
+        }
+      });
+
       async function loadServerThemeIfNeeded() {
         try {
           const r = await fetch('/v1/panel-config');
           if (!r.ok) return;
           const data = await r.json();
-          if (data?.config && !localStorage.getItem(THEME_LS)) {
-            applyTheme(data.config, true);
+          if (data?.config) {
+            const localRaw = localStorage.getItem(THEME_LS);
+            const localTs = localRaw ? Number(JSON.parse(localRaw)?.updatedAt || 0) : 0;
+            const srvTs = Number(data.config.updatedAt || 0);
+            if (!localRaw || srvTs > localTs) {
+              applyTheme(data.config, false);
+              try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+            }
           }
         } catch {}
       }
@@ -3372,6 +3459,8 @@
         }
         const btn = $('btnSaveServerTheme');
         btn.disabled = true;
+        themeCfg.updatedAt = Date.now();
+        try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
         try {
           const r = await fetch('/v1/panel-config', {
             method: 'POST',
@@ -3380,7 +3469,7 @@
           });
           const data = await r.json();
           if (r.ok && data.ok) {
-            showToast('Personalização salva na VPS (vale em todos os aparelhos).', 'ok');
+            showToast('Personalização salva na VPS (sincronizada em todos os aparelhos).', 'ok');
           } else {
             showToast(data.error || 'Falha ao salvar na VPS.', 'err');
           }
@@ -3646,26 +3735,27 @@
         tabRastroCount.textContent = String(allLogs.length);
 
         if (!allLogs.length) {
-          miniFeed.innerHTML = '<div class="mini-empty">Nenhum disparo registrado ainda.</div>';
-          stageFeedList.innerHTML = '<div class="stage-feed-empty">Nenhum disparo registrado ainda.</div>';
-          stageFeedMeta.textContent = 'Aguardando envios';
+          stageFeedList.innerHTML = '<div class="stage-feed-empty">Nenhum disparo registrado nesta sessão ainda.</div>';
+          stageFeedMeta.textContent = '0 registros';
         } else {
-          const top3 = allLogs.slice(0, 3);
-          miniFeed.innerHTML = top3.map((i) => `
-            <div class="mini-row">
-              <span class="mini-phone">${escapeHtml(i.phone)}</span>
-              <span class="mini-text">${escapeHtml(i.message)}</span>
+          const top6 = allLogs.slice(0, 6);
+          stageFeedMeta.textContent = `${okTotal} OK · ${errTotal} falha(s)`;
+          stageFeedList.innerHTML = top6.map((i) => `
+            <div class="stage-feed-item ${i.ok ? '' : 'is-err'}">
+              <span class="stage-feed-time">${escapeHtml(fmtTime(i.at))}</span>
+              <button class="stage-feed-phone" type="button" data-stage-pick="${escapeHtml(i.phone)}" title="Usar no disparo direto">${escapeHtml(i.phone)}</button>
+              <span class="stage-feed-msg">${escapeHtml(i.message)}</span>
               <span class="badge-pill ${i.ok ? 'ok' : 'err'}">${i.ok ? 'OK' : 'Falha'}</span>
             </div>`).join('');
-          stageFeedMeta.textContent = `${okTotal} OK · ${errTotal} falha(s)`;
-          stageFeedList.innerHTML = top3.map((i) => `
-            <div class="stage-feed-item">
-              <div class="stage-feed-top">
-                <span class="stage-feed-phone">${escapeHtml(i.phone)}</span>
-                <span class="badge-pill ${i.ok ? 'ok' : 'err'}">${i.ok ? 'OK' : 'Falha'}</span>
-              </div>
-              <div class="stage-feed-msg">${escapeHtml(i.message)}</div>
-            </div>`).join('');
+          stageFeedList.querySelectorAll('[data-stage-pick]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              $('phone').value = btn.dataset.stagePick;
+              $('phone').dispatchEvent(new Event('input'));
+              switchTab('disparo');
+              $('message').focus();
+              showToast('Número carregado no disparo direto.');
+            });
+          });
         }
 
         const filtered = allLogs.filter((i) => {
