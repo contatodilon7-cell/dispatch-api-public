@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=9" />
+  <link rel="stylesheet" href="/hybrid.css?v=1" />
 </head>
 <body>
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -269,34 +270,136 @@
           <div class="section-head">
             <div class="section-title-wrap">
               <span class="sec-ico" data-sym="fila" aria-hidden="true"></span>
-              <h2>Fila automática</h2>
+              <h2>Fila híbrida</h2>
             </div>
             <span class="section-meta" id="etaLabel">Intervalo mínimo 60s</span>
           </div>
 
           <div class="field">
             <div class="field-row">
-              <label for="phones">Lista de destinos (um por linha)</label>
+              <label for="phones">Lista de clientes (1 por linha)</label>
               <span class="field-meta" id="listCount">0 destinos</span>
             </div>
-            <textarea id="phones" class="mono" style="min-height:118px" placeholder="5511988887777&#10;5521977776666"></textarea>
-            <div style="display:flex;justify-content:flex-end;margin-top:6px;">
+            <textarea id="phones" class="mono" style="min-height:112px" placeholder="5511999999999;João;aniversário;cliente VIP&#10;5521988887777;Maria;renovação;vence dia 15"></textarea>
+            <div class="list-toolbar">
+              <div class="list-toolbar-left">
+                <label class="link-btn file-link-btn" title="Importar lista .csv ou .txt">
+                  <input id="csvFileUpload" type="file" accept=".csv,.txt,text/csv,text/plain" />
+                  Importar .CSV/.TXT
+                </label>
+                <button id="btnLoadSample" class="link-btn" type="button" title="Preencher modelo de exemplo">Exemplo</button>
+              </div>
               <button id="btnDedup" class="link-btn" type="button">Remover duplicados</button>
             </div>
+            <p class="helper">Aceita só números ou colunas: <code class="inline-code">número;nome;ocasião;obs</code> (ou CSV com cabeçalho próprio).</p>
           </div>
 
           <div class="field">
             <div class="field-row">
-              <label for="campMessage">Texto da fila</label>
-              <span class="field-meta">Opcional se já preencheu no Disparo</span>
+              <label for="campMessage">Texto-base (variáveis + spintax)</label>
+              <span class="field-meta">Opcional se preencheu no Disparo</span>
             </div>
-            <textarea id="campMessage" placeholder="Se ficar vazio, usa a mensagem escrita na aba Disparo."></textarea>
+            <div id="varChipsBar" class="var-chips" aria-label="Inserir variável ou variação">
+              <button class="var-chip" type="button" data-insert-var="{{primeiro_nome}}">+ primeiro_nome</button>
+              <button class="var-chip" type="button" data-insert-var="{{nome}}">+ nome</button>
+              <button class="var-chip" type="button" data-insert-var="{{ocasiao}}">+ ocasião</button>
+              <button class="var-chip" type="button" data-insert-var="{{obs}}">+ obs</button>
+              <button class="var-chip" type="button" data-insert-var="{{saudacao}}">+ saudação</button>
+              <button class="var-chip is-spin" type="button" data-insert-var="{Oi|Olá|Salve}">+ {Oi|Olá|Salve}</button>
+            </div>
+            <textarea id="campMessage" placeholder="{Oi|Olá|Salve} {{primeiro_nome}}, {{saudacao}}! Passando pra falar sobre {{ocasiao}}."></textarea>
           </div>
 
-          <div class="grid-2">
+          <div class="hybrid-ai-box">
+            <div class="hybrid-ai-head">
+              <label class="toggle-wrap" for="aiEnabledToggle">
+                <input id="aiEnabledToggle" type="checkbox" />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Reescrever com IA</span>
+              </label>
+              <div class="hybrid-ai-right">
+                <span id="aiStatusBadge" class="ai-pill warn">sem chave</span>
+                <button id="btnToggleAiConfig" class="link-btn" type="button" aria-expanded="false" aria-controls="aiConfigPanel">Configurar IA</button>
+              </div>
+            </div>
+
+            <div id="aiOptionsBox" class="hybrid-ai-body" style="display:none">
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="aiTone">Tom da mensagem</label>
+                  <select id="aiTone">
+                    <option value="natural" selected>Natural / Humano</option>
+                    <option value="comercial">Direto / Comercial</option>
+                    <option value="amigavel">Amigável / Próximo</option>
+                    <option value="formal">Formal / Executivo</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="aiCreativity">Nível de variação</label>
+                  <select id="aiCreativity">
+                    <option value="baixa">Conservadora (fiel ao base)</option>
+                    <option value="media" selected>Equilibrada (recomendada)</option>
+                    <option value="alta">Criativa (bem única)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field" style="margin-bottom:4px">
+                <label for="aiInstruction">Instrução extra pra IA (opcional)</label>
+                <input id="aiInstruction" type="text" maxlength="400" placeholder="Ex.: texto curto até 3 linhas, direto, sem exagerar em emoji" />
+              </div>
+              <p class="helper">Preserva valores, datas e links do texto-base. Se a IA falhar, envia o texto com variáveis automaticamente.</p>
+            </div>
+
+            <div id="aiConfigPanel" class="ai-config-panel" style="display:none">
+              <div class="ai-config-head">
+                <span>Chave de IA na VPS (opcional)</span>
+                <span id="aiConfigSource" class="field-meta">não configurada</span>
+              </div>
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="aiProvider">Provedor</label>
+                  <select id="aiProvider">
+                    <option value="openai">OpenAI</option>
+                    <option value="gemini">Google Gemini</option>
+                    <option value="groq">Groq (Ultra rápido)</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="custom">Custom (OpenAI-compat)</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="aiModel">Modelo</label>
+                  <input id="aiModel" class="mono" type="text" list="aiModelHints" placeholder="gpt-4o-mini" />
+                  <datalist id="aiModelHints"></datalist>
+                </div>
+              </div>
+              <div id="aiBaseUrlField" class="field" style="display:none;margin-bottom:8px">
+                <label for="aiBaseUrl">Endpoint URL (chat/completions)</label>
+                <input id="aiBaseUrl" class="mono" type="url" placeholder="https://api.exemplo.com/v1/chat/completions" />
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <div class="field-row">
+                  <label for="aiApiKey">API Key do provedor</label>
+                  <span id="aiKeyHint" class="field-meta">salva só na VPS</span>
+                </div>
+                <input id="aiApiKey" class="mono" type="password" placeholder="Cole sua chave (OpenAI, Gemini, Groq...)" autocomplete="off" />
+              </div>
+              <div class="btn-row" style="margin-top:8px">
+                <button id="btnSaveAiCfg" class="btn btn-primary btn-sm" type="button">Salvar na VPS</button>
+                <button id="btnTestAi" class="btn btn-secondary btn-sm" type="button">Testar IA</button>
+                <button id="btnDeleteAiCfg" class="btn btn-danger btn-sm" type="button" style="display:none">Remover chave</button>
+              </div>
+              <div id="aiCfgStatus" class="inline-status" style="margin-top:8px"></div>
+            </div>
+          </div>
+
+          <div class="grid-3">
             <div class="field">
-              <label for="interval">Intervalo</label>
+              <label for="interval">Pausa mín.</label>
               <input id="interval" class="mono" type="number" min="60" value="60" />
+            </div>
+            <div class="field">
+              <label for="intervalMax">Pausa máx.</label>
+              <input id="intervalMax" class="mono" type="number" min="60" value="85" placeholder="Opcional" />
             </div>
             <div class="field">
               <label for="unit">Unidade</label>
@@ -307,12 +410,28 @@
             </div>
           </div>
 
-          <p class="helper">O servidor bloqueia intervalos abaixo de 60 segundos para reduzir risco de bloqueio do chip.</p>
+          <p class="helper">Pausa aleatória entre mín. e máx. reduz padrão robótico (mínimo travado no servidor: 60s).</p>
 
           <div class="btn-row">
+            <button id="btnPreview" class="btn btn-secondary" type="button">Gerar prévia</button>
             <button id="btnStart" class="btn btn-primary" type="button">Iniciar fila</button>
             <button id="btnStop" class="btn btn-danger" type="button">Parar fila</button>
             <button id="btnRefresh" class="btn btn-secondary" type="button">Atualizar</button>
+          </div>
+
+          <div id="previewPanel" class="preview-panel" style="display:none">
+            <div class="preview-head">
+              <div class="preview-title-wrap">
+                <strong id="previewTitle">Prévia (0)</strong>
+                <span id="previewMeta" class="field-meta"></span>
+              </div>
+              <div class="preview-actions">
+                <button id="btnRerollPreview" class="link-btn" type="button">Re-sortear</button>
+                <button id="btnClearPreview" class="link-btn is-danger" type="button">Fechar</button>
+              </div>
+            </div>
+            <div id="previewNotice" class="preview-notice" style="display:none"></div>
+            <div id="previewList" class="preview-list"></div>
           </div>
 
           <div class="progress-box">
@@ -427,6 +546,10 @@
               <div class="code-line">
                 <span id="apiUrlCamp">POST /v1/campaign/start</span>
                 <button class="link-btn" type="button" data-copy-target="apiUrlCamp">Copiar</button>
+              </div>
+              <div class="code-line">
+                <span id="apiUrlPreview">POST /v1/campaign/preview</span>
+                <button class="link-btn" type="button" data-copy-target="apiUrlPreview">Copiar</button>
               </div>
               <div class="code-line">
                 <span id="apiUrlHealth">GET /health</span>
@@ -680,6 +803,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=9" defer></script>
+  <script src="/app.js?v=10" defer></script>
 </body>
 </html>
