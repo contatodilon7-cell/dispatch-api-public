@@ -35,6 +35,10 @@ function appendLog(entry) {
   fs.appendFileSync(LOG_FILE, JSON.stringify(entry) + '\n', 'utf8');
 }
 
+function clearLogs() {
+  fs.writeFileSync(LOG_FILE, '', 'utf8');
+}
+
 function recentLogs(limit = 50) {
   if (!fs.existsSync(LOG_FILE)) return [];
   const lines = fs.readFileSync(LOG_FILE, 'utf8').split(/\n+/).filter(Boolean);
@@ -420,6 +424,24 @@ app.post('/v1/whatsapp/logout', auth, async (_req, res) => {
 app.get('/v1/logs', auth, (req, res) => {
   const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 80));
   res.json({ ok: true, items: recentLogs(limit) });
+});
+
+app.delete('/v1/logs', auth, (_req, res) => {
+  try {
+    clearLogs();
+    return res.json({ ok: true, cleared: true });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/logs/clear', auth, (_req, res) => {
+  try {
+    clearLogs();
+    return res.json({ ok: true, cleared: true });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
 });
 
 app.get('/v1/campaign', auth, (_req, res) => {
