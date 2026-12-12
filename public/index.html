@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=9" />
-  <link rel="stylesheet" href="/hybrid.css?v=7" />
+  <link rel="stylesheet" href="/styles.css?v=10" />
+  <link rel="stylesheet" href="/hybrid.css?v=8" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -409,6 +409,27 @@
     </section>
 
     <section id="consoleMain" class="console-pane" aria-label="Console de disparo">
+      <div id="consoleResizeRail" class="console-resize-rail" role="separator" aria-orientation="vertical" aria-label="Redimensionar largura do console (arraste ou dê duplo clique)" tabindex="0">
+        <div class="console-resize-line" aria-hidden="true"></div>
+        <div id="consoleResizePill" class="console-resize-pill">
+          <button id="btnConsoleExpand" class="console-resize-btn" type="button" title="Esticar painel para o lado (clique ou duplo clique na borda)" aria-label="Esticar ou recolher console" aria-pressed="false">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10.5 3.5L6 8l4.5 4.5"/>
+              <path d="M6.5 3.5L2 8l4.5 4.5"/>
+            </svg>
+          </button>
+          <span class="console-resize-grip" title="Arraste para esticar o painel" aria-hidden="true"><i></i><i></i><i></i></span>
+          <button id="btnConsoleAutoHover" class="console-resize-btn is-auto" type="button" title="Auto-esticar ao passar o mouse no console" aria-label="Ativar ou desativar auto-esticar ao passar o mouse" aria-pressed="false">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 8h11"/>
+              <path d="M5.5 5L2.5 8l3 3"/>
+              <path d="M10.5 5l3 3-3 3"/>
+            </svg>
+          </button>
+          <span id="consoleResizeReadout" class="console-resize-readout" aria-live="polite">540px</span>
+        </div>
+      </div>
+
       <div class="wide-telemetry" aria-hidden="true">
         <div class="metric">
           <div class="metric-label">Sessão WhatsApp</div>
@@ -1610,6 +1631,23 @@
             Console Amplo
           </button>
         </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <span>Largura do console</span>
+            <span class="slider-val-group">
+              <span class="slider-val" id="valConsoleWidth">Auto</span>
+              <button id="btnResetConsoleWidth" class="link-btn" type="button" style="font-size:0.7rem">Padrão</button>
+            </span>
+          </div>
+          <input id="rngConsoleWidth" type="range" min="420" max="1120" step="10" value="540" />
+        </div>
+
+        <label class="toggle-wrap console-auto-toggle" for="chkConsoleAutoHover">
+          <input id="chkConsoleAutoHover" type="checkbox" />
+          <span class="toggle-track" aria-hidden="true"><i></i></span>
+          <span class="toggle-label">Auto-esticar ao passar o mouse</span>
+        </label>
       </div>
 
       <div class="drawer-group">
@@ -1665,7 +1703,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=13" defer></script>
+  <script src="/app.js?v=14" defer></script>
   <script src="/workspace.js?v=2" defer></script>
 </body>
 </html>

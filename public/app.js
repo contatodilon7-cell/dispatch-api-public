@@ -157,6 +157,8 @@
     mottoStyle: 'flag-tricolor',
     stageOverlay: 'checker',
     flagBar: 'brasil',
+    consoleWidth: 0,
+    consoleAutoHover: false,
     updatedAt: 0,
   };
 
@@ -372,7 +374,129 @@
     if (!LOGO_PRESETS.some((p) => p.id === merged.logoPreset)) merged.logoPreset = DEFAULT_THEME.logoPreset;
     if (!SYMBOL_PACKS[merged.symbolPack]) merged.symbolPack = DEFAULT_THEME.symbolPack;
     if (!['tatico', 'cyber', 'imperial', 'brutal'].includes(merged.fontPack)) merged.fontPack = DEFAULT_THEME.fontPack;
+    const cw = Number(merged.consoleWidth || 0);
+    merged.consoleWidth = Number.isFinite(cw) && cw >= 420 ? Math.min(1320, Math.round(cw)) : 0;
+    merged.consoleAutoHover = Boolean(merged.consoleAutoHover);
     return merged;
+  }
+
+  let consoleHoverExpanded = false;
+  let consoleResizing = false;
+  let consoleAnimTimer = null;
+
+  function getConsoleBounds() {
+    const vw = window.innerWidth || 1440;
+    const isFull = document.documentElement.getAttribute('data-layout') === 'full';
+    const minW = 420;
+    const maxW = Math.max(540, Math.min(vw - 76, 1320));
+    const defaultW = isFull
+      ? Math.round(Math.min(520, Math.max(420, vw * 0.38)))
+      : Math.round(Math.min(540, Math.max(430, vw * 0.41)));
+    const expandedW = Math.min(maxW, Math.max(760, Math.round(vw * 0.68)));
+    return { vw, minW, maxW, defaultW, expandedW, marginRight: isFull ? 16 : 0 };
+  }
+
+  function isConsoleResizableActive() {
+    const layout = document.documentElement.getAttribute('data-layout');
+    return (
+      window.innerWidth > 960 &&
+      layout !== 'wide' &&
+      !document.body.classList.contains('peek-art') &&
+      !document.body.classList.contains('auth-locked') &&
+      !document.body.classList.contains('auth-loading')
+    );
+  }
+
+  function syncConsoleWidthState(explicitPx = null) {
+    const root = document.documentElement;
+    const shell = document.querySelector('.shell');
+    const bounds = getConsoleBounds();
+    const savedW = Number(themeCfg.consoleWidth || 0);
+    let targetW = explicitPx !== null ? explicitPx : savedW;
+    if (targetW > 0) targetW = Math.max(bounds.minW, Math.min(bounds.maxW, Math.round(targetW)));
+
+    if (targetW > 0 && window.innerWidth > 960 && themeCfg.layout !== 'wide') {
+      root.style.setProperty('--console-width', targetW + 'px');
+    } else {
+      root.style.removeProperty('--console-width');
+    }
+
+    const effectiveW = targetW > 0 ? targetW : bounds.defaultW;
+    const stageW = Math.max(0, bounds.vw - effectiveW - bounds.marginRight);
+    const isWide = effectiveW >= 660;
+
+    if (shell) {
+      shell.classList.toggle('is-console-wide', isWide && themeCfg.layout !== 'wide' && window.innerWidth > 960);
+      shell.classList.toggle('is-stage-compact', stageW < 470 && themeCfg.layout !== 'wide' && window.innerWidth > 960);
+      shell.classList.toggle('is-stage-tight', stageW < 285 && themeCfg.layout !== 'wide' && window.innerWidth > 960);
+    }
+
+    const btnExp = $('btnConsoleExpand');
+    if (btnExp) {
+      btnExp.setAttribute('aria-pressed', String(isWide));
+      btnExp.title = isWide
+        ? 'Recolher painel para largura padrão (clique ou duplo clique na borda)'
+        : 'Esticar painel para o lado (clique ou duplo clique na borda)';
+    }
+
+    const btnAuto = $('btnConsoleAutoHover');
+    const pill = $('consoleResizePill');
+    if (btnAuto) btnAuto.setAttribute('aria-pressed', String(Boolean(themeCfg.consoleAutoHover)));
+    if (pill) pill.classList.toggle('has-auto-hover', Boolean(themeCfg.consoleAutoHover));
+
+    const rngW = $('rngConsoleWidth');
+    const valW = $('valConsoleWidth');
+    if (rngW) {
+      rngW.max = String(Math.max(760, bounds.maxW));
+      rngW.value = String(Math.min(Number(rngW.max), Math.max(bounds.minW, effectiveW)));
+    }
+    if (valW) {
+      valW.textContent = savedW > 0 ? `${Math.min(bounds.maxW, savedW)}px` : `Auto (${bounds.defaultW}px)`;
+    }
+    const chkAuto = $('chkConsoleAutoHover');
+    if (chkAuto) chkAuto.checked = Boolean(themeCfg.consoleAutoHover);
+
+    const readout = $('consoleResizeReadout');
+    if (readout) {
+      const pct = Math.round((effectiveW / Math.max(1, bounds.vw)) * 100);
+      readout.textContent = `${effectiveW}px · ${pct}%`;
+    }
+  }
+
+  function animateConsoleWidth(targetPx, commitSaved = false) {
+    const root = document.documentElement;
+    const shell = document.querySelector('.shell');
+    const pane = $('consoleMain');
+    const bounds = getConsoleBounds();
+    if (!shell || !pane || !isConsoleResizableActive()) {
+      if (commitSaved) applyTheme({ ...themeCfg, consoleWidth: targetPx > 0 ? targetPx : 0 });
+      return;
+    }
+
+    const startPx = Math.round(pane.getBoundingClientRect().width) || bounds.defaultW;
+    const endPx = targetPx > 0 ? Math.max(bounds.minW, Math.min(bounds.maxW, Math.round(targetPx))) : bounds.defaultW;
+
+    clearTimeout(consoleAnimTimer);
+    shell.classList.remove('is-console-animating');
+    root.style.setProperty('--console-width', startPx + 'px');
+    void shell.offsetWidth;
+    shell.classList.add('is-console-animating');
+    root.style.setProperty('--console-width', endPx + 'px');
+
+    if (commitSaved) {
+      themeCfg = sanitizeTheme({ ...themeCfg, consoleWidth: targetPx > 0 ? endPx : 0 });
+      themeCfg.updatedAt = Date.now();
+      try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+    }
+    syncConsoleWidthState(targetPx > 0 ? endPx : endPx);
+
+    consoleAnimTimer = setTimeout(() => {
+      shell.classList.remove('is-console-animating');
+      if (targetPx <= 0 && !consoleHoverExpanded) {
+        root.style.removeProperty('--console-width');
+      }
+      syncConsoleWidthState(consoleHoverExpanded ? endPx : null);
+    }, 280);
   }
 
   function applyTheme(cfg, persistLocal = true) {
@@ -509,6 +633,9 @@
       b.setAttribute('aria-pressed', String(Number(b.dataset.radiusOpt) === Number(themeCfg.radius)));
     });
 
+    consoleHoverExpanded = false;
+    syncConsoleWidthState();
+
     if (persistLocal) {
       themeCfg.updatedAt = Date.now();
       try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
@@ -590,7 +717,232 @@
     const next = !document.body.classList.contains('peek-art');
     document.body.classList.toggle('peek-art', next);
     $('btnPeekArt').setAttribute('aria-pressed', String(next));
+    syncConsoleWidthState();
   });
+
+  // ===== Console Edge Stretch / Hover Resize Controller =====
+  (() => {
+    const pane = $('consoleMain');
+    const rail = $('consoleResizeRail');
+    const pill = $('consoleResizePill');
+    const btnExpand = $('btnConsoleExpand');
+    const btnAutoHover = $('btnConsoleAutoHover');
+    const stagePane = document.querySelector('.stage-pane');
+    if (!pane || !rail) return;
+
+    let rafId = 0;
+    let pendingW = 0;
+    let enterTimer = null;
+    let leaveTimer = null;
+    let edgeYLocked = false;
+
+    function updatePillY(clientY) {
+      if (!pill || consoleResizing) return;
+      const rect = pane.getBoundingClientRect();
+      if (!rect.height) return;
+      const relY = Math.max(76, Math.min(rect.height - 76, clientY - rect.top));
+      pill.style.setProperty('--rail-y', Math.round(relY) + 'px');
+    }
+
+    // Show handle smoothly when cursor nears left edge of console
+    pane.addEventListener('mousemove', (e) => {
+      if (!isConsoleResizableActive() || consoleResizing) return;
+      const rect = pane.getBoundingClientRect();
+      const distLeft = e.clientX - rect.left;
+      const near = distLeft >= -14 && distLeft <= 34;
+      if (near) {
+        if (!pane.classList.contains('is-edge-near') && !edgeYLocked) {
+          updatePillY(e.clientY);
+          edgeYLocked = true;
+        }
+        pane.classList.add('is-edge-near');
+      } else if (!rail.matches(':hover')) {
+        pane.classList.remove('is-edge-near');
+        edgeYLocked = false;
+      }
+    });
+
+    pane.addEventListener('mouseleave', () => {
+      if (!consoleResizing) {
+        pane.classList.remove('is-edge-near');
+        edgeYLocked = false;
+      }
+    });
+
+    rail.addEventListener('mouseenter', (e) => {
+      if (!isConsoleResizableActive() || consoleResizing) return;
+      if (!pill || !pill.contains(e.target)) {
+        updatePillY(e.clientY);
+      }
+    });
+
+    // Drag left/right anywhere on the rail (except the pill buttons)
+    rail.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !isConsoleResizableActive()) return;
+      if (e.target.closest('.console-resize-btn')) return;
+
+      e.preventDefault();
+      clearTimeout(enterTimer);
+      clearTimeout(leaveTimer);
+      clearTimeout(consoleAnimTimer);
+      consoleResizing = true;
+      consoleHoverExpanded = false;
+
+      const shell = document.querySelector('.shell');
+      if (shell) shell.classList.remove('is-console-animating');
+      document.body.classList.add('is-console-resizing');
+      rail.setPointerCapture(e.pointerId);
+
+      const bounds = getConsoleBounds();
+      pendingW = Math.round(pane.getBoundingClientRect().width) || bounds.defaultW;
+      syncConsoleWidthState(pendingW);
+
+      const onMove = (ev) => {
+        const b = getConsoleBounds();
+        pendingW = Math.max(b.minW, Math.min(b.maxW, Math.round(b.vw - ev.clientX - b.marginRight)));
+        if (!rafId) {
+          rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            syncConsoleWidthState(pendingW);
+          });
+        }
+      };
+
+      const finish = () => {
+        rail.removeEventListener('pointermove', onMove);
+        rail.removeEventListener('pointerup', finish);
+        rail.removeEventListener('pointercancel', finish);
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        consoleResizing = false;
+        document.body.classList.remove('is-console-resizing');
+        const b = getConsoleBounds();
+        const committed = Math.abs(pendingW - b.defaultW) <= 14 ? 0 : pendingW;
+        themeCfg = sanitizeTheme({ ...themeCfg, consoleWidth: committed });
+        themeCfg.updatedAt = Date.now();
+        try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+        syncConsoleWidthState();
+      };
+
+      rail.addEventListener('pointermove', onMove);
+      rail.addEventListener('pointerup', finish);
+      rail.addEventListener('pointercancel', finish);
+    });
+
+    function toggleExpandWidth() {
+      if (!isConsoleResizableActive()) return;
+      clearTimeout(enterTimer);
+      clearTimeout(leaveTimer);
+      consoleHoverExpanded = false;
+      const bounds = getConsoleBounds();
+      const curW = Math.round(pane.getBoundingClientRect().width) || bounds.defaultW;
+      if (curW >= 660) {
+        animateConsoleWidth(0, true);
+      } else {
+        animateConsoleWidth(bounds.expandedW, true);
+      }
+    }
+
+    rail.addEventListener('dblclick', (e) => {
+      if (e.target.closest('.console-resize-btn')) return;
+      toggleExpandWidth();
+    });
+
+    if (btnExpand) {
+      btnExpand.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleExpandWidth();
+      });
+    }
+
+    function setAutoHoverMode(enabled, notify = true) {
+      clearTimeout(enterTimer);
+      clearTimeout(leaveTimer);
+      consoleHoverExpanded = false;
+      applyTheme({ ...themeCfg, consoleAutoHover: Boolean(enabled) }, true);
+      if (notify) {
+        showToast(
+          enabled
+            ? 'Auto-esticar ao passar o mouse ativado.'
+            : 'Auto-esticar ao passar o mouse desativado.',
+          enabled ? 'ok' : ''
+        );
+      }
+    }
+
+    if (btnAutoHover) {
+      btnAutoHover.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setAutoHoverMode(!themeCfg.consoleAutoHover, true);
+      });
+    }
+
+    // Optional Auto-Hover Stretch: expand when hovering console, restore when returning to stage
+    pane.addEventListener('mouseenter', () => {
+      if (!themeCfg.consoleAutoHover || !isConsoleResizableActive() || consoleResizing) return;
+      clearTimeout(leaveTimer);
+      const bounds = getConsoleBounds();
+      const baseW = themeCfg.consoleWidth > 0 ? themeCfg.consoleWidth : bounds.defaultW;
+      const targetW = Math.min(bounds.maxW, Math.max(bounds.expandedW, baseW + 200));
+      if (baseW >= targetW - 24) return;
+      clearTimeout(enterTimer);
+      enterTimer = setTimeout(() => {
+        if (!themeCfg.consoleAutoHover || consoleResizing || !isConsoleResizableActive()) return;
+        consoleHoverExpanded = true;
+        animateConsoleWidth(targetW, false);
+      }, 110);
+    });
+
+    if (stagePane) {
+      stagePane.addEventListener('mouseenter', () => {
+        if (!consoleHoverExpanded || consoleResizing) return;
+        clearTimeout(enterTimer);
+        clearTimeout(leaveTimer);
+        leaveTimer = setTimeout(() => {
+          if (!consoleHoverExpanded || consoleResizing) return;
+          consoleHoverExpanded = false;
+          animateConsoleWidth(themeCfg.consoleWidth || 0, false);
+        }, 180);
+      });
+    }
+
+    // Keyboard resize support
+    rail.addEventListener('keydown', (e) => {
+      if (!isConsoleResizableActive()) return;
+      const bounds = getConsoleBounds();
+      const curW = Math.round(pane.getBoundingClientRect().width) || bounds.defaultW;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        animateConsoleWidth(Math.min(bounds.maxW, curW + 40), true);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        animateConsoleWidth(Math.max(bounds.minW, curW - 40), true);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleExpandWidth();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        animateConsoleWidth(0, true);
+      }
+    });
+
+    // Customizer drawer width slider, reset, and auto-hover checkbox
+    $('rngConsoleWidth')?.addEventListener('input', (e) => {
+      consoleHoverExpanded = false;
+      applyTheme({ ...themeCfg, consoleWidth: Number(e.target.value) }, true);
+    });
+    $('btnResetConsoleWidth')?.addEventListener('click', () => {
+      consoleHoverExpanded = false;
+      animateConsoleWidth(0, true);
+      showToast('Largura do console restaurada.', 'ok');
+    });
+    $('chkConsoleAutoHover')?.addEventListener('change', (e) => {
+      setAutoHoverMode(e.target.checked, false);
+    });
+
+    window.addEventListener('resize', () => {
+      if (!consoleResizing) syncConsoleWidthState();
+    });
+  })();
 
   function openDrawer() {
     $('drawerScrim').classList.add('open');

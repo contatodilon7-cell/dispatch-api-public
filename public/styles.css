@@ -558,7 +558,7 @@ html[data-motto-style="mono"] .brand-motto .motto-b {
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(430px, 41vw, 540px);
+  grid-template-columns: minmax(0, 1fr) var(--console-width, clamp(430px, 41vw, 540px));
 }
 
 body.peek-art .console-pane { display: none; }
@@ -572,7 +572,7 @@ html[data-layout="full"] body.peek-art .shell { grid-template-columns: 1fr; }
 body.peek-art .stage-pane { width: 100%; }
 
 html[data-layout="full"] .shell {
-  grid-template-columns: minmax(0, 1fr) clamp(420px, 38vw, 520px);
+  grid-template-columns: minmax(0, 1fr) var(--console-width, clamp(420px, 38vw, 520px));
   background: transparent;
 }
 html[data-layout="full"] .stage-pane { background: transparent; }

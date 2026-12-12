@@ -1614,6 +1614,8 @@ html[data-layout="wide"] #view-seguranca.is-admin-hidden { display: none !import
   font-family: var(--font-mono);
   font-size: 0.69rem;
   color: var(--ink-2);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .sec-ev-path {
   font-family: var(--font-mono);
@@ -1690,4 +1692,280 @@ html[data-layout="wide"] #view-seguranca.is-admin-hidden { display: none !import
   border-radius: 4px;
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.025);
+}
+
+/* ===== Resizable Console Edge (Hover Stretch + Drag + Quick Expand) ===== */
+.shell.is-console-animating {
+  transition: grid-template-columns 260ms var(--ease-drawer);
+}
+body.is-console-resizing {
+  cursor: ew-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+body.is-console-resizing * {
+  cursor: ew-resize !important;
+}
+
+.console-resize-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -10px;
+  width: 20px;
+  z-index: 35;
+  cursor: ew-resize;
+  touch-action: none;
+  outline: none;
+}
+html[data-layout="wide"] .console-resize-rail,
+body.peek-art .console-resize-rail,
+body.auth-locked .console-resize-rail,
+body.auth-loading .console-resize-rail {
+  display: none !important;
+}
+@media (max-width: 960px) {
+  .console-resize-rail { display: none !important; }
+}
+
+.console-resize-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 9px;
+  width: 2px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    rgba(var(--accent-rgb), 0.72) 14%,
+    var(--accent) 50%,
+    rgba(var(--accent-rgb), 0.72) 86%,
+    transparent 100%
+  );
+  box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.55);
+  opacity: 0;
+  transform: scaleX(0.5);
+  transition: opacity 170ms var(--ease-out), transform 170ms var(--ease-out);
+  pointer-events: none;
+}
+html[data-layout="full"] .console-resize-line {
+  top: 10px;
+  bottom: 10px;
+}
+
+.console-resize-pill {
+  position: absolute;
+  left: 10px;
+  top: var(--rail-y, 46%);
+  transform: translate(-50%, -50%) scale(0.92);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 3px;
+  width: 28px;
+  border-radius: 999px;
+  background: rgba(7, 11, 9, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  opacity: 0.34;
+  transition:
+    opacity 170ms var(--ease-out),
+    transform 170ms var(--ease-out),
+    border-color 170ms ease,
+    box-shadow 170ms ease,
+    background-color 170ms ease;
+}
+
+.console-resize-btn {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  max-height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transition:
+    opacity 150ms ease,
+    max-height 180ms var(--ease-out),
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 160ms var(--ease-out);
+}
+.console-resize-btn svg {
+  display: block;
+  transition: transform 200ms var(--ease-out);
+}
+.console-resize-btn[aria-pressed="true"] {
+  color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.16);
+}
+#btnConsoleExpand[aria-pressed="true"] svg {
+  transform: rotate(180deg);
+}
+.console-resize-btn:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.10);
+}
+.console-resize-btn[aria-pressed="true"]:hover {
+  color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.24);
+}
+
+.console-resize-grip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 18px;
+  height: 22px;
+  cursor: ew-resize;
+  flex-shrink: 0;
+}
+.console-resize-grip i {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.42);
+  transition: background-color 150ms ease, width 150ms ease, border-radius 150ms ease;
+}
+
+/* Hover / edge-proximity / keyboard focus / active drag reveal */
+.console-resize-rail:hover .console-resize-line,
+.console-resize-rail:focus-visible .console-resize-line,
+.console-pane.is-edge-near .console-resize-line,
+body.is-console-resizing .console-resize-line {
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+.console-resize-rail:hover .console-resize-pill,
+.console-resize-rail:focus-visible .console-resize-pill,
+.console-pane.is-edge-near .console-resize-pill,
+body.is-console-resizing .console-resize-pill {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  border-color: rgba(var(--accent-rgb), 0.56);
+  background: rgba(7, 12, 9, 0.97);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.8),
+    0 0 18px rgba(var(--accent-rgb), 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.console-resize-rail:hover .console-resize-btn,
+.console-resize-rail:focus-visible .console-resize-btn,
+.console-pane.is-edge-near .console-resize-btn {
+  opacity: 1;
+  max-height: 22px;
+  pointer-events: auto;
+}
+
+.console-resize-rail:hover .console-resize-grip i,
+.console-resize-rail:focus-visible .console-resize-grip i,
+.console-pane.is-edge-near .console-resize-grip i,
+body.is-console-resizing .console-resize-grip i {
+  background: var(--accent);
+  width: 10px;
+  height: 2px;
+  border-radius: 99px;
+}
+
+/* Subtle active dot indicator when auto-hover stretch mode is ON even at rest */
+.console-resize-pill.has-auto-hover {
+  border-color: rgba(var(--accent-rgb), 0.42);
+  opacity: 0.56;
+}
+.console-resize-pill.has-auto-hover .console-resize-grip i {
+  background: rgba(var(--accent-rgb), 0.85);
+}
+
+.console-resize-readout {
+  position: absolute;
+  left: calc(100% + 9px);
+  top: 50%;
+  transform: translateY(-50%) translateX(-4px);
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(var(--accent-rgb), 0.48);
+  background: rgba(5, 9, 7, 0.96);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.72);
+  transition: opacity 120ms ease, transform 120ms var(--ease-out);
+}
+body.is-console-resizing .console-resize-readout {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}
+
+/* Customizer controls for console width & hover stretch */
+.slider-val-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.console-auto-toggle {
+  margin-top: 12px;
+  padding: 9px 10px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.28);
+}
+
+/* Inner comfort adjustments when console is stretched wide */
+.shell.is-console-wide .console-body {
+  padding: 22px 24px 32px;
+}
+.shell.is-console-wide .tab-bar {
+  padding: 0 12px;
+  gap: 3px;
+}
+.shell.is-console-wide .tab-btn {
+  font-size: 0.73rem;
+  padding: 0 9px;
+  letter-spacing: 0.04em;
+}
+.shell.is-console-wide .td-msg {
+  max-width: none;
+}
+
+/* Graceful left-stage adaptation as console stretches across */
+.shell.is-stage-compact .telemetry-dock {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.shell.is-stage-compact .metric {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.shell.is-stage-compact .metric:nth-child(2n) { border-right: 0; }
+.shell.is-stage-compact .metric:nth-last-child(-n+2) { border-bottom: 0; }
+.shell.is-stage-tight .stage-checker {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+.shell.is-stage-tight .stage-bottom-stack {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
 }
