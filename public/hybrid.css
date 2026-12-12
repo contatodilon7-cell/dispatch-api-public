@@ -2350,6 +2350,31 @@ input[type="datetime-local"]:focus {
   flex: 1 1 180px;
   min-width: 0;
 }
+.voice-active-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(var(--accent-rgb), 0.34);
+  background: rgba(var(--accent-rgb), 0.07);
+  font-size: 0.74rem;
+  color: var(--ink-1);
+}
+.voice-active-banner.is-preset {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+}
+.voice-active-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
 
 /* Live Microphone Voice Capture Monitor (VU + 28-bar spectrum + voice status) */
 .mic-device-select {

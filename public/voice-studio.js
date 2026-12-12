@@ -142,9 +142,11 @@
     if (badge) {
       const modeMap = {
         auto_opensource: 'OPEN-SOURCE · GRÁTIS',
+        xtts_free: 'XTTS-V2 · SEM COTA',
         chatterbox_hf: 'CHATTERBOX ZEROGPU',
-        edge_neural: 'NEURAL GRÁTIS',
-        self_hosted: 'SERVIDOR PRÓPRIO',
+        edge_neural: 'CATÁLOGO GRÁTIS',
+        self_hosted: 'COLAB GPU / PRÓPRIO',
+        fish_audio: 'FISH AUDIO S1',
         elevenlabs: 'ELEVENLABS',
       };
       badge.textContent = modeMap[voiceState.engine?.engineMode] || 'OPEN-SOURCE';
@@ -154,12 +156,72 @@
     const ffBadge = $('vsFfmpegBadge');
     if (ffBadge) {
       ffBadge.textContent = voiceState.engine?.ffmpegAvailable
-        ? 'FFMPEG DSP ATIVO (OGG/OPUS PTT)'
+        ? 'FFMPEG DSP LIMPO (OGG/OPUS)'
         : 'MODO COMPATIBILIDADE (WAV/MP3)';
       ffBadge.className = 'mini-tag ' + (voiceState.engine?.ffmpegAvailable ? 'ok' : 'warn');
     }
 
     updateVoiceSummaryBadges();
+    updateActiveVoiceBanner();
+  }
+
+  function activeCloneMotorLabel() {
+    const e = voiceState.engine || {};
+    if (e.customUrl && (e.engineMode === 'self_hosted' || e.engineMode === 'auto_opensource')) {
+      return 'Colab GPU / Servidor Próprio';
+    }
+    if (e.engineMode === 'elevenlabs' && e.hasElevenLabsKey) return 'ElevenLabs';
+    if ((e.engineMode === 'fish_audio' || (e.engineMode === 'auto_opensource' && e.hasFishAudioKey)) && e.hasFishAudioKey) {
+      return 'Fish Audio S1';
+    }
+    if (e.hasHfToken && (e.engineMode === 'chatterbox_hf' || e.engineMode === 'auto_opensource')) {
+      return 'Chatterbox HF + XTTS-v2';
+    }
+    if (e.engineMode === 'edge_neural') return 'Desligado (modo Catálogo)';
+    return 'Coqui XTTS-v2 Grátis (17 idiomas)';
+  }
+
+  function updateActiveVoiceBanner() {
+    const banner = $('vsActiveVoiceBanner');
+    const pill = $('vsActiveVoicePill');
+    const txt = $('vsActiveVoiceText');
+    const sel = $('vsVoiceSelect');
+    const langSel = $('vsLangSelect');
+    if (banner && sel) {
+      const vid = sel.value || '';
+      const isClone = vid.startsWith('clone:');
+      const prof = isClone ? (voiceState.profiles || []).find((p) => p.voiceId === vid) : null;
+      const preset = !isClone ? (voiceState.presets || []).find((v) => v.id === vid) : null;
+      banner.style.display = '';
+      banner.className = 'voice-active-banner' + (isClone ? '' : ' is-preset');
+      if (isClone && prof) {
+        if (pill) { pill.className = 'mini-tag ok'; pill.textContent = 'VOZ CLONADA ATIVA'; }
+        if (txt) {
+          const langTxt = (langSel?.value && langSel.value !== 'auto') ? langSel.options[langSel.selectedIndex]?.text : 'Mesmo idioma do texto';
+          txt.textContent = `"${prof.name}" (${prof.baseLang} · ${prof.durationSec}s) → saída: ${langTxt} · Motor: ${activeCloneMotorLabel()}`;
+        }
+      } else {
+        if (pill) { pill.className = 'mini-tag'; pill.textContent = 'VOZ PRONTA (CATÁLOGO)'; }
+        if (txt) {
+          txt.textContent = preset
+            ? `${preset.name} (${preset.tag}) · para usar sua própria voz clonada, clique ao lado.`
+            : 'Selecione uma voz clonada ou crie uma nova ao lado.';
+        }
+      }
+    }
+    const hint = $('vsLangTranslateHint');
+    if (hint && langSel) {
+      const l = langSel.value || 'auto';
+      const autoTr = Boolean($('vsAutoTranslate')?.checked);
+      if (l !== 'auto') {
+        hint.style.display = '';
+        hint.textContent = autoTr
+          ? `Ativo: escreva em Português ou qualquer idioma — o Dispatch traduz e adapta naturalmente pra ${langSel.options[langSel.selectedIndex]?.text || l} antes de gerar na voz selecionada.`
+          : `Aviso: tradução desligada — escreva o roteiro já em ${langSel.options[langSel.selectedIndex]?.text || l} ou marque acima.`;
+      } else {
+        hint.style.display = 'none';
+      }
+    }
   }
 
   function updateVoiceSummaryBadges() {
@@ -259,6 +321,7 @@
     if ($('vsCfgHfHint')) $('vsCfgHfHint').textContent = e.hasHfToken ? `ativo: ${e.hfTokenHint}` : 'opcional · grátis no huggingface.co';
     if ($('vsCfgCustomUrl')) $('vsCfgCustomUrl').value = e.customUrl || '';
     if ($('vsCfgCustomModel')) $('vsCfgCustomModel').value = e.customModel || 'chatterbox';
+    if ($('vsCfgFishHint')) $('vsCfgFishHint').textContent = e.hasFishAudioKey ? `ativa: ${e.fishAudioKeyHint}` : 'opcional';
     if ($('vsCfgElevenHint')) $('vsCfgElevenHint').textContent = e.hasElevenLabsKey ? `ativa: ${e.elevenLabsKeyHint}` : 'opcional (pago)';
     if ($('vsCfgDefaultMic')) $('vsCfgDefaultMic').value = e.defaultMicProfile || 'whatsapp_real';
     if ($('vsCfgDefaultDelivery')) $('vsCfgDefaultDelivery').value = e.defaultDeliveryMode || 'audio_plus_links';
@@ -269,6 +332,7 @@
   function toggleEngineExtraFields() {
     const mode = $('vsCfgMode')?.value || 'auto_opensource';
     if ($('vsCfgSelfHostedBox')) $('vsCfgSelfHostedBox').style.display = (mode === 'self_hosted' || mode === 'auto_opensource') ? '' : 'none';
+    if ($('vsCfgFishBox')) $('vsCfgFishBox').style.display = (mode === 'fish_audio' || mode === 'auto_opensource') ? '' : 'none';
     if ($('vsCfgElevenBox')) $('vsCfgElevenBox').style.display = mode === 'elevenlabs' ? '' : 'none';
   }
 
@@ -309,6 +373,15 @@
       populateAllVoiceSelects();
     });
   });
+
+  $('vsVoiceSelect')?.addEventListener('change', updateActiveVoiceBanner);
+  $('vsAutoTranslate')?.addEventListener('change', updateActiveVoiceBanner);
+  $('vsLangSelect')?.addEventListener('change', () => {
+    const l = $('vsLangSelect')?.value || 'auto';
+    if ($('vsAutoTranslate')) $('vsAutoTranslate').checked = l !== 'auto';
+    updateActiveVoiceBanner();
+  });
+  $('btnVsQuickGoClone')?.addEventListener('click', () => switchVoiceSubTab('voices'));
 
   // ---- Variable chips in Studio Script ----
   $('vsVarChips')?.addEventListener('click', (e) => {
@@ -374,10 +447,24 @@
     if ($('vsResultTitle')) {
       $('vsResultTitle').textContent = `${data.voiceName} · ${data.langLabel || data.lang} · ${data.seconds || 0}s`;
     }
+    const cBadge = $('vsResultCloneBadge');
+    if (cBadge) {
+      cBadge.style.display = '';
+      if (data.isFallback) {
+        cBadge.className = 'mini-tag err';
+        cBadge.textContent = '⚠ FALLBACK NEURAL (NÃO É SUA VOZ)';
+      } else if (data.cloned) {
+        cBadge.className = 'mini-tag ok';
+        cBadge.textContent = 'VOZ CLONADA REAL';
+      } else {
+        cBadge.className = 'mini-tag';
+        cBadge.textContent = 'VOZ PRONTA';
+      }
+    }
     if ($('vsResultMeta')) {
       const bits = [
         data.engineLabel || data.engine,
-        data.humanized ? 'Filtro WhatsApp OGG/Opus' : (data.ext || 'audio').toUpperCase(),
+        data.humanized ? 'DSP Limpo OGG/Opus' : (data.ext || 'audio').toUpperCase(),
         data.translated ? `Traduzido (${data.translator})` : null,
         data.cached ? 'Cache instantâneo' : `${(Number(data.latencyMs || 0) / 1000).toFixed(1)}s`,
         `${Math.max(1, Math.round((data.sizeBytes || 0) / 1024))} KB`,
@@ -412,7 +499,7 @@
       return null;
     }
     const isClone = String(payload.voiceId || '').startsWith('clone:');
-    setSt($('vsSynthStatus'), isClone ? 'Clonando voz (open-source ZeroGPU ~6-12s) + filtro WhatsApp...' : statusMsg, 'warn');
+    setSt($('vsSynthStatus'), isClone ? 'Clonando sua voz real (XTTS-v2 / Chatterbox ~5-20s) + filtro WhatsApp...' : statusMsg, 'warn');
     const btns = ['btnVsGenerate', 'btnVsSaveLib', 'btnVsSendNow'].map((id) => $(id)).filter(Boolean);
     btns.forEach((b) => { b.disabled = true; });
     try {
@@ -655,9 +742,14 @@
       voiceState.profiles = data.profiles || [];
       populateAllVoiceSelects();
       renderClonedProfilesList();
-      if ($('vsVoiceSelect') && data.profile?.voiceId) $('vsVoiceSelect').value = data.profile.voiceId;
-      setSt($('vsCloneStatus'), `Voz "${data.profile.name}" criptografada e pronta (${data.profile.durationSec}s · ${data.profile.quality})!`, 'ok');
-      toast(`Voz clonada "${data.profile.name}" salva com AES-256!`, 'ok');
+      if ($('vsVoiceSelect') && data.profile?.voiceId) {
+        voiceState.genderFilter = 'all';
+        populateAllVoiceSelects();
+        $('vsVoiceSelect').value = data.profile.voiceId;
+        updateActiveVoiceBanner();
+      }
+      setSt($('vsCloneStatus'), `Voz "${data.profile.name}" criptografada e pronta (${data.profile.durationSec}s · ${data.profile.quality})! Vá em "Gerar & Testar" ou clique em "Usar" abaixo.`, 'ok');
+      toast(`Voz clonada "${data.profile.name}" salva e selecionada no estúdio!`, 'ok');
     } catch {
       setSt($('vsCloneStatus'), 'Erro de rede ao salvar voz.', 'err');
     } finally {
@@ -672,6 +764,7 @@
       voiceState.genderFilter = 'all';
       populateAllVoiceSelects();
       if ($('vsVoiceSelect')) $('vsVoiceSelect').value = pick.dataset.vsPick;
+      updateActiveVoiceBanner();
       switchVoiceSubTab('synth');
       toast('Voz clonada carregada no estúdio!', 'ok');
       return;
@@ -706,6 +799,7 @@
       voiceState.genderFilter = 'all';
       populateAllVoiceSelects();
       if ($('vsVoiceSelect')) $('vsVoiceSelect').value = pick.dataset.vsPick;
+      updateActiveVoiceBanner();
       switchVoiceSubTab('synth');
       toast('Voz selecionada no estúdio!', 'ok');
       return;
@@ -754,6 +848,9 @@
 
   // ---- Engine Config Form ----
   $('vsCfgMode')?.addEventListener('change', toggleEngineExtraFields);
+  $('btnVsDownloadColab')?.addEventListener('click', () => {
+    window.location.href = '/v1/voices/colab-notebook';
+  });
 
   $('btnVsSaveEngineCfg')?.addEventListener('click', async () => {
     setSt($('vsEngineCfgStatus'), 'Salvando configuração do motor...', 'warn');
@@ -765,6 +862,7 @@
         customUrl: ($('vsCfgCustomUrl')?.value || '').trim(),
         customModel: ($('vsCfgCustomModel')?.value || '').trim(),
         customApiKey: ($('vsCfgCustomKey')?.value || '').trim() || undefined,
+        fishAudioKey: ($('vsCfgFishKey')?.value || '').trim() || undefined,
         elevenLabsKey: ($('vsCfgElevenKey')?.value || '').trim() || undefined,
         defaultMicProfile: $('vsCfgDefaultMic')?.value || 'whatsapp_real',
         defaultDeliveryMode: $('vsCfgDefaultDelivery')?.value || 'audio_plus_links',
@@ -775,6 +873,7 @@
       voiceState.engine = data.engine;
       if ($('vsCfgHfToken')) $('vsCfgHfToken').value = '';
       if ($('vsCfgCustomKey')) $('vsCfgCustomKey').value = '';
+      if ($('vsCfgFishKey')) $('vsCfgFishKey').value = '';
       if ($('vsCfgElevenKey')) $('vsCfgElevenKey').value = '';
       applyEngineConfigToForm();
       populateAllVoiceSelects();
@@ -784,6 +883,17 @@
       setSt($('vsEngineCfgStatus'), data.error || 'Falha ao salvar.', 'err');
     }
   });
+
+  // Auto-enable translation when user picks a specific foreign language in Direct / Queue / Webhook
+  for (const [langId, trId] of [
+    ['directVoiceLang', 'directVoiceTranslate'],
+    ['campVoiceLang', 'campVoiceTranslate'],
+    ['whVoiceLang', 'whVoiceTranslate'],
+  ]) {
+    $(langId)?.addEventListener('change', () => {
+      if ($(trId)) $(trId).checked = ($(langId)?.value || 'auto') !== 'auto';
+    });
+  }
 
   // ---- Direct Dispatch Voice Controls ----
   $('directVoiceToggle')?.addEventListener('change', () => {

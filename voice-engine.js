@@ -1,4 +1,4 @@
-// language: Node 22+ ESM | Open-Source Voice Cloning & WhatsApp PTT Humanizer Engine (Chatterbox Multilingual ZeroGPU + Edge Neural + Self-Hosted + AES-256-GCM + ffmpeg DSP)
+// language: Node 22+ ESM | Open-Source Voice Cloning & WhatsApp PTT Humanizer Engine (Chatterbox ZeroGPU + Coqui XTTS-v2 Cross-Lingual + Self-Hosted/Colab + Fish Audio + ElevenLabs + Edge Neural + AES-256-GCM + Clean ffmpeg DSP)
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -10,16 +10,16 @@ import { EdgeTTS } from '@andresaya/edge-tts';
 const execFileAsync = promisify(execFile);
 
 export const VOICE_LANGUAGES = [
-  { id: 'auto', label: 'Mesmo idioma do texto (Auto)', chatterbox: 'pt', edgeLocale: 'pt-BR', translateCode: '' },
-  { id: 'pt-BR', label: 'Português (Brasil)', chatterbox: 'pt', edgeLocale: 'pt-BR', translateCode: 'pt', regionalHint: 'português brasileiro natural de WhatsApp, informal e direto, sem parecer texto de e-mail' },
-  { id: 'es-MX', label: 'Espanhol (México)', chatterbox: 'es', edgeLocale: 'es-MX', translateCode: 'es', regionalHint: 'espanhol mexicano natural de WhatsApp (use expressões leves e naturais do México como "¿qué tal?", "me avisas", "con gusto", "pago pendiente", nunca use "vosotros" nem gírias da Espanha)' },
-  { id: 'es-ES', label: 'Espanhol (Espanha / Neutro)', chatterbox: 'es', edgeLocale: 'es-ES', translateCode: 'es', regionalHint: 'espanhol natural, claro e humano para áudio de WhatsApp' },
-  { id: 'es-LATAM', label: 'Espanhol (LATAM / Colômbia)', chatterbox: 'es', edgeLocale: 'es-CO', translateCode: 'es', regionalHint: 'espanhol latino-americano neutro, natural e humano para áudio de WhatsApp' },
-  { id: 'es-AR', label: 'Espanhol (Argentina)', chatterbox: 'es', edgeLocale: 'es-AR', translateCode: 'es', regionalHint: 'espanhol argentino natural e próximo para áudio de WhatsApp' },
-  { id: 'en-US', label: 'Inglês (Estados Unidos)', chatterbox: 'en', edgeLocale: 'en-US', translateCode: 'en', regionalHint: 'natural conversational American English for a short WhatsApp voice note' },
-  { id: 'fr-FR', label: 'Francês', chatterbox: 'fr', edgeLocale: 'fr-FR', translateCode: 'fr', regionalHint: 'français naturel et fluide pour un message vocal WhatsApp' },
-  { id: 'it-IT', label: 'Italiano', chatterbox: 'it', edgeLocale: 'it-IT', translateCode: 'it', regionalHint: 'italiano naturale e diretto per un vocale WhatsApp' },
-  { id: 'de-DE', label: 'Alemão', chatterbox: 'de', edgeLocale: 'de-DE', translateCode: 'de', regionalHint: 'natürliches, lockeres Deutsch für eine WhatsApp-Sprachnachricht' },
+  { id: 'auto', label: 'Mesmo idioma do texto (Auto)', chatterbox: 'pt', xtts: 'Portuguese', edgeLocale: 'pt-BR', translateCode: '' },
+  { id: 'pt-BR', label: 'Português (Brasil)', chatterbox: 'pt', xtts: 'Portuguese', edgeLocale: 'pt-BR', translateCode: 'pt', regionalHint: 'português brasileiro natural de WhatsApp, informal e direto, sem parecer texto de e-mail' },
+  { id: 'es-MX', label: 'Espanhol (México)', chatterbox: 'es', xtts: 'Spanish', edgeLocale: 'es-MX', translateCode: 'es', regionalHint: 'espanhol mexicano natural de WhatsApp (use expressões leves e naturais do México como "¿qué tal?", "me avisas", "con gusto", "pago pendiente", nunca use "vosotros" nem gírias da Espanha)' },
+  { id: 'es-ES', label: 'Espanhol (Espanha / Neutro)', chatterbox: 'es', xtts: 'Spanish', edgeLocale: 'es-ES', translateCode: 'es', regionalHint: 'espanhol natural, claro e humano para áudio de WhatsApp' },
+  { id: 'es-LATAM', label: 'Espanhol (LATAM / Colômbia)', chatterbox: 'es', xtts: 'Spanish', edgeLocale: 'es-CO', translateCode: 'es', regionalHint: 'espanhol latino-americano neutro, natural e humano para áudio de WhatsApp' },
+  { id: 'es-AR', label: 'Espanhol (Argentina)', chatterbox: 'es', xtts: 'Spanish', edgeLocale: 'es-AR', translateCode: 'es', regionalHint: 'espanhol argentino natural e próximo para áudio de WhatsApp' },
+  { id: 'en-US', label: 'Inglês (Estados Unidos)', chatterbox: 'en', xtts: 'English', edgeLocale: 'en-US', translateCode: 'en', regionalHint: 'natural conversational American English for a short WhatsApp voice note' },
+  { id: 'fr-FR', label: 'Francês', chatterbox: 'fr', xtts: 'French', edgeLocale: 'fr-FR', translateCode: 'fr', regionalHint: 'français naturel et fluide pour un message vocal WhatsApp' },
+  { id: 'it-IT', label: 'Italiano', chatterbox: 'it', xtts: 'Italian', edgeLocale: 'it-IT', translateCode: 'it', regionalHint: 'italiano naturale e diretto per un vocale WhatsApp' },
+  { id: 'de-DE', label: 'Alemão', chatterbox: 'de', xtts: 'German', edgeLocale: 'de-DE', translateCode: 'de', regionalHint: 'natürliches, lockeres Deutsch für eine WhatsApp-Sprachnachricht' },
 ];
 
 export const VOICE_STYLES = {
@@ -27,8 +27,8 @@ export const VOICE_STYLES = {
     id: 'natural',
     label: 'Natural WhatsApp',
     description: 'Fala solta e humana como áudio gravado na hora no celular',
-    exaggeration: 0.52,
-    temperature: 0.78,
+    exaggeration: 0.48,
+    temperature: 0.72,
     cfgWeight: 0.50,
     ratePct: 0,
     pitchHz: 0,
@@ -39,87 +39,87 @@ export const VOICE_STYLES = {
     id: 'comercial',
     label: 'Comercial / Vendas',
     description: 'Ritmo confiante e objetivo, ideal para recuperação e fechamento',
-    exaggeration: 0.66,
-    temperature: 0.72,
-    cfgWeight: 0.55,
-    ratePct: 5,
-    pitchHz: 2,
-    tempo: 1.04,
-    pitchSemitones: 0.3,
+    exaggeration: 0.60,
+    temperature: 0.70,
+    cfgWeight: 0.52,
+    ratePct: 4,
+    pitchHz: 0,
+    tempo: 1.03,
+    pitchSemitones: 0,
   },
   calmo: {
     id: 'calmo',
     label: 'Calma / Empática',
     description: 'Tom acolhedor e tranquilo, ótimo para atendimento e quebra de objeção',
     exaggeration: 0.36,
-    temperature: 0.70,
-    cfgWeight: 0.45,
-    ratePct: -6,
-    pitchHz: -2,
-    tempo: 0.95,
-    pitchSemitones: -0.4,
+    temperature: 0.66,
+    cfgWeight: 0.46,
+    ratePct: -4,
+    pitchHz: 0,
+    tempo: 0.96,
+    pitchSemitones: 0,
   },
   urgente: {
     id: 'urgente',
     label: 'Animada / Urgente',
     description: 'Energia alta e ritmo ágil para última chamada ou oferta relâmpago',
-    exaggeration: 0.80,
-    temperature: 0.84,
-    cfgWeight: 0.58,
-    ratePct: 10,
-    pitchHz: 4,
-    tempo: 1.08,
-    pitchSemitones: 0.6,
+    exaggeration: 0.72,
+    temperature: 0.78,
+    cfgWeight: 0.55,
+    ratePct: 7,
+    pitchHz: 0,
+    tempo: 1.06,
+    pitchSemitones: 0,
   },
   executivo: {
     id: 'executivo',
     label: 'Firme / Executiva',
-    description: 'Mais grave, pausada e séria para consultoria e tickets altos',
+    description: 'Pausada e séria para consultoria e tickets altos',
     exaggeration: 0.40,
     temperature: 0.64,
-    cfgWeight: 0.62,
-    ratePct: -3,
-    pitchHz: -4,
-    tempo: 0.97,
-    pitchSemitones: -0.9,
+    cfgWeight: 0.58,
+    ratePct: -2,
+    pitchHz: 0,
+    tempo: 0.98,
+    pitchSemitones: 0,
   },
   amigavel: {
     id: 'amigavel',
     label: 'Próxima / Descontraída',
     description: 'Leve e simpática, como um amigo avisando no privado',
-    exaggeration: 0.60,
-    temperature: 0.82,
+    exaggeration: 0.56,
+    temperature: 0.76,
     cfgWeight: 0.48,
-    ratePct: 3,
-    pitchHz: 2,
+    ratePct: 2,
+    pitchHz: 0,
     tempo: 1.02,
-    pitchSemitones: 0.2,
+    pitchSemitones: 0,
   },
 };
 
 export const MIC_PROFILES = {
   whatsapp_real: {
     id: 'whatsapp_real',
-    label: 'WhatsApp Real (Microfone + Ambiente)',
-    description: 'EQ de microfone de celular + leve ruído de quarto (-45dB) + Opus 28kbps VoIP',
-    bitrate: '28k',
+    label: 'WhatsApp Real (Mic Celular Limpo)',
+    description: 'Timbre natural de celular (85Hz–9.8kHz) + room tone sutil + Opus 36kbps VoIP sem distorção',
+    bitrate: '36k',
   },
   celular_limpo: {
     id: 'celular_limpo',
-    label: 'Celular Limpo (Sala Silenciosa)',
-    description: 'EQ suave de celular sem ruído perceptível + Opus 32kbps',
-    bitrate: '32k',
+    label: 'Celular HD (Sala Silenciosa)',
+    description: 'Voz limpa e aberta (75Hz–11kHz) sem ruído audível + Opus 40kbps',
+    bitrate: '40k',
   },
   ambiente_movimento: {
     id: 'ambiente_movimento',
-    label: 'Ambiente / Movimento Sutil',
-    description: 'Textura de áudio gravado no escritório/rua com ar leve (-37dB) + Opus 24kbps',
-    bitrate: '24k',
+    label: 'Ambiente / Rua Sutil',
+    description: 'Textura leve de áudio gravado fora do estúdio + Opus 32kbps',
+    bitrate: '32k',
   },
   estudio: {
     id: 'estudio',
     label: 'Estúdio Limpo (Sem Filtro)',
-    description: 'Apenas normalização de volume + conversão nativa OGG/Opus',
+    description: 'Apenas nivelamento EBU R128 + conversão nativa OGG/Opus 48kbps',
     bitrate: '48k',
   },
 };
@@ -202,7 +202,53 @@ const CHATTERBOX_SPACES = [
   },
 ];
 
-// ---- AES-256-GCM Encryption at Rest for Voice Reference Prints ----
+const XTTS_CPU_SPACES = [
+  {
+    id: 'xtts_jymnils',
+    label: 'Coqui XTTS-v2 Cross-Lingual (CPU Grátis #1)',
+    baseUrl: 'https://jymnils-voice-cloning-xtts-v2.hf.space',
+  },
+  {
+    id: 'xtts_yemenedu',
+    label: 'Coqui XTTS-v2 Cross-Lingual (CPU Grátis #2)',
+    baseUrl: 'https://yemenedu-voice-cloning-xtts-v2.hf.space',
+  },
+  {
+    id: 'xtts_minsus',
+    label: 'Coqui XTTS-v2 Cross-Lingual (CPU Grátis #3)',
+    baseUrl: 'https://minsus-voice-cloning-xtts-v2.hf.space',
+  },
+];
+
+// Ephemeral one-time in-memory reference WAV token store (never writes unencrypted voice to disk)
+const tempVoiceRefs = new Map(); // token -> { buffer, expiresAt }
+
+export function registerTempVoiceRef(wavBuffer, ttlMs = 150_000) {
+  const now = Date.now();
+  for (const [k, v] of tempVoiceRefs.entries()) {
+    if (!v || v.expiresAt <= now) tempVoiceRefs.delete(k);
+  }
+  const token = crypto.randomBytes(24).toString('hex');
+  tempVoiceRefs.set(token, { buffer: wavBuffer, expiresAt: now + ttlMs });
+  return token;
+}
+
+export function consumeTempVoiceRef(token) {
+  const clean = String(token || '').replace(/\.wav$/i, '').trim();
+  if (!clean) return null;
+  const item = tempVoiceRefs.get(clean);
+  if (!item) return null;
+  if (item.expiresAt <= Date.now()) {
+    tempVoiceRefs.delete(clean);
+    return null;
+  }
+  return item.buffer;
+}
+
+export function releaseTempVoiceRef(token) {
+  const clean = String(token || '').replace(/\.wav$/i, '').trim();
+  if (clean) tempVoiceRefs.delete(clean);
+}
 let cachedVoiceKey = null;
 export function getVoiceCryptoKey(dataDir) {
   if (cachedVoiceKey) return cachedVoiceKey;
@@ -351,14 +397,15 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
     const outFile = path.join(tmp, 'ref.wav');
     fs.writeFileSync(inFile, inputBuffer);
 
-    // Strip edge silence, apply light de-rumble + loudness leveling, cap to 28s optimal reference window
+    // Strip edge silence gently without dynaudnorm pumping so voice cloner captures clean timbre
     const filter = [
-      'highpass=f=70',
-      'silenceremove=start_periods=1:start_duration=0.12:start_threshold=-42dB:detection=peak',
+      'highpass=f=75',
+      'lowpass=f=11500',
+      'silenceremove=start_periods=1:start_duration=0.10:start_threshold=-48dB:detection=peak',
       'areverse',
-      'silenceremove=start_periods=1:start_duration=0.12:start_threshold=-42dB:detection=peak',
+      'silenceremove=start_periods=1:start_duration=0.10:start_threshold=-48dB:detection=peak',
       'areverse',
-      'dynaudnorm=f=150:g=15:p=0.92',
+      'loudnorm=I=-18:TP=-2.0:LRA=11',
     ].join(',');
 
     let stderr = '';
@@ -366,7 +413,7 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
     try {
       const res = await runFfmpeg([
         '-y', '-i', inFile,
-        '-t', '28',
+        '-t', '22',
         '-af', filter,
         '-ac', '1',
         '-ar', '24000',
@@ -381,11 +428,11 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
     }
 
     if (needFallback) {
-      // Fallback without silenceremove so quiet mic recordings are preserved & leveled cleanly
+      // Fallback without silenceremove so quiet mic recordings are preserved cleanly
       const res2 = await runFfmpeg([
         '-y', '-i', inFile,
-        '-t', '28',
-        '-af', 'highpass=f=70,dynaudnorm=f=150:g=15:p=0.92',
+        '-t', '22',
+        '-af', 'highpass=f=75,lowpass=f=11500,loudnorm=I=-18:TP=-2.0:LRA=11',
         '-ac', '1',
         '-ar', '24000',
         '-c:a', 'pcm_s16le',
@@ -489,33 +536,34 @@ export async function humanizeAudioToWhatsAppPtt(inputBuffer, {
 
     let filterComplex = '';
     if (profileKey === 'estudio') {
-      const baseChain = [...chain, 'aresample=48000', 'dynaudnorm=f=150:g=11:p=0.92', 'apad=pad_dur=0.14'];
+      const baseChain = [...chain, 'aresample=48000', 'loudnorm=I=-16:TP=-1.5:LRA=9', 'apad=pad_dur=0.12'];
       filterComplex = `[0:a]${baseChain.join(',')}[out]`;
     } else {
-      const hp = profileKey === 'celular_limpo' ? 95 : profileKey === 'ambiente_movimento' ? 145 : 125;
-      const lp = profileKey === 'celular_limpo' ? 6900 : profileKey === 'ambiente_movimento' ? 5000 : 5700;
-      const presenceGain = profileKey === 'celular_limpo' ? 1.5 : 2.6;
-      const noiseVol = profileKey === 'celular_limpo' ? 0.0018 : profileKey === 'ambiente_movimento' ? 0.011 : 0.0048;
+      const hp = profileKey === 'celular_limpo' ? 75 : profileKey === 'ambiente_movimento' ? 105 : 85;
+      const lp = profileKey === 'celular_limpo' ? 11000 : profileKey === 'ambiente_movimento' ? 8200 : 9800;
+      const warmthGain = profileKey === 'celular_limpo' ? 0.5 : 0.9;
+      const deHarshGain = profileKey === 'celular_limpo' ? -0.8 : -1.2;
+      const noiseVol = profileKey === 'celular_limpo' ? 0.0005 : profileKey === 'ambiente_movimento' ? 0.0042 : 0.0014;
       const noiseColor = profileKey === 'ambiente_movimento' ? 'pink' : 'brown';
 
-      // Lead-in 130ms + phone mic EQ + handheld voice compression + natural 240ms thumb-release tail + subtle room floor
+      // Clean broadcast loudnorm (NO dynaudnorm pumping!) + natural mobile mic bandwidth + subtle room presence
       const speechSteps = [
         ...chain,
         'aresample=48000',
         `highpass=f=${hp}`,
         `lowpass=f=${lp}`,
-        `equalizer=f=2150:t=q:w=1.35:g=${presenceGain}`,
-        'equalizer=f=320:t=q:w=1.2:g=1.2',
-        'acompressor=threshold=-19dB:ratio=2.8:attack=12:release=140:makeup=1.6',
-        'adelay=130:all=1',
-        'apad=pad_dur=0.24',
-        'dynaudnorm=f=180:g=13:p=0.90',
+        `equalizer=f=210:t=q:w=1.1:g=${warmthGain}`,
+        `equalizer=f=3200:t=q:w=1.4:g=${deHarshGain}`,
+        'acompressor=threshold=-20dB:ratio=2.2:attack=15:release=160:makeup=1.2',
+        'loudnorm=I=-16:TP=-1.5:LRA=9',
+        'adelay=85:all=1',
+        'apad=pad_dur=0.18',
       ].join(',');
 
       filterComplex = [
         `[0:a]${speechSteps}[sp]`,
-        `anoisesrc=color=${noiseColor}:r=48000:a=0.4,highpass=f=110,lowpass=f=3600,volume=${noiseVol}[rm]`,
-        `[sp][rm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.94[out]`,
+        `anoisesrc=color=${noiseColor}:r=48000:a=0.35,highpass=f=100,lowpass=f=3200,volume=${noiseVol}[rm]`,
+        `[sp][rm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]`,
       ].join(';');
     }
 
@@ -867,26 +915,76 @@ async function uploadToGradioSpace(space, wavBuffer, refHash, hfToken = '') {
   return uploadedPath;
 }
 
-function parseGradioSseResult(sseText) {
-  const lines = String(sseText || '').split(/\r?\n/);
-  let currentEvent = '';
-  for (const line of lines) {
-    if (line.startsWith('event:')) {
-      currentEvent = line.slice(6).trim();
-    } else if (line.startsWith('data:')) {
-      const raw = line.slice(5).trim();
-      if (currentEvent === 'complete') {
-        try {
-          const parsed = JSON.parse(raw);
-          const first = Array.isArray(parsed) ? parsed[0] : parsed;
-          if (first && (first.url || first.path)) return { ok: true, file: first };
-        } catch {}
-      } else if (currentEvent === 'error') {
-        return { ok: false, error: raw && raw !== 'null' ? raw : 'Space ZeroGPU ocupado ou limite temporário atingido.' };
-      }
-    }
+const gradioConfigCache = new Map(); // baseUrl -> { fnIndices, at }
+
+async function getGradioFnIndex(baseUrl, apiName) {
+  const cached = gradioConfigCache.get(baseUrl);
+  if (cached && Date.now() - cached.at < 30 * 60_000 && cached.fnIndices[apiName] !== undefined) {
+    return cached.fnIndices[apiName];
   }
-  return { ok: false, error: 'Resposta inesperada do Space Gradio.' };
+  const r = await fetch(`${baseUrl}/config`, { signal: AbortSignal.timeout(10000) });
+  if (!r.ok) throw new Error(`Gradio /config HTTP ${r.status}`);
+  const cfg = await r.json();
+  const fnIndices = {};
+  (cfg.dependencies || []).forEach((d, idx) => {
+    if (d?.api_name) fnIndices[d.api_name] = idx;
+  });
+  gradioConfigCache.set(baseUrl, { fnIndices, at: Date.now() });
+  if (fnIndices[apiName] === undefined) {
+    throw new Error(`Endpoint Gradio /${apiName} não encontrado em ${baseUrl}`);
+  }
+  return fnIndices[apiName];
+}
+
+function parseGradioQueueSse(sseText) {
+  const lines = String(sseText || '').split(/\r?\n/);
+  for (const line of lines) {
+    if (!line.startsWith('data:')) continue;
+    const raw = line.slice(5).trim();
+    if (!raw) continue;
+    try {
+      const ev = JSON.parse(raw);
+      if (ev.msg === 'process_completed') {
+        if (ev.success && Array.isArray(ev.output?.data)) {
+          const first = ev.output.data[0];
+          if (first && (first.url || first.path)) return { ok: true, file: first };
+        }
+        const errTxt = ev.output?.error || ev.title || 'Falha no Space Gradio.';
+        return { ok: false, error: String(errTxt) };
+      }
+      if (ev.msg === 'queue_full') {
+        return { ok: false, error: 'Fila do Space temporariamente cheia.' };
+      }
+    } catch {}
+  }
+  return { ok: false, error: 'Resposta inesperada da fila Gradio.' };
+}
+
+async function runGradioQueueTask(baseUrl, apiName, data, { headers = {}, timeoutMs = 55000 } = {}) {
+  const fnIndex = await getGradioFnIndex(baseUrl, apiName);
+  const sessionHash = crypto.randomBytes(6).toString('hex');
+  const joinRes = await fetch(`${baseUrl}/gradio_api/queue/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({
+      data,
+      event_data: null,
+      fn_index: fnIndex,
+      trigger_id: 1,
+      session_hash: sessionHash,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!joinRes.ok) {
+    throw new Error(`Gradio join HTTP ${joinRes.status}`);
+  }
+  const sseHeaders = headers.Authorization ? { Authorization: headers.Authorization } : {};
+  const dataRes = await fetch(`${baseUrl}/gradio_api/queue/data?session_hash=${encodeURIComponent(sessionHash)}`, {
+    headers: sseHeaders,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const sseText = await dataRes.text();
+  return parseGradioQueueSse(sseText);
 }
 
 async function synthesizeChunkWithChatterboxSpace(space, {
@@ -900,43 +998,25 @@ async function synthesizeChunkWithChatterboxSpace(space, {
   seed = 0,
   hfToken = '',
 }) {
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = {};
   if (hfToken) headers.Authorization = `Bearer ${hfToken}`;
 
   const uploadedPath = await uploadToGradioSpace(space, refWavBuffer, refHash, hfToken);
   const fileObj = {
     path: uploadedPath,
+    url: `${space.baseUrl}/gradio_api/file=${uploadedPath}`,
     orig_name: 'ref.wav',
     mime_type: 'audio/wav',
     meta: { _type: 'gradio.FileData' },
   };
   const data = space.buildData(text, langCode, fileObj, { exaggeration, temperature, seed, cfgWeight });
-
-  const postRes = await fetch(`${space.baseUrl}/gradio_api/call/${space.fnName}`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ data }),
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!postRes.ok) {
-    throw new Error(`${space.id} POST HTTP ${postRes.status}`);
-  }
-  const pj = await postRes.json().catch(() => ({}));
-  if (!pj.event_id) throw new Error(`${space.id} não retornou event_id.`);
-
-  const sseHeaders = hfToken ? { Authorization: `Bearer ${hfToken}` } : {};
-  const sseRes = await fetch(`${space.baseUrl}/gradio_api/call/${space.fnName}/${pj.event_id}`, {
-    headers: sseHeaders,
-    signal: AbortSignal.timeout(55000),
-  });
-  const sseText = await sseRes.text();
-  const parsed = parseGradioSseResult(sseText);
+  const parsed = await runGradioQueueTask(space.baseUrl, space.fnName, data, { headers, timeoutMs: 45000 });
   if (!parsed.ok) {
-    // Clear cached upload path in case Space recycled /tmp
     gradioUploadCache.delete(`${space.id}:${refHash}`);
     throw new Error(`${space.id}: ${parsed.error}`);
   }
 
+  const sseHeaders = hfToken ? { Authorization: `Bearer ${hfToken}` } : {};
   const audioUrl = parsed.file.url || `${space.baseUrl}/gradio_api/file=${parsed.file.path}`;
   const dlRes = await fetch(audioUrl, { headers: sseHeaders, signal: AbortSignal.timeout(25000) });
   if (!dlRes.ok) throw new Error(`Download áudio ${space.id} HTTP ${dlRes.status}`);
@@ -982,6 +1062,73 @@ async function synthesizeWithChatterbox({
   return { ok: false, error: lastError || 'Spaces Chatterbox indisponíveis no momento.' };
 }
 
+// ---- Provider 1B: Free Cross-Lingual Coqui XTTS-v2 CPU Mirrors (ZERO ZeroGPU Quota!) ----
+async function synthesizeWithXttsSpaces({
+  text,
+  langMeta,
+  refWavBuffer,
+  publicBaseUrl = '',
+  speed = 1.0,
+}) {
+  if (!publicBaseUrl || !/^https?:\/\//i.test(publicBaseUrl)) {
+    return { ok: false, error: 'URL pública do painel indisponível para XTTS-v2.' };
+  }
+  const xttsLang = langMeta?.xtts || 'Portuguese';
+  const clampedSpeed = Math.max(0.85, Math.min(1.20, Number(speed) || 1.0));
+  const token = registerTempVoiceRef(refWavBuffer, 150_000);
+  const refUrl = `${publicBaseUrl.replace(/\/+$/, '')}/v1/voices/temp-ref/${token}.wav`;
+
+  let lastError = '';
+  try {
+    for (const space of XTTS_CPU_SPACES) {
+      try {
+        const payload = [
+          text.slice(0, 480),
+          refUrl,
+          null,
+          xttsLang,
+          0.72,                  // temperature
+          clampedSpeed,          // speed
+          true,                  // do_sample
+          5,                     // repetition_penalty
+          1,                     // length_penalty
+          24,                    // gpt_cond_len
+          50,                    // top_k
+          0.85,                  // top_p
+          true,                  // remove_silence_enabled
+          -45,                   // silence_threshold
+          300,                   // min_silence_len
+          100,                   // keep_silence
+          'Native XTTS splitting',
+          225,                   // max_chars_per_segment
+          false,                 // enable_preprocessing
+        ];
+        const parsed = await runGradioQueueTask(space.baseUrl, 'voice_clone_synthesis', payload, { timeoutMs: 55000 });
+        if (!parsed.ok) {
+          throw new Error(parsed.error);
+        }
+        const audioUrl = parsed.file.url || `${space.baseUrl}/gradio_api/file=${parsed.file.path}`;
+        const dlRes = await fetch(audioUrl, { signal: AbortSignal.timeout(25000) });
+        if (!dlRes.ok) throw new Error(`Download XTTS HTTP ${dlRes.status}`);
+        const buf = Buffer.from(await dlRes.arrayBuffer());
+        if (buf.length < 1024) throw new Error('XTTS retornou áudio vazio.');
+        return {
+          ok: true,
+          buffer: buf,
+          ext: audioUrl.toLowerCase().includes('.wav') ? '.wav' : '.mp3',
+          engine: space.id,
+          engineLabel: `${space.label}`,
+        };
+      } catch (err) {
+        lastError = `${space.id}: ${err?.message || String(err)}`;
+      }
+    }
+    return { ok: false, error: lastError || 'Espelhos XTTS-v2 ocupados no momento.' };
+  } finally {
+    releaseTempVoiceRef(token);
+  }
+}
+
 // ---- Provider 2: Free Open-Source Edge Neural TTS (Male & Female across 9+ languages, ~1s, unlimited) ----
 function pickBestEdgeVoice({ presetVoiceId = '', gender = 'male', langMeta }) {
   const targetLang = langMeta?.id || 'pt-BR';
@@ -1010,17 +1157,16 @@ async function synthesizeWithEdgeNeural({ text, presetVoiceId, gender, langMeta,
   const voice = pickBestEdgeVoice({ presetVoiceId, gender, langMeta });
   const baseRate = Number(styleMeta?.ratePct || 0);
   const speedDelta = Math.round(((Number(speed) || 1.0) - 1.0) * 100);
-  const finalRate = Math.max(-30, Math.min(35, baseRate + speedDelta));
+  const finalRate = Math.max(-25, Math.min(30, baseRate + speedDelta));
 
-  const basePitch = Number(styleMeta?.pitchHz || 0);
-  const pitchDelta = Math.round((Number(pitchSemitones) || 0) * 4);
-  const finalPitch = Math.max(-18, Math.min(18, basePitch + pitchDelta));
+  // Keep Edge Neural pitch at +0Hz unless manually moved (SSML pitch shift creates robotic artifacts)
+  const manualPitch = Number(pitchSemitones || 0);
+  const finalPitch = Math.abs(manualPitch) >= 0.4 ? Math.max(-16, Math.min(16, Math.round(manualPitch * 4))) : 0;
 
   const tts = new EdgeTTS();
-  await tts.synthesize(text, voice.edgeVoice, {
-    rate: `${finalRate >= 0 ? '+' : ''}${finalRate}%`,
-    pitch: `${finalPitch >= 0 ? '+' : ''}${finalPitch}Hz`,
-  });
+  const opts = { rate: `${finalRate >= 0 ? '+' : ''}${finalRate}%` };
+  if (finalPitch !== 0) opts.pitch = `${finalPitch >= 0 ? '+' : ''}${finalPitch}Hz`;
+  await tts.synthesize(text, voice.edgeVoice, opts);
   const buf = tts.toBuffer();
   if (!Buffer.isBuffer(buf) || buf.length < 256) {
     throw new Error('Edge Neural retornou áudio vazio.');
@@ -1030,8 +1176,45 @@ async function synthesizeWithEdgeNeural({ text, presetVoiceId, gender, langMeta,
     buffer: buf,
     ext: '.mp3',
     engine: 'edge_neural',
-    engineLabel: `Neural Grátis (${voice.name})`,
+    engineLabel: `Voz Pronta (${voice.name})`,
     voiceUsed: voice.edgeVoice,
+  };
+}
+
+// ---- Provider 4B (Optional): Fish Audio Open-Source / Cloud S1 ----
+async function synthesizeWithFishAudio({ apiKey, text, refWavBuffer, voiceName = 'default' }) {
+  if (!apiKey) throw new Error('Chave Fish Audio não configurada.');
+  const fd = new FormData();
+  fd.append('text', text);
+  fd.append('format', 'wav');
+  fd.append('normalize', 'true');
+  fd.append('latency', 'normal');
+  if (refWavBuffer) {
+    fd.append('references', JSON.stringify([{ audio: refWavBuffer.toString('base64'), text: '' }]));
+  }
+  // Use official Fish Audio JSON payload with inline base64 reference audio
+  const res = await fetch('https://api.fish.audio/v1/tts', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      model: 's1',
+    },
+    body: JSON.stringify({
+      text,
+      format: 'wav',
+      normalize: true,
+      references: refWavBuffer ? [{ audio: refWavBuffer.toString('base64'), text: '' }] : undefined,
+    }),
+    signal: AbortSignal.timeout(40000),
+  });
+  if (!res.ok) throw new Error(`Fish Audio HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
+  return {
+    ok: true,
+    buffer: Buffer.from(await res.arrayBuffer()),
+    ext: '.wav',
+    engine: 'fish_audio',
+    engineLabel: `Fish Audio S1 (${voiceName})`,
   };
 }
 
@@ -1168,6 +1351,8 @@ export async function synthesizeVoiceMessage({
   engineConfig = DEFAULT_VOICE_ENGINE_CONFIG,
   aiConfig = null,
   dataDir,
+  publicBaseUrl = '',
+  allowNeuralFallback = undefined,
   skipCache = false,
 }) {
   const t0 = Date.now();
@@ -1184,6 +1369,7 @@ export async function synthesizeVoiceMessage({
   const effExag = exaggeration !== null && exaggeration !== undefined && exaggeration !== ''
     ? Math.max(0.15, Math.min(1.2, Number(exaggeration)))
     : styleMeta.exaggeration;
+  const isCloned = Boolean(voiceProfile && voiceProfile.id);
 
   // Companion text logic (keeps links out of spoken audio and delivers them cleanly right after PTT!)
   let companionText = '';
@@ -1212,12 +1398,13 @@ export async function synthesizeVoiceMessage({
   const spokenScript = normalizeForSpeech(spokenDraft, langMeta.id);
   if (!spokenScript) throw new Error('Roteiro ficou vazio após remover links/símbolos.');
 
-  // Cache lookup (identical voice + text + settings = instant 0ms hit)
+  // Cache lookup (v2 key + NEVER serve stale edge_fallback for a cloned voice!)
   const cacheDir = path.join(dataDir, 'voice-cache');
   const refFingerprint = voiceProfile?.audioHash || voiceId;
   const cacheHash = crypto
     .createHash('sha256')
     .update(JSON.stringify({
+      v: 2,
       refFingerprint,
       spokenScript,
       lang: langMeta.id,
@@ -1236,8 +1423,9 @@ export async function synthesizeVoiceMessage({
     if (fs.existsSync(metaPath)) {
       try {
         const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        const isStaleFallback = isCloned && (meta.engine === 'edge_fallback' || !meta.cloned);
         const audioPath = path.join(cacheDir, `${cacheHash}.${meta.ext || 'ogg'}`);
-        if (fs.existsSync(audioPath)) {
+        if (!isStaleFallback && fs.existsSync(audioPath)) {
           return {
             ...meta,
             buffer: fs.readFileSync(audioPath),
@@ -1253,16 +1441,16 @@ export async function synthesizeVoiceMessage({
   }
 
   // Step 3: Synthesize raw audio via open-source engine chain
-  const isCloned = Boolean(voiceProfile && voiceProfile.id);
   const mode = String(engineConfig?.engineMode || 'auto_opensource');
   let synth = null;
+  const cloneErrors = [];
   let fallbackNote = '';
 
   if (isCloned) {
     const refWavBuffer = decryptVoiceBuffer(voiceProfile.buffer, dataDir);
     const refHash = voiceProfile.audioHash || crypto.createHash('sha256').update(refWavBuffer).digest('hex').slice(0, 20);
 
-    // Try Custom Self-Hosted first if configured
+    // 1) Custom Self-Hosted / Free Google Colab T4 GPU first if configured
     if ((mode === 'self_hosted' || (mode === 'auto_opensource' && engineConfig?.customUrl)) && engineConfig?.customUrl) {
       try {
         synth = await synthesizeWithSelfHosted({
@@ -1276,11 +1464,11 @@ export async function synthesizeVoiceMessage({
           exaggeration: effExag,
         });
       } catch (err) {
-        fallbackNote = `Self-hosted falhou (${err.message})`;
+        cloneErrors.push(`Self-hosted: ${err.message}`);
       }
     }
 
-    // Try ElevenLabs if explicitly configured & selected
+    // 2) ElevenLabs if explicitly configured & selected
     if (!synth && mode === 'elevenlabs' && engineConfig?.elevenLabsKey && voiceProfile.externalVoiceId) {
       try {
         synth = await synthesizeWithElevenLabs({
@@ -1290,12 +1478,27 @@ export async function synthesizeVoiceMessage({
           styleMeta,
         });
       } catch (err) {
-        fallbackNote = `ElevenLabs falhou (${err.message})`;
+        cloneErrors.push(`ElevenLabs: ${err.message}`);
       }
     }
 
-    // Default 100% Free Open-Source ZeroGPU Chatterbox Multilingual (V3 -> V2 automatic failover)
-    if (!synth && mode !== 'edge_neural') {
+    // 3) Fish Audio S1 if explicitly configured or key available
+    if (!synth && (mode === 'fish_audio' || (mode === 'auto_opensource' && engineConfig?.fishAudioKey)) && engineConfig?.fishAudioKey) {
+      try {
+        synth = await synthesizeWithFishAudio({
+          apiKey: engineConfig.fishAudioKey,
+          text: spokenScript,
+          refWavBuffer,
+          voiceName: voiceProfile.name,
+        });
+      } catch (err) {
+        cloneErrors.push(`Fish Audio: ${err.message}`);
+      }
+    }
+
+    // 4) Chatterbox Multilingual ZeroGPU (V3 -> V2) — try immediately if HF token set, or once in auto mode
+    const hfToken = String(engineConfig?.hfToken || '').trim();
+    if (!synth && mode !== 'edge_neural' && mode !== 'xtts_free' && (mode === 'chatterbox_hf' || hfToken)) {
       const cb = await synthesizeWithChatterbox({
         text: spokenScript,
         langMeta,
@@ -1304,19 +1507,63 @@ export async function synthesizeVoiceMessage({
         exaggeration: effExag,
         temperature: styleMeta.temperature,
         cfgWeight: styleMeta.cfgWeight,
-        hfToken: String(engineConfig?.hfToken || '').trim(),
+        hfToken,
       });
       if (cb.ok) {
         synth = cb;
       } else {
-        fallbackNote = `Clonagem ZeroGPU indisponível (${cb.error})`;
+        cloneErrors.push(`Chatterbox: ${cb.error}`);
       }
     }
 
-    // Automatic zero-stall fallback to gender+language matched Edge Neural if allowed
+    // 5) Free Zero-Quota Cross-Lingual Coqui XTTS-v2 Mirrors (works without HF token & preserves cloned voice in 17 languages!)
+    if (!synth && (mode === 'auto_opensource' || mode === 'xtts_free' || mode === 'chatterbox_hf')) {
+      const xtts = await synthesizeWithXttsSpaces({
+        text: spokenScript,
+        langMeta,
+        refWavBuffer,
+        publicBaseUrl,
+        speed: effSpeed,
+      });
+      if (xtts.ok) {
+        synth = xtts;
+      } else {
+        cloneErrors.push(`XTTS-v2: ${xtts.error}`);
+      }
+    }
+
+    // 6) Last-resort anonymous Chatterbox attempt if XTTS mirrors failed and no HF token was set
+    if (!synth && mode === 'auto_opensource' && !hfToken) {
+      const cbAnon = await synthesizeWithChatterbox({
+        text: spokenScript,
+        langMeta,
+        refWavBuffer,
+        refHash,
+        exaggeration: effExag,
+        temperature: styleMeta.temperature,
+        cfgWeight: styleMeta.cfgWeight,
+        hfToken: '',
+      });
+      if (cbAnon.ok) {
+        synth = cbAnon;
+      } else {
+        cloneErrors.push(`Chatterbox anônimo: ${cbAnon.error}`);
+      }
+    }
+
+    fallbackNote = cloneErrors.join(' · ');
+
+    // Strict clone protection: NEVER silently swap to a stock Edge voice unless allowNeuralFallback is explicitly true!
+    const canFallback = allowNeuralFallback !== undefined
+      ? Boolean(allowNeuralFallback)
+      : (engineConfig?.fallbackToNeural !== false);
+
     if (!synth) {
-      if (engineConfig?.fallbackToNeural === false) {
-        throw new Error(fallbackNote || 'Motor de clonagem indisponível no momento.');
+      if (!canFallback) {
+        throw new Error(
+          `Sua voz clonada "${voiceProfile.name}" não pôde ser sintetizada agora (${fallbackNote || 'motores gratuitos ocupados'}). ` +
+          'Tente novamente em alguns segundos, cole um Token HF gratuito ou conecte o Google Colab GPU grátis em Motor Open-Source.'
+        );
       }
       synth = await synthesizeWithEdgeNeural({
         text: spokenScript,
@@ -1328,10 +1575,10 @@ export async function synthesizeVoiceMessage({
         pitchSemitones: effPitch,
       });
       synth.engine = 'edge_fallback';
-      synth.engineLabel = `${synth.engineLabel} (fallback automático)`;
+      synth.engineLabel = `${synth.engineLabel} (fallback — NÃO é a voz clonada)`;
     }
   } else {
-    // Preset voice (Edge Neural open-source protocol — instant & unlimited, or ElevenLabs if chosen)
+    // Preset voice (Edge Neural open-source protocol — instant & unlimited)
     synth = await synthesizeWithEdgeNeural({
       text: spokenScript,
       presetVoiceId: voiceId,
@@ -1343,23 +1590,25 @@ export async function synthesizeVoiceMessage({
     });
   }
 
-  // Step 4: Humanize into native WhatsApp PTT (OGG/Opus VoIP + phone mic DSP + real 64-bar waveform)
-  const applyFfmpegProsody = synth.engine !== 'edge_neural' && synth.engine !== 'edge_fallback';
+  // Step 4: Humanize into native WhatsApp PTT (clean broadcast loudnorm + mobile mic bandwidth + real 64-bar waveform)
+  const applyFfmpegProsody = synth.engine !== 'edge_neural' && synth.engine !== 'edge_fallback' && !String(synth.engine).startsWith('xtts_');
   const ptt = await humanizeAudioToWhatsAppPtt(synth.buffer, {
     inputExt: synth.ext || '.wav',
     micProfile: effMic,
     speed: effSpeed,
-    pitchSemitones: effPitch + (applyFfmpegProsody ? (styleMeta.pitchSemitones || 0) : 0),
+    pitchSemitones: effPitch,
     applyProsody: applyFfmpegProsody,
   });
 
+  const isActualClone = isCloned && synth.engine !== 'edge_fallback';
   const resultMeta = {
     voiceId,
     voiceName: isCloned ? voiceProfile.name : (PRESET_VOICES.find((v) => v.id === voiceId)?.name || voiceId),
-    cloned: isCloned && synth.engine !== 'edge_fallback',
+    cloned: isActualClone,
+    isFallback: isCloned && synth.engine === 'edge_fallback',
     engine: synth.engine,
     engineLabel: synth.engineLabel,
-    fallbackNote,
+    fallbackNote: isActualClone ? '' : fallbackNote,
     lang: langMeta.id,
     langLabel: langMeta.label,
     style: styleMeta.id,
@@ -1375,13 +1624,15 @@ export async function synthesizeVoiceMessage({
     waveformBase64: ptt.waveform ? Buffer.from(ptt.waveform).toString('base64') : '',
   };
 
-  // Persist to disk cache
-  try {
-    fs.mkdirSync(cacheDir, { recursive: true });
-    fs.writeFileSync(path.join(cacheDir, `${cacheHash}.${ptt.ext}`), ptt.buffer);
-    fs.writeFileSync(path.join(cacheDir, `${cacheHash}.json`), JSON.stringify(resultMeta), 'utf8');
-    pruneCacheDir(cacheDir, 140);
-  } catch {}
+  // Persist to disk cache ONLY if NOT a fallback substitution for a cloned voice
+  if (!(isCloned && synth.engine === 'edge_fallback')) {
+    try {
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, `${cacheHash}.${ptt.ext}`), ptt.buffer);
+      fs.writeFileSync(path.join(cacheDir, `${cacheHash}.json`), JSON.stringify(resultMeta), 'utf8');
+      pruneCacheDir(cacheDir, 140);
+    } catch {}
+  }
 
   return {
     ...resultMeta,
@@ -1392,4 +1643,84 @@ export async function synthesizeVoiceMessage({
     cached: false,
     latencyMs: Date.now() - t0,
   };
+}
+
+// Ready-to-upload Google Colab Free T4 GPU Notebook (Chatterbox Multilingual + Cloudflared free tunnel)
+export function buildColabNotebookJson() {
+  const nb = {
+    nbformat: 4,
+    nbformat_minor: 0,
+    metadata: {
+      colab: { name: 'Dispatch-Chatterbox-GPU-Gratis.ipynb', provenance: [] },
+      accelerator: 'GPU',
+      kernelspec: { name: 'python3', display_name: 'Python 3' },
+    },
+    cells: [
+      {
+        cell_type: 'markdown',
+        metadata: {},
+        source: [
+          '# Dispatch Voice Cloning GPU Grátis (Chatterbox Multilingual)\n',
+          '1. No menu acima, vá em **Ambiente de execução → Alterar o tipo de ambiente de execução → GPU T4**.\n',
+          '2. Clique em **Executar tudo (Ctrl+F9)**.\n',
+          '3. Copie a URL `https://...trycloudflare.com/tts` que aparecer no final e cole em **Voz → Motor Open-Source → Endpoint URL** no Dispatch.',
+        ],
+      },
+      {
+        cell_type: 'code',
+        execution_count: null,
+        metadata: {},
+        outputs: [],
+        source: [
+          '!pip -q install chatterbox-tts fastapi uvicorn python-multipart torchaudio\n',
+          '!wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared\n',
+        ],
+      },
+      {
+        cell_type: 'code',
+        execution_count: null,
+        metadata: {},
+        outputs: [],
+        source: [
+          'import io, re, subprocess, tempfile, threading, time, torch, torchaudio, uvicorn\n',
+          'from fastapi import FastAPI, File, Form, UploadFile\n',
+          'from fastapi.responses import Response\n',
+          'from chatterbox.mtl_tts import ChatterboxMultilingualTTS\n',
+          '\n',
+          'device = "cuda" if torch.cuda.is_available() else "cpu"\n',
+          'print("Carregando Chatterbox Multilingual em:", device)\n',
+          'model = ChatterboxMultilingualTTS.from_pretrained(device=device)\n',
+          '\n',
+          'app = FastAPI()\n',
+          '@app.post("/tts")\n',
+          'async def tts(\n',
+          '    text: str = Form(...),\n',
+          '    language: str = Form("pt"),\n',
+          '    exaggeration: float = Form(0.5),\n',
+          '    reference_audio: UploadFile = File(None),\n',
+          '):\n',
+          '    ref_path = None\n',
+          '    if reference_audio is not None:\n',
+          '        raw = await reference_audio.read()\n',
+          '        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")\n',
+          '        tmp.write(raw); tmp.close()\n',
+          '        ref_path = tmp.name\n',
+          '    wav = model.generate(text, audio_prompt_path=ref_path, language_id=language, exaggeration=float(exaggeration))\n',
+          '    buf = io.BytesIO()\n',
+          '    torchaudio.save(buf, wav.cpu(), model.sr, format="wav")\n',
+          '    return Response(content=buf.getvalue(), media_type="audio/wav")\n',
+          '\n',
+          'threading.Thread(target=lambda: uvicorn.run(app, host="0.0.0.0", port=8765, log_level="warning"), daemon=True).start()\n',
+          'time.sleep(2)\n',
+          'proc = subprocess.Popen(["/usr/local/bin/cloudflared", "tunnel", "--url", "http://127.0.0.1:8765"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n',
+          'for line in proc.stdout:\n',
+          '    m = re.search(r"https://[a-z0-9-]+\\.trycloudflare\\.com", line)\n',
+          '    if m:\n',
+          '        print("\\n=== COLE ESTA URL NO DISPATCH (Endpoint URL) ===")\n',
+          '        print(m.group(0) + "/tts")\n',
+        ],
+      },
+    ],
+  };
+  return JSON.stringify(nb, null, 2);
 }

@@ -1493,7 +1493,7 @@
                   <select id="vsVoiceSelect"></select>
                 </div>
                 <div class="field" style="margin-bottom:8px">
-                  <label for="vsLangSelect">Idioma de saída (transforma 1 voz em 23 idiomas)</label>
+                  <label for="vsLangSelect">Idioma de saída (1 voz fala qualquer idioma)</label>
                   <select id="vsLangSelect">
                     <option value="auto" selected>Mesmo idioma do texto (Auto)</option>
                     <option value="pt-BR">🇧🇷 Português (Brasil)</option>
@@ -1507,6 +1507,14 @@
                     <option value="de-DE">🇩🇪 Alemão</option>
                   </select>
                 </div>
+              </div>
+
+              <div id="vsActiveVoiceBanner" class="voice-active-banner" style="display:none">
+                <div class="voice-active-main">
+                  <span id="vsActiveVoicePill" class="mini-tag ok">VOZ CLONADA</span>
+                  <span id="vsActiveVoiceText"></span>
+                </div>
+                <button id="btnVsQuickGoClone" class="link-btn is-accent" type="button">Clonar / gerenciar →</button>
               </div>
 
               <div class="grid-3">
@@ -1544,8 +1552,9 @@
                 <label class="toggle-wrap" for="vsAutoTranslate">
                   <input id="vsAutoTranslate" type="checkbox" />
                   <span class="toggle-track" aria-hidden="true"><i></i></span>
-                  <span class="toggle-label">Traduzir e adaptar copy automaticamente pro idioma escolhido (ex.: PT → Espanhol Mexicano)</span>
+                  <span class="toggle-label">Traduzir automaticamente pro idioma acima (escreva em PT-BR → fala no idioma escolhido)</span>
                 </label>
+                <div id="vsLangTranslateHint" class="field-meta" style="margin-top:4px;display:none"></div>
               </div>
 
               <details class="api-ref" style="margin-top:0;margin-bottom:10px">
@@ -1611,7 +1620,10 @@
             <!-- Result Player Card -->
             <div id="vsPlayerCard" class="voice-player-card" style="display:none">
               <div class="panel-box-head" style="margin-bottom:6px">
-                <strong id="vsResultTitle">Áudio PTT gerado</strong>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <strong id="vsResultTitle">Áudio PTT gerado</strong>
+                  <span id="vsResultCloneBadge" class="mini-tag ok" style="display:none"></span>
+                </div>
                 <button id="btnVsDownloadAudio" class="link-btn is-accent" type="button">⬇ Baixar .ogg</button>
               </div>
               <div id="vsWaveBars" class="voice-wave-bars" aria-hidden="true"></div>
@@ -1748,33 +1760,39 @@
                 <strong>Motor Open-Source de Clonagem &amp; Síntese</strong>
                 <span class="mini-tag ok">R$ 0 PADRÃO</span>
               </div>
-              <p class="helper" style="margin-top:0">Por padrão, o Dispatch roda <strong>100% open-source e grátis</strong>: usa <strong>Chatterbox Multilingual V3/V2 (ZeroGPU)</strong> para clonar sua voz em 23 idiomas e <strong>Vozes Neurais Grátis</strong> (masculinas/femininas) para síntese instantânea e fallback anti-trava.</p>
+              <p class="helper" style="margin-top:0">Por padrão, o Dispatch roda <strong>100% open-source e grátis</strong>: para <strong>Vozes Clonadas</strong> usa <strong>Coqui XTTS-v2 (sem cota ZeroGPU · 17 idiomas)</strong> e <strong>Chatterbox Multilingual</strong> (com Token HF gratuito ou Google Colab T4 GPU grátis para qualidade máxima ~1,5s). O filtro DSP usa EBU R128 limpo sem distorção.</p>
 
               <div class="field" style="margin-bottom:8px">
                 <label for="vsCfgMode">Modo do motor</label>
                 <select id="vsCfgMode">
-                  <option value="auto_opensource" selected>Auto Open-Source (Chatterbox ZeroGPU Grátis → Fallback Neural)</option>
-                  <option value="chatterbox_hf">Somente Clonagem Chatterbox ZeroGPU (23 idiomas · Grátis)</option>
-                  <option value="edge_neural">Somente Vozes Neurais Prontas (Grátis · Ilimitado · ~1,5s)</option>
-                  <option value="self_hosted">Servidor Próprio / Google Colab (Chatterbox · F5-TTS · XTTS)</option>
+                  <option value="auto_opensource" selected>Auto Open-Source (Colab/Self-Hosted → Chatterbox HF → XTTS-v2 Grátis)</option>
+                  <option value="xtts_free">Coqui XTTS-v2 Grátis (Sem Token · Sem Cota ZeroGPU · 17 idiomas)</option>
+                  <option value="chatterbox_hf">Chatterbox ZeroGPU (Requer Token HF gratuito · PT/ES/EN)</option>
+                  <option value="self_hosted">Servidor Próprio / Google Colab GPU Grátis (Qualidade Máxima ~1,5s)</option>
+                  <option value="fish_audio">Fish Audio S1 (API opcional · Alta qualidade PT/ES)</option>
                   <option value="elevenlabs">ElevenLabs (Upgrade opcional futuro)</option>
+                  <option value="edge_neural">Somente Vozes Prontas do Catálogo (Grátis · ~1s)</option>
                 </select>
               </div>
 
               <div class="field" style="margin-bottom:8px">
                 <div class="field-row">
-                  <label for="vsCfgHfToken">Token HuggingFace gratuito (opcional · libera mais cota ZeroGPU)</label>
+                  <label for="vsCfgHfToken">Token HuggingFace gratuito (libera cota ZeroGPU pro Chatterbox)</label>
                   <span id="vsCfgHfHint" class="field-meta">opcional</span>
                 </div>
-                <input id="vsCfgHfToken" class="mono" type="password" placeholder="hf_... (opcional, grátis em huggingface.co/settings/tokens)" autocomplete="off" />
+                <input id="vsCfgHfToken" class="mono" type="password" placeholder="hf_... (grátis em huggingface.co/settings/tokens)" autocomplete="off" />
               </div>
 
               <div id="vsCfgSelfHostedBox" class="panel-box" style="margin-bottom:8px;background:rgba(0,0,0,0.28)">
-                <div class="panel-box-head"><strong>Servidor Próprio / Google Colab (opcional · 100% Open-Source)</strong></div>
+                <div class="panel-box-head">
+                  <strong>Google Colab T4 GPU Grátis / Servidor Próprio (Chatterbox 97% realismo)</strong>
+                  <button id="btnVsDownloadColab" class="btn btn-secondary btn-sm" type="button">⬇ Baixar Notebook Colab</button>
+                </div>
+                <p class="helper" style="margin-top:0;margin-bottom:8px">Quer clonagem <strong>~97% idêntica em 1,5s grátis</strong>? Baixe o notebook, abra no <code class="inline-code">colab.research.google.com</code> (GPU T4), clique em Executar Tudo e cole a URL <code class="inline-code">https://....trycloudflare.com/tts</code> abaixo.</p>
                 <div class="grid-2">
                   <div class="field" style="margin-bottom:6px">
-                    <label for="vsCfgCustomUrl">Endpoint URL (Chatterbox / F5-TTS / OpenAI-TTS)</label>
-                    <input id="vsCfgCustomUrl" class="mono" type="url" placeholder="https://seu-colab-ou-gpu.ngrok-free.app/tts" />
+                    <label for="vsCfgCustomUrl">Endpoint URL (Colab / Self-Hosted / OpenAI-TTS)</label>
+                    <input id="vsCfgCustomUrl" class="mono" type="url" placeholder="https://xxxx.trycloudflare.com/tts" />
                   </div>
                   <div class="field" style="margin-bottom:6px">
                     <label for="vsCfgCustomModel">Modelo / Tag</label>
@@ -1785,6 +1803,14 @@
                   <label for="vsCfgCustomKey">Bearer Key (opcional)</label>
                   <input id="vsCfgCustomKey" class="mono" type="password" placeholder="Opcional" autocomplete="off" />
                 </div>
+              </div>
+
+              <div id="vsCfgFishBox" class="field" style="display:none;margin-bottom:8px">
+                <div class="field-row">
+                  <label for="vsCfgFishKey">API Key Fish Audio (S1)</label>
+                  <span id="vsCfgFishHint" class="field-meta">opcional</span>
+                </div>
+                <input id="vsCfgFishKey" class="mono" type="password" placeholder="Chave da fish.audio" autocomplete="off" />
               </div>
 
               <div id="vsCfgElevenBox" class="field" style="display:none;margin-bottom:8px">
@@ -1819,7 +1845,7 @@
                 <label class="toggle-wrap" for="vsCfgFallbackNeural">
                   <input id="vsCfgFallbackNeural" type="checkbox" checked />
                   <span class="toggle-track" aria-hidden="true"><i></i></span>
-                  <span class="toggle-label">Fallback automático pra voz neural do mesmo gênero/idioma se o ZeroGPU lotar (nunca trava a Fila)</span>
+                  <span class="toggle-label">Permitir voz pronta reserva na Fila em massa se o motor de clonagem falhar (aqui no Estúdio sempre trava pra nunca tocar voz errada)</span>
                 </label>
               </div>
 

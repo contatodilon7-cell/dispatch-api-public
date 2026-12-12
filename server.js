@@ -58,6 +58,8 @@ import {
   PRESET_VOICES,
   VOICE_LANGUAGES,
   VOICE_STYLES,
+  buildColabNotebookJson,
+  consumeTempVoiceRef,
   decryptVoiceBuffer,
   hasFfmpeg,
   prepareVoiceReferenceWav,
@@ -735,6 +737,7 @@ async function getWorkspaceVoiceEnginePublicStatus(workspaceId) {
     hasElevenLabsKey: Boolean(cfg.elevenLabsKey),
     elevenLabsKeyHint: cfg.elevenLabsKey ? maskSecret(cfg.elevenLabsKey) : '',
     hasFishAudioKey: Boolean(cfg.fishAudioKey),
+    fishAudioKeyHint: cfg.fishAudioKey ? maskSecret(cfg.fishAudioKey) : '',
     defaultMicProfile: cfg.defaultMicProfile || 'whatsapp_real',
     defaultStyle: cfg.defaultStyle || 'natural',
     defaultLang: cfg.defaultLang || 'auto',
@@ -889,6 +892,7 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
         engineConfig,
         aiConfig: resolveWorkspaceAi(workspaceId),
         dataDir: DATA_DIR,
+        publicBaseUrl: cachedPublicBaseUrl,
       });
       media = {
         kind: 'audio',
@@ -1828,7 +1832,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.2.0',
+    version: '3.3.0',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2610,12 +2614,28 @@ app.get('/v1/voices/:id/sample', requireAuth, (req, res) => {
   }
 });
 
+// Ephemeral short-lived reference WAV token route for XTTS-v2 cross-lingual cloning
+app.get('/v1/voices/temp-ref/:token', (req, res) => {
+  const buf = consumeTempVoiceRef(req.params.token);
+  if (!buf) return res.status(404).type('text/plain').send('Not Found');
+  res.setHeader('Content-Type', 'audio/wav');
+  res.setHeader('Cache-Control', 'no-store');
+  return res.send(buf);
+});
+
+app.get('/v1/voices/colab-notebook', requireAuth, (_req, res) => {
+  res.setHeader('Content-Type', 'application/x-ipynb+json; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="Dispatch-Chatterbox-GPU-Gratis.ipynb"');
+  res.setHeader('Cache-Control', 'no-store');
+  return res.send(buildColabNotebookJson());
+});
+
 app.post('/v1/voices/config', requireAuth, async (req, res) => {
   try {
     const wsId = req.ctx.workspace.id;
     const prev = store.kvGet(wsId, 'voice_engine_config')?.value || {};
     const body = req.body || {};
-    const allowedModes = ['auto_opensource', 'chatterbox_hf', 'edge_neural', 'self_hosted', 'elevenlabs'];
+    const allowedModes = ['auto_opensource', 'xtts_free', 'chatterbox_hf', 'edge_neural', 'self_hosted', 'fish_audio', 'elevenlabs'];
     const next = {
       ...DEFAULT_VOICE_ENGINE_CONFIG,
       ...prev,
@@ -2631,6 +2651,9 @@ app.post('/v1/voices/config', requireAuth, async (req, res) => {
       elevenLabsKey: body.elevenLabsKey !== undefined
         ? (String(body.elevenLabsKey).trim() || (body.clearElevenKey ? '' : prev.elevenLabsKey || ''))
         : (prev.elevenLabsKey || ''),
+      fishAudioKey: body.fishAudioKey !== undefined
+        ? (String(body.fishAudioKey).trim() || (body.clearFishKey ? '' : prev.fishAudioKey || ''))
+        : (prev.fishAudioKey || ''),
       defaultMicProfile: MIC_PROFILES[body.defaultMicProfile] ? body.defaultMicProfile : (prev.defaultMicProfile || 'whatsapp_real'),
       defaultStyle: VOICE_STYLES[body.defaultStyle] ? body.defaultStyle : (prev.defaultStyle || 'natural'),
       defaultLang: VOICE_LANGUAGES.some((l) => l.id === body.defaultLang) ? body.defaultLang : (prev.defaultLang || 'auto'),
@@ -2642,6 +2665,7 @@ app.post('/v1/voices/config', requireAuth, async (req, res) => {
     if (body.clearHfToken) next.hfToken = '';
     if (body.clearCustomKey) next.customApiKey = '';
     if (body.clearElevenKey) next.elevenLabsKey = '';
+    if (body.clearFishKey) next.fishAudioKey = '';
 
     store.kvSet(wsId, 'voice_engine_config', next);
     audit(req, 'VOICE_ENGINE_CONFIG', next.engineMode, `mic=${next.defaultMicProfile}, lang=${next.defaultLang}`);
@@ -2694,6 +2718,8 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
       engineConfig,
       aiConfig: resolveWorkspaceAi(ws.id),
       dataDir: DATA_DIR,
+      publicBaseUrl: resolvePublicBaseUrl(req),
+      allowNeuralFallback: Boolean(req.body?.allowNeuralFallback),
       skipCache: Boolean(req.body?.skipCache),
     });
 
@@ -2773,6 +2799,7 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
       voiceId: synth.voiceId,
       voiceName: synth.voiceName,
       cloned: synth.cloned,
+      isFallback: Boolean(synth.isFallback),
       engine: synth.engine,
       engineLabel: synth.engineLabel,
       fallbackNote: synth.fallbackNote || '',
