@@ -1,4 +1,4 @@
-// Canal WhatsApp proprio via Baileys 7 (QR + resolucao LID/JID + handover anti-conflito Coolify)
+// Canal WhatsApp proprio via Baileys 7 (QR + resolucao LID/JID + Midia/PTT + Validacao + Escuta de Respostas + Handover Coolify)
 import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
@@ -13,7 +13,36 @@ import pino from 'pino';
 
 const logger = pino({ level: 'silent' });
 
-export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile } = {}) {
+function extractMessageText(messageObj) {
+  if (!messageObj || typeof messageObj !== 'object') return '';
+  if (typeof messageObj.conversation === 'string') return messageObj.conversation;
+  if (messageObj.extendedTextMessage?.text) return String(messageObj.extendedTextMessage.text);
+  if (messageObj.imageMessage?.caption) return String(messageObj.imageMessage.caption);
+  if (messageObj.videoMessage?.caption) return String(messageObj.videoMessage.caption);
+  if (messageObj.documentMessage?.caption) return String(messageObj.documentMessage.caption);
+  if (messageObj.buttonsResponseMessage?.selectedDisplayText) return String(messageObj.buttonsResponseMessage.selectedDisplayText);
+  if (messageObj.listResponseMessage?.title) return String(messageObj.listResponseMessage.title);
+  if (messageObj.ephemeralMessage?.message) return extractMessageText(messageObj.ephemeralMessage.message);
+  if (messageObj.viewOnceMessage?.message) return extractMessageText(messageObj.viewOnceMessage.message);
+  return '';
+}
+
+function extractSenderDigits(msg) {
+  const key = msg?.key || {};
+  const candidates = [key.remoteJidAlt, key.participantAlt, key.remoteJid, key.participant];
+  for (const c of candidates) {
+    const s = String(c || '');
+    if (!s || s.endsWith('@g.us') || s === 'status@broadcast') continue;
+    if (s.endsWith('@s.whatsapp.net') || s.endsWith('@c.us')) {
+      const digits = s.split(':')[0].split('@')[0].replace(/\D/g, '');
+      if (digits.length >= 8) return digits;
+    }
+  }
+  const raw = String(key.remoteJid || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+  return raw.length >= 8 ? raw : '';
+}
+
+export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onIncomingMessage } = {}) {
   if (!fs.existsSync(authDir)) fs.mkdirSync(authDir, { recursive: true });
 
   const instanceId = crypto.randomUUID();
@@ -161,6 +190,35 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile } = 
           } catch {}
         });
 
+        // Escuta de respostas recebidas (Auto-Stop de cadencia + Auto Opt-Out)
+        sock.ev.on('messages.upsert', async (upsert) => {
+          if (state.sock !== sock || state.stopped || state.yielded) return;
+          if (!onIncomingMessage) return;
+          if (upsert?.type && upsert.type !== 'notify') return;
+          const msgs = Array.isArray(upsert?.messages) ? upsert.messages : [];
+          for (const msg of msgs) {
+            try {
+              if (!msg || !msg.key || msg.key.fromMe) continue;
+              const rjid = String(msg.key.remoteJid || '');
+              if (!rjid || rjid.endsWith('@g.us') || rjid === 'status@broadcast') continue;
+              const phone = extractSenderDigits(msg);
+              if (!phone) continue;
+              const text = extractMessageText(msg.message).trim();
+              const at = msg.messageTimestamp
+                ? new Date(Number(msg.messageTimestamp) * 1000).toISOString()
+                : new Date().toISOString();
+              onIncomingMessage({
+                phone,
+                jid: rjid,
+                text,
+                pushName: String(msg.pushName || '').trim(),
+                messageId: String(msg.key.id || ''),
+                at,
+              });
+            } catch {}
+          }
+        });
+
         sock.ev.on('connection.update', async (update) => {
           if (state.sock !== sock || state.stopped || state.yielded) return;
           const { connection, lastDisconnect, qr } = update;
@@ -275,7 +333,50 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile } = 
     return `${digits}@s.whatsapp.net`;
   }
 
-  async function sendText(phoneDigits, text) {
+  async function checkNumbersOnWhatsApp(phoneList = []) {
+    await ensureStarted();
+    if (state.status !== 'ready' || !state.sock) {
+      throw new Error('WhatsApp não conectado para validar números.');
+    }
+    const cleaned = [...new Set(phoneList.map((p) => String(p || '').replace(/\D/g, '')).filter((d) => d.length >= 8))];
+    const results = [];
+    const chunkSize = 25;
+    for (let i = 0; i < cleaned.length; i += chunkSize) {
+      const batch = cleaned.slice(i, i + chunkSize);
+      try {
+        const res = await state.sock.onWhatsApp(...batch);
+        const byDigits = new Map();
+        if (Array.isArray(res)) {
+          for (const entry of res) {
+            const jidDigits = String(entry?.jid || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+            if (jidDigits) byDigits.set(jidDigits, entry);
+          }
+        }
+        for (const p of batch) {
+          // Match exact or BR 9th-digit / MX 521 variants
+          let hit = byDigits.get(p);
+          if (!hit && Array.isArray(res)) {
+            hit = res.find((e) => {
+              const jd = String(e?.jid || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+              return jd && (jd.endsWith(p.slice(-8)) || p.endsWith(jd.slice(-8)));
+            });
+          }
+          results.push({
+            phone: p,
+            exists: Boolean(hit?.exists),
+            jid: hit?.jid || '',
+          });
+        }
+      } catch (err) {
+        for (const p of batch) {
+          results.push({ phone: p, exists: false, jid: '', error: err?.message || 'erro na consulta' });
+        }
+      }
+    }
+    return results;
+  }
+
+  async function sendContentInternal(phoneDigits, contentObj, { extraTextAfter = '' } = {}) {
     await ensureStarted();
     if (state.status !== 'ready' || !state.sock) {
       return {
@@ -304,7 +405,10 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile } = 
         };
       }
 
-      const result = await state.sock.sendMessage(jid, { text: String(text) });
+      const result = await state.sock.sendMessage(jid, contentObj);
+      if (extraTextAfter && String(extraTextAfter).trim()) {
+        await state.sock.sendMessage(jid, { text: String(extraTextAfter).trim() }).catch(() => {});
+      }
       return {
         ok: true,
         status: 200,
@@ -317,7 +421,10 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile } = 
         try {
           const digits = String(phoneDigits || '').replace(/\D/g, '');
           const fallbackJid = `${digits}@s.whatsapp.net`;
-          const result = await state.sock.sendMessage(fallbackJid, { text: String(text) });
+          const result = await state.sock.sendMessage(fallbackJid, contentObj);
+          if (extraTextAfter && String(extraTextAfter).trim()) {
+            await state.sock.sendMessage(fallbackJid, { text: String(extraTextAfter).trim() }).catch(() => {});
+          }
           return {
             ok: true,
             status: 200,
@@ -340,6 +447,44 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile } = 
         provider: 'whatsapp',
       };
     }
+  }
+
+  async function sendText(phoneDigits, text) {
+    return sendContentInternal(phoneDigits, { text: String(text) });
+  }
+
+  async function sendMedia(phoneDigits, { kind, buffer, mimetype, filename, caption = '', ptt = true } = {}) {
+    if (!Buffer.isBuffer(buffer) || !buffer.length) {
+      return { ok: false, status: 400, response: 'Arquivo de mídia vazio ou inválido.', provider: 'whatsapp' };
+    }
+    const k = String(kind || '').toLowerCase();
+    const cleanCaption = String(caption || '').trim();
+
+    if (k === 'image') {
+      return sendContentInternal(phoneDigits, {
+        image: buffer,
+        mimetype: mimetype || 'image/jpeg',
+        caption: cleanCaption || undefined,
+      });
+    }
+    if (k === 'audio') {
+      // WhatsApp PTT voice notes do not support captions natively; if text is also supplied, send text immediately after
+      return sendContentInternal(
+        phoneDigits,
+        {
+          audio: buffer,
+          mimetype: mimetype || 'audio/ogg; codecs=opus',
+          ptt: ptt !== false,
+        },
+        { extraTextAfter: cleanCaption }
+      );
+    }
+    return sendContentInternal(phoneDigits, {
+      document: buffer,
+      mimetype: mimetype || 'application/pdf',
+      fileName: filename || 'documento.pdf',
+      caption: cleanCaption || undefined,
+    });
   }
 
   async function logout() {
@@ -371,5 +516,14 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile } = 
     closeSocketQuietly();
   }
 
-  return { start, ensureStarted, getStatus, sendText, logout, shutdown };
+  return {
+    start,
+    ensureStarted,
+    getStatus,
+    sendText,
+    sendMedia,
+    checkNumbersOnWhatsApp,
+    logout,
+    shutdown,
+  };
 }

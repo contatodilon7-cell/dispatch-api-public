@@ -1,8 +1,9 @@
-// language: Node 22+ ESM | Defensive Perimeter Engine: Hardening Headers, Rate Limit, Honeypot Traps, Payload Sensor, Geo Intel & Alerts
+// language: Node 22+ ESM | Defensive Perimeter Engine v3: Hardening Headers, Rate Limit, Honeypot + Interactive Decoy Panel, Canary Tokens, Anti-Hijack, Geo/Whitelist Admin Gate, Payload Sensor & Alerts
 import { ADMIN_WORKSPACE_ID } from './db.js';
 
 export const DEFAULT_SECURITY_CONFIG = {
   honeypotEnabled: true,
+  interactiveTrapEnabled: true,
   honeypotAutoBan: true,
   honeypotBanHours: 168,
   honeypotTarpitMs: 950,
@@ -10,10 +11,15 @@ export const DEFAULT_SECURITY_CONFIG = {
   bruteForceBanHours: 24,
   allowWebKeyLogin: true,
   lockdownMode: false,
+  antiHijackEnabled: true,
+  adminAllowedCountries: '',
+  adminWhitelistOnly: false,
   alertWhatsappPhone: '',
   alertWebhookUrl: '',
   alertMinSeverity: 'high',
 };
+
+export const INTERACTIVE_DECOY_PATHS = /^\/(admin-panel|painel-antigo|backup-keys|root-console|internal-admin|painel-v1|sysadmin|legacy-admin)(\/|$)/i;
 
 export const HONEYPOT_RULES = [
   {
@@ -36,7 +42,7 @@ export const HONEYPOT_RULES = [
     score: 100,
     label: 'Tentativa de baixar banco SQLite / backup / código-fonte',
     test: (p) => /^\/(backup|dump|database|db|dispatch)\.(sql|sqlite|sqlite3|db|zip|tar|gz|bak)$/i.test(p)
-      || /^\/(server|db|security|wa-manager|webhooks|whatsapp|personalizer)\.js$/i.test(p)
+      || /^\/(server|db|security|wa-manager|webhooks|whatsapp|personalizer|totp)\.js$/i.test(p)
       || /^\/(package(-lock)?\.json|dockerfile|docker-compose\.ya?ml|watchdog\.ps1)$/i.test(p)
       || /\.(bak|old|orig|swp|sql|sqlite|db|env|log)$/i.test(p),
   },
@@ -65,14 +71,14 @@ export const HONEYPOT_RULES = [
 ];
 
 export const ACTIVE_HONEYPOT_PATHS_DISPLAY = [
-  '/.env · /.env.production · /.git/config',
-  '/config.json · /KEY.txt · /dispatch.db · /backup.sql',
-  '/server.js · /package.json · /Dockerfile',
-  '/wp-login.php · /wp-admin · /phpmyadmin · /admin.php',
-  '/shell.php · /cmd.php · /xmlrpc.php · /cgi-bin/*',
+  'Falso Painel Admin Interativo: /admin-panel · /painel-antigo · /backup-keys · /root-console · /sysadmin (coleta Canvas/WebGL/GPU/TZ + credenciais)',
+  'Chaves Isca (Canary Tokens): dsp_live_... — uso imediato dispara alerta crítico e auto-ban',
+  'Anti-Hijack de Sessão: derruba cookie clonado se mudar dispositivo/país no meio da sessão',
+  '/.env · /.env.production · /.git/config · /config.json · /KEY.txt · /dispatch.db · /backup.sql',
+  '/server.js · /package.json · /Dockerfile · /wp-login.php · /phpmyadmin · /shell.php',
   '/api/admin · /api/debug · /v1/internal/keys · /swagger.json',
   'Campo fantasma anti-bot (company_code) no formulário de Login',
-  'Sensor de payload: SQLi · XSS · Path Traversal · JNDI · Proto Pollution',
+  'Sensor de payload: SQLi · XSS · Path Traversal · JNDI · Command Injection · Proto Pollution',
 ];
 
 const SEVERITY_RANK = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
@@ -83,7 +89,6 @@ export function normalizeIp(raw) {
   if (s.includes(',')) s = s.split(',')[0].trim();
   if (s.startsWith('::ffff:')) s = s.slice(7);
   if (s === '::1') return '127.0.0.1';
-  // Strip port if IPv4:port
   if (/^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(s)) s = s.split(':')[0];
   return s.slice(0, 64);
 }
@@ -145,6 +150,11 @@ export function parseDeviceLabel(uaRaw) {
   else if (/Firefox\//i.test(ua)) browser = 'Firefox';
   else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) browser = 'Safari';
   return `${os} · ${browser}`;
+}
+
+export function extractUaFamily(uaRaw) {
+  const label = parseDeviceLabel(uaRaw);
+  return label.toLowerCase().replace(/\s+/g, '');
 }
 
 export function collectForensicHeaders(req) {
@@ -210,6 +220,7 @@ export function detectAttackPayload(req, { inspectBody = true } = {}) {
       if ('password' in safeClone) safeClone.password = safeClone.password ? '[REDACTED]' : '';
       if ('currentPassword' in safeClone) safeClone.currentPassword = '[REDACTED]';
       if ('newPassword' in safeClone) safeClone.newPassword = '[REDACTED]';
+      if ('dataBase64' in safeClone) safeClone.dataBase64 = '[BINARY]';
       serialized = JSON.stringify(safeClone).slice(0, 3000);
     } catch {}
     const bodyHit = checkText(serialized, 'BODY');
@@ -219,11 +230,158 @@ export function detectAttackPayload(req, { inspectBody = true } = {}) {
   return null;
 }
 
+export function buildDecoyAdminHtml(canaryToken = '') {
+  const hiddenHint = canaryToken
+    ? `<!-- legacy-fallback-key: ${canaryToken} -->`
+    : '<!-- dispatch-legacy-admin-v1 -->';
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dispatch Legacy Console · Admin</title>
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #070a08; color: #e4ece7; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; padding: 20px; }
+    .box { width: 100%; max-width: 400px; padding: 28px 24px; border: 1px solid rgba(0,194,71,.28); border-radius: 10px; background: #0c120e; box-shadow: 0 24px 60px rgba(0,0,0,.78); }
+    .eyebrow { font-size: 11px; letter-spacing: .12em; color: #00c247; text-transform: uppercase; margin-bottom: 6px; }
+    h1 { margin: 0 0 6px; font-size: 19px; color: #f4f7f5; }
+    p { margin: 0 0 18px; font-size: 12px; color: #84928a; line-height: 1.5; }
+    label { display: block; font-size: 11px; color: #a7b5ad; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .06em; }
+    input { width: 100%; height: 40px; padding: 0 12px; margin-bottom: 13px; border-radius: 6px; border: 1px solid rgba(255,255,255,.12); background: #050806; color: #f4f7f5; font-family: inherit; font-size: 13px; }
+    input:focus { outline: none; border-color: #00c247; }
+    button { width: 100%; height: 42px; border: 0; border-radius: 6px; background: #00c247; color: #04160a; font-weight: 700; font-size: 13px; cursor: pointer; letter-spacing: .04em; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .msg { margin-top: 12px; font-size: 12px; color: #f5c814; min-height: 18px; }
+    .foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); font-size: 11px; color: #5c6a62; display: flex; justify-content: space-between; }
+  </style>
+</head>
+<body>
+  ${hiddenHint}
+  <main class="box">
+    <div class="eyebrow">● INTERNAL NODE · LEGACY GATEWAY</div>
+    <h1>Console Administrativo</h1>
+    <p>Autentique com credencial administrativa ou chave mestre para acessar backups e chaves da instância.</p>
+    <form id="decoyForm" autocomplete="off">
+      <label for="decoyUser">Usuário / E-mail Root</label>
+      <input id="decoyUser" name="user" type="text" placeholder="admin@interno.local" required />
+      <label for="decoySecret">Senha ou Master Key</label>
+      <input id="decoySecret" name="secret" type="password" placeholder="••••••••••••" required />
+      <button id="decoyBtn" type="submit">Autenticar sessão</button>
+      <div id="decoyMsg" class="msg"></div>
+    </form>
+    <div class="foot"><span>build 1.4.2-legacy</span><span>TLS/Internal</span></div>
+  </main>
+  <script src="/sys-core/init.js" defer></script>
+</body>
+</html>`;
+}
+
+export const DECOY_TELEMETRY_SCRIPT = `(() => {
+  function hashStr(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+  function getCanvasFp() {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 240; c.height = 48;
+      const ctx = c.getContext('2d');
+      ctx.textBaseline = 'top';
+      ctx.font = '14px Arial';
+      ctx.fillStyle = '#069';
+      ctx.fillRect(4, 4, 90, 24);
+      ctx.fillStyle = '#0f0';
+      ctx.fillText('dispatch-fp-v3', 8, 10);
+      return hashStr(c.toDataURL());
+    } catch { return ''; }
+  }
+  function getWebGl() {
+    try {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+      if (!gl) return { vendor: '', renderer: '' };
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      return {
+        vendor: dbg ? String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || '') : String(gl.getParameter(gl.VENDOR) || ''),
+        renderer: dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : String(gl.getParameter(gl.RENDERER) || ''),
+      };
+    } catch { return { vendor: '', renderer: '' }; }
+  }
+  function collectFp() {
+    const gl = getWebGl();
+    return {
+      path: location.pathname,
+      canvasHash: getCanvasFp(),
+      gpuVendor: gl.vendor.slice(0, 100),
+      gpuRenderer: gl.renderer.slice(0, 140),
+      screen: screen.width + 'x' + screen.height + '@' + (window.devicePixelRatio || 1) + 'x/' + screen.colorDepth + 'b',
+      tz: (Intl.DateTimeFormat().resolvedOptions().timeZone || '').slice(0, 64),
+      langs: (navigator.languages || [navigator.language || '']).slice(0, 5).join(','),
+      cores: navigator.hardwareConcurrency || 0,
+      memGb: navigator.deviceMemory || 0,
+      platform: String(navigator.platform || '').slice(0, 64),
+      touch: navigator.maxTouchPoints || 0,
+      webdriver: Boolean(navigator.webdriver),
+    };
+  }
+  function sendBeaconJson(payload) {
+    try {
+      fetch('/v1/decoy/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {}
+  }
+  const fp = collectFp();
+  sendBeaconJson({ stage: 'visit', fp });
+  const form = document.getElementById('decoyForm');
+  const btn = document.getElementById('decoyBtn');
+  const msg = document.getElementById('decoyMsg');
+  if (form) {
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const enteredUser = (document.getElementById('decoyUser')?.value || '').trim().slice(0, 120);
+      const enteredSecret = (document.getElementById('decoySecret')?.value || '').slice(0, 120);
+      if (btn) { btn.disabled = true; btn.textContent = 'Verificando certificado...'; }
+      if (msg) msg.textContent = 'Validando assinatura e chaves do nó...';
+      sendBeaconJson({ stage: 'submit', fp, enteredUser, enteredSecret });
+      setTimeout(() => {
+        if (msg) msg.textContent = 'Sincronizando sessão segura (aguarde)...';
+      }, 2400);
+      setTimeout(() => {
+        if (btn) { btn.disabled = false; btn.textContent = 'Autenticar sessão'; }
+        if (msg) msg.textContent = 'Tempo limite do módulo interno (ERR_CERT_NODE_408). Tente novamente.';
+      }, 6500);
+    });
+  }
+})();`;
+
+export function formatForensicCsv(dossier) {
+  const esc = (v) => {
+    const s = String(v ?? '').replace(/\r?\n/g, ' ');
+    return /[;"\t,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const header = ['id', 'at', 'severity', 'category', 'ruleId', 'ip', 'country', 'city', 'isp', 'asn', 'isProxy', 'method', 'path', 'actionTaken', 'userEmail', 'userAgent', 'payloadSnippet'].join(';');
+  const rows = (dossier?.events || []).map((e) =>
+    [e.id, e.at, e.severity, e.category, e.ruleId, e.ip, e.country, e.city, e.isp, e.asn, e.isProxy ? '1' : '0', e.method, e.path, e.actionTaken, e.userEmail, e.userAgent, e.payloadSnippet]
+      .map(esc)
+      .join(';')
+  );
+  return [header, ...rows].join('\n');
+}
+
 export function createSecurityEngine({ store, waManager }) {
-  // In-memory sliding windows (auto-cleaned)
-  const failWindows = new Map();       // ip -> [timestamps]
-  const rateWindows = new Map();       // bucketKey -> [timestamps]
-  const alertThrottle = new Map();     // ip:ruleId -> lastSentMs
+  const failWindows = new Map();
+  const rateWindows = new Map();
+  const alertThrottle = new Map();
   const geoInFlight = new Set();
 
   function getConfig() {
@@ -233,8 +391,17 @@ export function createSecurityEngine({ store, waManager }) {
 
   function saveConfig(patch = {}) {
     const cur = getConfig();
+    const cleanCountries = patch.adminAllowedCountries !== undefined
+      ? String(patch.adminAllowedCountries || '')
+          .toUpperCase()
+          .split(/[\s,;]+/)
+          .map((c) => c.replace(/[^A-Z]/g, '').slice(0, 2))
+          .filter((c) => c.length === 2)
+          .join(',')
+      : cur.adminAllowedCountries;
     const next = {
       honeypotEnabled: patch.honeypotEnabled !== undefined ? Boolean(patch.honeypotEnabled) : cur.honeypotEnabled,
+      interactiveTrapEnabled: patch.interactiveTrapEnabled !== undefined ? Boolean(patch.interactiveTrapEnabled) : cur.interactiveTrapEnabled,
       honeypotAutoBan: patch.honeypotAutoBan !== undefined ? Boolean(patch.honeypotAutoBan) : cur.honeypotAutoBan,
       honeypotBanHours: patch.honeypotBanHours !== undefined ? Math.max(0, Math.min(8760, Number(patch.honeypotBanHours) || 0)) : cur.honeypotBanHours,
       honeypotTarpitMs: patch.honeypotTarpitMs !== undefined ? Math.max(0, Math.min(4000, Number(patch.honeypotTarpitMs) || 0)) : cur.honeypotTarpitMs,
@@ -242,6 +409,9 @@ export function createSecurityEngine({ store, waManager }) {
       bruteForceBanHours: patch.bruteForceBanHours !== undefined ? Math.max(1, Math.min(8760, Number(patch.bruteForceBanHours) || 24)) : cur.bruteForceBanHours,
       allowWebKeyLogin: patch.allowWebKeyLogin !== undefined ? Boolean(patch.allowWebKeyLogin) : cur.allowWebKeyLogin,
       lockdownMode: patch.lockdownMode !== undefined ? Boolean(patch.lockdownMode) : cur.lockdownMode,
+      antiHijackEnabled: patch.antiHijackEnabled !== undefined ? Boolean(patch.antiHijackEnabled) : cur.antiHijackEnabled,
+      adminAllowedCountries: cleanCountries,
+      adminWhitelistOnly: patch.adminWhitelistOnly !== undefined ? Boolean(patch.adminWhitelistOnly) : cur.adminWhitelistOnly,
       alertWhatsappPhone: patch.alertWhatsappPhone !== undefined ? String(patch.alertWhatsappPhone || '').replace(/\D/g, '').slice(0, 20) : cur.alertWhatsappPhone,
       alertWebhookUrl: patch.alertWebhookUrl !== undefined ? String(patch.alertWebhookUrl || '').trim().slice(0, 400) : cur.alertWebhookUrl,
       alertMinSeverity: ['medium', 'high', 'critical'].includes(patch.alertMinSeverity) ? patch.alertMinSeverity : cur.alertMinSeverity,
@@ -312,7 +482,7 @@ export function createSecurityEngine({ store, waManager }) {
       `• Alvo: ${event.method || 'GET'} ${event.path || '/'}`,
       `• Ação: ${event.actionTaken || 'logged'}`,
       event.userEmail ? `• Conta/Alvo: ${event.userEmail}` : null,
-      event.payloadSnippet ? `• Amostra: ${event.payloadSnippet.slice(0, 140)}` : null,
+      event.payloadSnippet ? `• Amostra: ${event.payloadSnippet.slice(0, 180)}` : null,
       `• Dispositivo: ${parseDeviceLabel(event.userAgent)}`,
     ].filter(Boolean).join('\n');
 
@@ -351,6 +521,7 @@ export function createSecurityEngine({ store, waManager }) {
     const ip = details.ip || extractClientIp(req);
     const cached = store.getIpIntelCache(ip);
     const cfCountry = req ? String(req.headers['cf-ipcountry'] || '') : '';
+    const extraHeaders = details.headersExtra && typeof details.headersExtra === 'object' ? details.headersExtra : {};
     const event = store.insertSecurityEvent({
       category: details.category || 'probe',
       severity: details.severity || 'medium',
@@ -372,7 +543,7 @@ export function createSecurityEngine({ store, waManager }) {
       workspaceId: details.workspaceId || '',
       userEmail: details.userEmail || '',
       payloadSnippet: details.payloadSnippet || '',
-      headers: req ? collectForensicHeaders(req) : {},
+      headers: { ...(req ? collectForensicHeaders(req) : {}), ...extraHeaders },
       actionTaken: details.actionTaken || 'logged',
       acknowledged: details.acknowledged ?? (SEVERITY_RANK[details.severity || 'medium'] < 3),
     });
@@ -392,6 +563,117 @@ export function createSecurityEngine({ store, waManager }) {
     arr.push(now);
     rateWindows.set(key, arr);
     return { allowed: arr.length <= maxRequests, count: arr.length, remaining: Math.max(0, maxRequests - arr.length) };
+  }
+
+  function checkCanaryKey(req, rawKey) {
+    const clean = String(rawKey || '').trim();
+    if (!clean) return null;
+    const canary = store.matchCanaryToken(clean);
+    if (!canary) return null;
+    const ip = extractClientIp(req);
+    const cfg = getConfig();
+    store.recordCanaryHit(canary.id, ip);
+
+    let actionTaken = 'blocked';
+    if (cfg.honeypotAutoBan && !isProtectedIp(ip)) {
+      actionTaken = 'auto_banned';
+      const cached = store.getIpIntelCache(ip);
+      const geoSummary = cached ? [cached.country, cached.city, cached.isp].filter(Boolean).join(' · ') : '';
+      store.upsertIpBan({
+        ip,
+        reason: `Chave isca (Canary Token) acionada: ${canary.label}`,
+        ruleId: 'CANARY_TOKEN_TRIGGERED',
+        source: 'auto',
+        score: 100,
+        durationHours: cfg.honeypotBanHours,
+        geoSummary,
+      });
+    }
+    recordEvent(req, {
+      category: 'canary',
+      severity: 'critical',
+      ruleId: 'CANARY_TOKEN_TRIGGERED',
+      score: 100,
+      ip,
+      payloadSnippet: `Chave isca "${canary.label}" usada em ${req.method} ${req.path}`,
+      actionTaken,
+    });
+    return canary;
+  }
+
+  function checkSessionHijack(req, ctx) {
+    const cfg = getConfig();
+    if (!cfg.antiHijackEnabled || !ctx || ctx.authType !== 'session' || !ctx.sessionMeta) return { hijacked: false };
+    const ip = extractClientIp(req);
+    if (isProtectedIp(ip)) return { hijacked: false };
+
+    const initIp = ctx.sessionMeta.initialIp || '';
+    const initUa = ctx.sessionMeta.uaFamily || '';
+    const curUa = extractUaFamily(req.headers['user-agent'] || '');
+    const initCountry = String(ctx.sessionMeta.initialCountry || '').toUpperCase();
+    const cachedGeo = store.getIpIntelCache(ip);
+    const curCountry = String(req.headers['cf-ipcountry'] || cachedGeo?.countryCode || cachedGeo?.country || '').toUpperCase();
+
+    const ipChanged = Boolean(initIp && ip && initIp !== ip);
+    const uaChanged = Boolean(initUa && curUa && initUa !== curUa);
+    const countryChanged = Boolean(initCountry && curCountry && initCountry !== 'LOCAL' && curCountry !== 'LOCAL' && initCountry !== curCountry);
+
+    if (ipChanged && (uaChanged || countryChanged)) {
+      store.revokeSessionByHash(ctx.sessionHash);
+      recordEvent(req, {
+        category: 'hijack',
+        severity: 'critical',
+        ruleId: 'SESSION_HIJACK_DETECTED',
+        score: 100,
+        ip,
+        workspaceId: ctx.workspace?.id || '',
+        userEmail: ctx.user?.email || '',
+        payloadSnippet: `Cookie usado de outro ambiente: origem ${initIp} (${initCountry || '?'}/${initUa}) -> atual ${ip} (${curCountry || '?'}/${curUa})`,
+        actionTaken: 'revoked',
+      });
+      return { hijacked: true };
+    }
+    return { hijacked: false };
+  }
+
+  function checkAdminAccessGate(req, userEmail = '') {
+    const cfg = getConfig();
+    const ip = extractClientIp(req);
+    if (isProtectedIp(ip)) return { allowed: true };
+
+    if (cfg.adminWhitelistOnly) {
+      recordEvent(req, {
+        category: 'auth_fail',
+        severity: 'high',
+        ruleId: 'ADMIN_WHITELIST_BLOCK',
+        score: 85,
+        ip,
+        userEmail,
+        payloadSnippet: `Tentativa de acesso Admin bloqueada pela trava de Whitelist (${ip})`,
+        actionTaken: 'blocked',
+      });
+      return { allowed: false, error: 'Acesso Admin restrito aos IPs autorizados na Whitelist.' };
+    }
+
+    const allowedList = String(cfg.adminAllowedCountries || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+    if (allowedList.length) {
+      const cached = store.getIpIntelCache(ip);
+      const cc = String(req.headers['cf-ipcountry'] || cached?.countryCode || '').trim().toUpperCase();
+      if (cc && cc.length === 2 && !allowedList.includes(cc)) {
+        recordEvent(req, {
+          category: 'auth_fail',
+          severity: 'high',
+          ruleId: 'ADMIN_GEO_BLOCK',
+          score: 85,
+          ip,
+          userEmail,
+          payloadSnippet: `Tentativa de acesso Admin fora dos países permitidos (${cc} não está em ${allowedList.join(',')})`,
+          actionTaken: 'blocked',
+        });
+        return { allowed: false, error: 'Acesso Admin bloqueado para esta região geográfica.' };
+      }
+    }
+    return { allowed: true };
   }
 
   function recordAuthFailure(req, { ruleId = 'LOGIN_FAIL', userEmail = '', payloadSnippet = '' } = {}) {
@@ -459,13 +741,14 @@ export function createSecurityEngine({ store, waManager }) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+    // Allow microphone on same-origin ONLY so the PTT audio recorder works cleanly inside Dispatch
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=(), usb=()');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
     );
     const isHttps = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
     if (isHttps) {
@@ -475,7 +758,6 @@ export function createSecurityEngine({ store, waManager }) {
   }
 
   function banGateMiddleware(req, res, next) {
-    // Allow internal localhost healthcheck probes from Docker/Coolify
     const ip = extractClientIp(req);
     if ((req.path === '/health' || req.path === '/v1/health') && isPrivateOrLocalIp(ip)) {
       return next();
@@ -485,7 +767,6 @@ export function createSecurityEngine({ store, waManager }) {
     const ban = store.getIpBan(ip);
     if (!ban) return next();
 
-    // Throttle ban hit logs to avoid flooding DB
     const hitRate = checkRateLimit('ban_log', ip, 1, 60_000);
     if (hitRate.allowed) {
       recordEvent(req, {
@@ -506,10 +787,26 @@ export function createSecurityEngine({ store, waManager }) {
     const cfg = getConfig();
     const p = String(req.path || '/');
 
-    // Never interfere with internal healthcheck
     if ((p === '/health' || p === '/v1/health') && isPrivateOrLocalIp(ip)) return next();
 
-    // 1. Check Honeypot / Canary Decoy Paths
+    // 0. Interactive Decoy Admin Trap (captures machine fingerprint + entered credentials before banning)
+    if (cfg.honeypotEnabled && cfg.interactiveTrapEnabled && req.method === 'GET' && INTERACTIVE_DECOY_PATHS.test(p)) {
+      const canaries = store.listCanaryTokens();
+      const firstCanary = canaries[0]?.token || '';
+      recordEvent(req, {
+        category: 'honeypot',
+        severity: 'high',
+        ruleId: 'DECOY_PANEL_OPEN',
+        score: 90,
+        ip,
+        payloadSnippet: `Visitante abriu falso painel admin: ${p}`,
+        actionTaken: 'decoy_served',
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).type('text/html; charset=utf-8').send(buildDecoyAdminHtml(firstCanary));
+    }
+
+    // 1. Check Classic Honeypot Paths
     if (cfg.honeypotEnabled) {
       const trap = matchHoneypotPath(p);
       if (trap) {
@@ -543,17 +840,14 @@ export function createSecurityEngine({ store, waManager }) {
         const respondDecoy = () => {
           res.status(404).type('text/plain').send('Not Found');
         };
-        if (delay > 0) {
-          setTimeout(respondDecoy, delay);
-        } else {
-          respondDecoy();
-        }
+        if (delay > 0) setTimeout(respondDecoy, delay);
+        else respondDecoy();
         return;
       }
     }
 
-    // 2. Check Attack Payloads (skip normal authenticated message bodies to avoid false positives)
-    const skipBodyRoutes = /^\/v1\/(messages|campaign\/|templates|bases|panel-config|ai\/|webhooks\/in\/|admin\/master-ai)/i.test(p);
+    // 2. Check Attack Payloads (skip media/message/decoy-telemetry bodies to avoid false positives)
+    const skipBodyRoutes = /^\/v1\/(messages|campaign\/|templates|bases|panel-config|ai\/|webhooks\/|admin\/master-ai|media\/|decoy\/telemetry)/i.test(p);
     const probe = detectAttackPayload(req, { inspectBody: !skipBodyRoutes });
     if (probe) {
       const protectedIp = isProtectedIp(ip);
@@ -587,7 +881,6 @@ export function createSecurityEngine({ store, waManager }) {
     return next();
   }
 
-  // Periodic memory cleanup for rate/fail maps
   const gcTimer = setInterval(() => {
     const cutoff = Date.now() - 15 * 60_000;
     for (const [k, arr] of failWindows) {
@@ -612,10 +905,14 @@ export function createSecurityEngine({ store, waManager }) {
     isProtectedIp,
     extractClientIp,
     parseDeviceLabel,
+    extractUaFamily,
     enrichIpAsync,
     sendExternalAlert,
     recordEvent,
     checkRateLimit,
+    checkCanaryKey,
+    checkSessionHijack,
+    checkAdminAccessGate,
     recordAuthFailure,
     clearAuthFailures,
     headersMiddleware,

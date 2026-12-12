@@ -329,21 +329,109 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     CREATE INDEX IF NOT EXISTS idx_sec_events_ip ON security_events(ip, id DESC);
     CREATE INDEX IF NOT EXISTS idx_sec_events_sev ON security_events(severity, acknowledged, id DESC);
     CREATE INDEX IF NOT EXISTS idx_sec_events_cat ON security_events(category, id DESC);
+
+    CREATE TABLE IF NOT EXISTS media_assets (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'document',
+      filename TEXT NOT NULL DEFAULT '',
+      mimetype TEXT NOT NULL DEFAULT 'application/octet-stream',
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      rel_path TEXT NOT NULL,
+      ptt INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS incoming_replies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      channel_id TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL,
+      push_name TEXT NOT NULL DEFAULT '',
+      text TEXT NOT NULL DEFAULT '',
+      action_taken TEXT NOT NULL DEFAULT 'logged',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS canary_tokens (
+      id TEXT PRIMARY KEY,
+      token TEXT UNIQUE NOT NULL,
+      label TEXT NOT NULL DEFAULT 'Chave isca',
+      hits INTEGER NOT NULL DEFAULT 0,
+      last_hit_at TEXT NOT NULL DEFAULT '',
+      last_hit_ip TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      at TEXT NOT NULL,
+      workspace_id TEXT NOT NULL DEFAULT '',
+      actor_email TEXT NOT NULL DEFAULT '',
+      actor_role TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL,
+      target TEXT NOT NULL DEFAULT '',
+      detail TEXT NOT NULL DEFAULT '',
+      ip TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_media_ws ON media_assets(workspace_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_replies_ws ON incoming_replies(workspace_id, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_audit_ws ON audit_logs(workspace_id, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_audit_all ON audit_logs(id DESC);
   `);
 
   // Safe schema migrations for existing SQLite databases (preserves live sessions & data)
   {
-    const sessionCols = new Set(db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name));
-    const addSessionCol = (col, ddl) => {
-      if (!sessionCols.has(col)) {
-        try { db.exec(`ALTER TABLE sessions ADD COLUMN ${ddl}`); } catch {}
+    const addColIfMissing = (table, col, ddl) => {
+      const cols = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+      if (!cols.has(col)) {
+        try { db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`); } catch {}
       }
     };
-    addSessionCol('ip', "ip TEXT NOT NULL DEFAULT ''");
-    addSessionCol('user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
-    addSessionCol('device_label', "device_label TEXT NOT NULL DEFAULT ''");
-    addSessionCol('auth_method', "auth_method TEXT NOT NULL DEFAULT 'password'");
-    addSessionCol('last_seen_at', "last_seen_at TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('sessions', 'ip', "ip TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('sessions', 'user_agent', "user_agent TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('sessions', 'device_label', "device_label TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('sessions', 'auth_method', "auth_method TEXT NOT NULL DEFAULT 'password'");
+    addColIfMissing('sessions', 'last_seen_at', "last_seen_at TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('sessions', 'initial_ip', "initial_ip TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('sessions', 'initial_country', "initial_country TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('sessions', 'initial_asn', "initial_asn TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('sessions', 'ua_family', "ua_family TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('sessions', 'impersonate_workspace_id', "impersonate_workspace_id TEXT NOT NULL DEFAULT ''");
+
+    addColIfMissing('workspaces', 'monthly_send_limit', 'monthly_send_limit INTEGER NOT NULL DEFAULT 0');
+    addColIfMissing('workspaces', 'send_used_month', "send_used_month TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('workspaces', 'send_used_count', 'send_used_count INTEGER NOT NULL DEFAULT 0');
+    addColIfMissing('workspaces', 'plan_expires_at', "plan_expires_at TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('workspaces', 'auto_pause_expired', 'auto_pause_expired INTEGER NOT NULL DEFAULT 1');
+    addColIfMissing('workspaces', 'plan_name', "plan_name TEXT NOT NULL DEFAULT 'Pro'");
+    addColIfMissing('workspaces', 'webhook_stop_on_reply', 'webhook_stop_on_reply INTEGER NOT NULL DEFAULT 1');
+    addColIfMissing('workspaces', 'auto_optout_enabled', 'auto_optout_enabled INTEGER NOT NULL DEFAULT 1');
+    addColIfMissing('workspaces', 'auto_optout_keywords', "auto_optout_keywords TEXT NOT NULL DEFAULT 'sair,parar,pare,stop,cancelar,remover,descadastrar,nao quero,não quero'");
+
+    addColIfMissing('users', 'totp_secret', "totp_secret TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('users', 'totp_enabled', 'totp_enabled INTEGER NOT NULL DEFAULT 0');
+    addColIfMissing('users', 'totp_backup_codes_json', "totp_backup_codes_json TEXT NOT NULL DEFAULT '[]'");
+
+    addColIfMissing('channels', 'daily_limit', 'daily_limit INTEGER NOT NULL DEFAULT 0');
+    addColIfMissing('channels', 'consecutive_fails', 'consecutive_fails INTEGER NOT NULL DEFAULT 0');
+    addColIfMissing('channels', 'circuit_breaker_max', 'circuit_breaker_max INTEGER NOT NULL DEFAULT 5');
+    addColIfMissing('channels', 'paused_until', "paused_until TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('channels', 'last_error_reason', "last_error_reason TEXT NOT NULL DEFAULT ''");
+
+    addColIfMissing('campaigns', 'scheduled_start_at', "scheduled_start_at TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('campaigns', 'media_id', "media_id TEXT NOT NULL DEFAULT ''");
+
+    addColIfMissing('webhook_events', 'cadence_group_id', "cadence_group_id TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('webhook_events', 'step_index', 'step_index INTEGER NOT NULL DEFAULT 1');
+    addColIfMissing('webhook_events', 'step_total', 'step_total INTEGER NOT NULL DEFAULT 1');
+    addColIfMissing('webhook_events', 'step_message', "step_message TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('webhook_events', 'media_id', "media_id TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('webhook_events', 'attributed_revenue', 'attributed_revenue REAL NOT NULL DEFAULT 0');
+    addColIfMissing('webhook_events', 'attributed_send_log_id', 'attributed_send_log_id INTEGER NOT NULL DEFAULT 0');
+
+    addColIfMissing('send_logs', 'media_kind', "media_kind TEXT NOT NULL DEFAULT ''");
   }
 
   function kvGet(workspaceId, key) {
@@ -522,10 +610,76 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
     // Purge expired sessions on boot
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
+
+    // Seed 1 default canary token so perimeter traps can plant it immediately
+    const canaryCnt = db.prepare('SELECT COUNT(*) AS n FROM canary_tokens').get()?.n || 0;
+    if (canaryCnt === 0) {
+      db.prepare(`
+        INSERT INTO canary_tokens (id, token, label, hits, created_at)
+        VALUES (?, ?, ?, 0, ?)
+      `).run('cnr_' + crypto.randomBytes(6).toString('hex'), randomToken('dsp_live_', 18), 'Isca Padrão (Painel Falso / .env)', now);
+    }
+
     return { bootstrapCredentials };
   }
 
   const bootInfo = bootstrap();
+
+  function todayKeyBr(date = new Date()) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(date);
+      const y = parts.find((p) => p.type === 'year')?.value || String(date.getUTCFullYear());
+      const m = parts.find((p) => p.type === 'month')?.value || String(date.getUTCMonth() + 1).padStart(2, '0');
+      const d = parts.find((p) => p.type === 'day')?.value || String(date.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    } catch {
+      return date.toISOString().slice(0, 10);
+    }
+  }
+
+  function parseCurrencyNumber(raw) {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+    const s = String(raw || '').trim();
+    if (!s) return 0;
+    const cleaned = s.replace(/[^\d.,-]/g, '');
+    if (!cleaned) return 0;
+    // Handle pt-BR "1.297,50" vs US "1,297.50"
+    const lastComma = cleaned.lastIndexOf(',');
+    const lastDot = cleaned.lastIndexOf('.');
+    let norm = cleaned;
+    if (lastComma > lastDot) {
+      norm = cleaned.replace(/\./g, '').replace(',', '.');
+    } else if (lastDot > lastComma) {
+      norm = cleaned.replace(/,/g, '');
+    } else {
+      norm = cleaned.replace(',', '.');
+    }
+    const n = Number(norm);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function checkWorkspacePlanStatus(ws) {
+    if (!ws) return { active: false, reason: 'Conta não encontrada.' };
+    if (ws.id === ADMIN_WORKSPACE_ID) return { active: true, expired: false };
+    if (ws.status !== 'active') return { active: false, expired: false, reason: 'Esta conta está pausada.' };
+    if (ws.planExpiresAt && /^\d{4}-\d{2}-\d{2}$/.test(ws.planExpiresAt)) {
+      const today = todayKeyBr();
+      if (ws.planExpiresAt < today) {
+        if (ws.autoPauseExpired) {
+          db.prepare("UPDATE workspaces SET status = 'paused' WHERE id = ?").run(ws.id);
+          db.prepare('DELETE FROM sessions WHERE workspace_id = ?').run(ws.id);
+          return { active: false, expired: true, reason: `Plano vencido em ${ws.planExpiresAt}. Fale com o administrador.` };
+        }
+        return { active: true, expired: true };
+      }
+    }
+    return { active: true, expired: false };
+  }
 
   // ---- Auth & Sessions ----
   function createSession(user, meta = {}) {
@@ -534,20 +688,29 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const now = new Date();
     const nowIso = now.toISOString();
     const expires = new Date(now.getTime() + 30 * 24 * 3600_000).toISOString();
+    const ipClean = String(meta.ip || '').slice(0, 64);
     db.prepare(`
-      INSERT INTO sessions (token_hash, user_id, workspace_id, expires_at, created_at, ip, user_agent, device_label, auth_method, last_seen_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO sessions (
+        token_hash, user_id, workspace_id, expires_at, created_at,
+        ip, user_agent, device_label, auth_method, last_seen_at,
+        initial_ip, initial_country, initial_asn, ua_family, impersonate_workspace_id
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '')
     `).run(
       tokenHash,
       user.id,
       user.workspace_id,
       expires,
       nowIso,
-      String(meta.ip || '').slice(0, 64),
+      ipClean,
       String(meta.userAgent || '').slice(0, 320),
       String(meta.deviceLabel || '').slice(0, 80),
       String(meta.authMethod || 'password').slice(0, 24),
-      nowIso
+      nowIso,
+      ipClean,
+      String(meta.country || '').slice(0, 80),
+      String(meta.asn || '').slice(0, 60),
+      String(meta.uaFamily || '').slice(0, 64)
     );
     db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso, user.id);
     return { token: rawToken, tokenHash, expiresAt: expires };
@@ -558,8 +721,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const tokenHash = sha256Hex(rawToken);
     const row = db.prepare(`
       SELECT
-        s.token_hash, s.expires_at, s.last_seen_at, s.ip AS session_ip, s.device_label, s.auth_method,
-        u.id AS user_id, u.email, u.name AS user_name, u.role, u.active AS user_active,
+        s.token_hash, s.expires_at, s.last_seen_at, s.ip AS session_ip,
+        s.initial_ip, s.initial_country, s.initial_asn, s.ua_family, s.impersonate_workspace_id,
+        s.device_label, s.auth_method,
+        u.id AS user_id, u.email, u.name AS user_name, u.role, u.active AS user_active, u.totp_enabled,
         w.*
       FROM sessions s
       JOIN users u ON u.id = s.user_id
@@ -573,13 +738,33 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
       return null;
     }
-    if (!row.user_active || row.status !== 'active') return null;
+    const baseWs = extractWorkspaceRow(row);
+    const planCheck = checkWorkspacePlanStatus(baseWs);
+    if (!row.user_active || !planCheck.active) return null;
+
+    // Resolve optional Admin impersonation (view/configure client workspace safely)
+    let activeWs = baseWs;
+    let impersonating = null;
+    if (row.role === 'admin' && row.impersonate_workspace_id && row.impersonate_workspace_id !== baseWs.id) {
+      const targetWs = getWorkspaceById(row.impersonate_workspace_id);
+      if (targetWs) {
+        activeWs = targetWs;
+        impersonating = {
+          active: true,
+          workspaceId: targetWs.id,
+          workspaceName: targetWs.name,
+          adminWorkspaceId: baseWs.id,
+        };
+      } else {
+        try { db.prepare("UPDATE sessions SET impersonate_workspace_id = '' WHERE token_hash = ?").run(tokenHash); } catch {}
+      }
+    }
 
     // Throttled session heartbeat update (max once per 60s)
     const lastMs = row.last_seen_at ? Date.parse(row.last_seen_at) : 0;
     if (!Number.isFinite(lastMs) || nowMs - lastMs > 60_000) {
       try {
-        db.prepare('UPDATE sessions SET last_seen_at = ?, ip = CASE WHEN ? != \'\' THEN ? ELSE ip END WHERE token_hash = ?')
+        db.prepare("UPDATE sessions SET last_seen_at = ?, ip = CASE WHEN ? != '' THEN ? ELSE ip END WHERE token_hash = ?")
           .run(nowIso, String(clientIp || '').slice(0, 64), String(clientIp || '').slice(0, 64), tokenHash);
       } catch {}
     }
@@ -588,15 +773,37 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       authType: 'session',
       sessionHash: tokenHash,
       sessionPrefix: tokenHash.slice(0, 12),
+      sessionMeta: {
+        ip: row.session_ip || '',
+        initialIp: row.initial_ip || row.session_ip || '',
+        initialCountry: row.initial_country || '',
+        initialAsn: row.initial_asn || '',
+        uaFamily: row.ua_family || '',
+        deviceLabel: row.device_label || '',
+      },
+      impersonating,
       user: {
         id: row.user_id,
         email: row.email,
         name: row.user_name,
         role: row.role,
-        workspaceId: row.id,
+        totpEnabled: Boolean(row.totp_enabled),
+        workspaceId: activeWs.id,
+        realWorkspaceId: baseWs.id,
       },
-      workspace: extractWorkspaceRow(row),
+      workspace: activeWs,
     };
+  }
+
+  function setSessionImpersonation(tokenHash, targetWorkspaceId = '') {
+    if (!tokenHash) return;
+    db.prepare('UPDATE sessions SET impersonate_workspace_id = ? WHERE token_hash = ?')
+      .run(String(targetWorkspaceId || '').trim(), tokenHash);
+  }
+
+  function revokeSessionByHash(tokenHash) {
+    if (!tokenHash) return;
+    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
   }
 
   function deleteSession(rawToken) {
@@ -671,17 +878,20 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   function getApiKeyContext(apiKey) {
     const clean = String(apiKey || '').trim();
     if (!clean) return null;
-    const ws = db.prepare('SELECT * FROM workspaces WHERE api_key = ?').get(clean);
-    if (!ws || ws.status !== 'active') return null;
+    const wsRow = db.prepare('SELECT * FROM workspaces WHERE api_key = ?').get(clean);
+    if (!wsRow) return null;
+    const ws = extractWorkspaceRow(wsRow);
+    const planCheck = checkWorkspacePlanStatus(ws);
+    if (!planCheck.active) return null;
     const owner = db
-      .prepare('SELECT id, email, name, role FROM users WHERE workspace_id = ? AND active = 1 ORDER BY role ASC, created_at ASC LIMIT 1')
+      .prepare('SELECT id, email, name, role, totp_enabled FROM users WHERE workspace_id = ? AND active = 1 ORDER BY role ASC, created_at ASC LIMIT 1')
       .get(ws.id);
     return {
       authType: 'apikey',
       user: owner
-        ? { id: owner.id, email: owner.email, name: owner.name, role: owner.role, workspaceId: ws.id }
-        : { id: 'api', email: 'api@key', name: ws.name, role: ws.id === ADMIN_WORKSPACE_ID ? 'admin' : 'client', workspaceId: ws.id },
-      workspace: extractWorkspaceRow(ws),
+        ? { id: owner.id, email: owner.email, name: owner.name, role: owner.role, totpEnabled: Boolean(owner.totp_enabled), workspaceId: ws.id, realWorkspaceId: ws.id }
+        : { id: 'api', email: 'api@key', name: ws.name, role: ws.id === ADMIN_WORKSPACE_ID ? 'admin' : 'client', totpEnabled: false, workspaceId: ws.id, realWorkspaceId: ws.id },
+      workspace: ws,
     };
   }
 
@@ -697,6 +907,12 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       aiMonthlyQuota: Number(r.ai_monthly_quota || 0),
       aiUsedMonth: r.ai_used_month || '',
       aiUsedCount: Number(r.ai_used_count || 0),
+      monthlySendLimit: Number(r.monthly_send_limit || 0),
+      sendUsedMonth: r.send_used_month || '',
+      sendUsedCount: Number(r.send_used_count || 0),
+      planExpiresAt: r.plan_expires_at || '',
+      autoPauseExpired: r.auto_pause_expired === undefined ? true : Boolean(r.auto_pause_expired),
+      planName: r.plan_name || 'Pro',
       maxChannels: Number(r.max_channels || 1),
       webhookAutoEnabled: Boolean(r.webhook_auto_enabled),
       webhookAutoPosVenda: Boolean(r.webhook_auto_pos_venda),
@@ -707,6 +923,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       webhookAiTone: r.webhook_ai_tone || 'natural',
       webhookAiInstruction: r.webhook_ai_instruction || '',
       webhookCooldownHours: Number(r.webhook_cooldown_hours ?? 24),
+      webhookStopOnReply: r.webhook_stop_on_reply === undefined ? true : Boolean(r.webhook_stop_on_reply),
+      autoOptoutEnabled: r.auto_optout_enabled === undefined ? true : Boolean(r.auto_optout_enabled),
+      autoOptoutKeywords: r.auto_optout_keywords || 'sair,parar,pare,stop,cancelar,remover,descadastrar,nao quero,não quero',
       phonePrefix: r.phone_prefix || '55',
       createdAt: r.created_at,
     };
@@ -780,6 +999,68 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     }
   }
 
+  // ---- Monthly Send Quota Accounting ----
+  function getSendQuotaState(workspaceId) {
+    const ws = getWorkspaceById(workspaceId);
+    const month = currentMonthKey();
+    if (!ws) return { limit: 0, used: 0, remaining: 0, unlimited: true, exceeded: false, month };
+    let used = ws.sendUsedCount;
+    if (ws.sendUsedMonth !== month) {
+      used = 0;
+      db.prepare('UPDATE workspaces SET send_used_month = ?, send_used_count = 0 WHERE id = ?').run(month, workspaceId);
+    }
+    const unlimited = ws.id === ADMIN_WORKSPACE_ID || ws.monthlySendLimit <= 0;
+    const remaining = unlimited ? 9999999 : Math.max(0, ws.monthlySendLimit - used);
+    return {
+      limit: ws.monthlySendLimit,
+      used,
+      remaining,
+      unlimited,
+      exceeded: !unlimited && remaining <= 0,
+      month,
+    };
+  }
+
+  function incrementSendUsage(workspaceId, delta = 1) {
+    const month = currentMonthKey();
+    const ws = getWorkspaceById(workspaceId);
+    if (!ws) return;
+    if (ws.sendUsedMonth !== month) {
+      db.prepare('UPDATE workspaces SET send_used_month = ?, send_used_count = ? WHERE id = ?').run(month, delta, workspaceId);
+    } else {
+      db.prepare('UPDATE workspaces SET send_used_count = send_used_count + ? WHERE id = ?').run(delta, workspaceId);
+    }
+  }
+
+  // ---- User 2FA (TOTP) Helpers ----
+  function setUserTotpSecret(userId, secret) {
+    db.prepare('UPDATE users SET totp_secret = ? WHERE id = ?').run(String(secret || ''), userId);
+  }
+
+  function enableUserTotp(userId, backupCodeHashes = []) {
+    db.prepare('UPDATE users SET totp_enabled = 1, totp_backup_codes_json = ? WHERE id = ?')
+      .run(JSON.stringify(backupCodeHashes), userId);
+  }
+
+  function disableUserTotp(userId) {
+    db.prepare("UPDATE users SET totp_enabled = 0, totp_secret = '', totp_backup_codes_json = '[]' WHERE id = ?").run(userId);
+  }
+
+  function consumeUserBackupCode(userId, rawCode) {
+    const user = getUserById(userId);
+    if (!user || !user.totp_enabled) return false;
+    const norm = String(rawCode || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!norm) return false;
+    const hash = sha256Hex(norm);
+    let list = [];
+    try { list = JSON.parse(user.totp_backup_codes_json || '[]'); } catch {}
+    const idx = list.indexOf(hash);
+    if (idx < 0) return false;
+    list.splice(idx, 1);
+    db.prepare('UPDATE users SET totp_backup_codes_json = ? WHERE id = ?').run(JSON.stringify(list), userId);
+    return true;
+  }
+
   // ---- Workspaces / Admin Account Management ----
   function createClientWorkspace({
     workspaceName,
@@ -788,6 +1069,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     password,
     aiMode = 'included',
     aiMonthlyQuota = 2000,
+    monthlySendLimit = 0,
+    planExpiresAt = '',
+    planName = 'Pro',
     maxChannels = 1,
     phonePrefix = '55',
   }) {
@@ -813,14 +1097,18 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
     const validAiMode = ['included', 'byok', 'disabled'].includes(aiMode) ? aiMode : 'included';
     const quota = Math.max(0, Math.round(Number(aiMonthlyQuota) || 0));
+    const sendLim = Math.max(0, Math.round(Number(monthlySendLimit) || 0));
     const maxCh = Math.min(10, Math.max(1, Math.round(Number(maxChannels) || 1)));
+    const expClean = /^\d{4}-\d{2}-\d{2}$/.test(String(planExpiresAt || '').trim()) ? String(planExpiresAt).trim() : '';
+    const planClean = String(planName || 'Pro').trim().slice(0, 32) || 'Pro';
 
     db.prepare(`
       INSERT INTO workspaces (
         id, name, slug, status, api_key, webhook_token,
         ai_mode, ai_monthly_quota, ai_used_month, ai_used_count,
+        monthly_send_limit, send_used_month, send_used_count, plan_expires_at, plan_name,
         max_channels, phone_prefix, created_at
-      ) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, ?, ?, ?)
+      ) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?)
     `).run(
       wsId,
       cleanWsName,
@@ -830,6 +1118,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       validAiMode,
       quota,
       currentMonthKey(),
+      sendLim,
+      currentMonthKey(),
+      expClean,
+      planClean,
       maxCh,
       String(phonePrefix || '55').replace(/\D/g, '') || '55',
       now
@@ -895,6 +1187,22 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       patch.aiMonthlyQuota !== undefined
         ? Math.max(0, Math.round(Number(patch.aiMonthlyQuota) || 0))
         : ws.aiMonthlyQuota;
+    const monthlySendLimit =
+      patch.monthlySendLimit !== undefined
+        ? Math.max(0, Math.round(Number(patch.monthlySendLimit) || 0))
+        : ws.monthlySendLimit;
+    const planExpiresAt =
+      patch.planExpiresAt !== undefined
+        ? (/^\d{4}-\d{2}-\d{2}$/.test(String(patch.planExpiresAt || '').trim()) ? String(patch.planExpiresAt).trim() : '')
+        : ws.planExpiresAt;
+    const planName =
+      patch.planName !== undefined
+        ? String(patch.planName || 'Pro').trim().slice(0, 32) || 'Pro'
+        : ws.planName;
+    const autoPauseExpired =
+      patch.autoPauseExpired !== undefined
+        ? (patch.autoPauseExpired ? 1 : 0)
+        : (ws.autoPauseExpired ? 1 : 0);
     const maxChannels =
       patch.maxChannels !== undefined
         ? Math.min(10, Math.max(1, Math.round(Number(patch.maxChannels) || 1)))
@@ -902,9 +1210,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
     db.prepare(`
       UPDATE workspaces
-      SET name = ?, status = ?, ai_mode = ?, ai_monthly_quota = ?, max_channels = ?
+      SET name = ?, status = ?, ai_mode = ?, ai_monthly_quota = ?, max_channels = ?,
+          monthly_send_limit = ?, plan_expires_at = ?, plan_name = ?, auto_pause_expired = ?
       WHERE id = ?
-    `).run(name, status, aiMode, aiMonthlyQuota, maxChannels, workspaceId);
+    `).run(name, status, aiMode, aiMonthlyQuota, maxChannels, monthlySendLimit, planExpiresAt, planName, autoPauseExpired, workspaceId);
 
     if (status === 'paused') {
       db.prepare('DELETE FROM sessions WHERE workspace_id = ?').run(workspaceId);
@@ -937,6 +1246,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const cooldownHours = patch.webhookCooldownHours !== undefined
       ? Math.min(720, Math.max(0, Math.round(Number(patch.webhookCooldownHours) || 0)))
       : ws.webhookCooldownHours;
+    const stopOnReply = patch.webhookStopOnReply !== undefined ? (patch.webhookStopOnReply ? 1 : 0) : (ws.webhookStopOnReply ? 1 : 0);
+    const autoOptout = patch.autoOptoutEnabled !== undefined ? (patch.autoOptoutEnabled ? 1 : 0) : (ws.autoOptoutEnabled ? 1 : 0);
+    const optoutKw = patch.autoOptoutKeywords !== undefined
+      ? String(patch.autoOptoutKeywords || '').slice(0, 320)
+      : ws.autoOptoutKeywords;
 
     db.prepare(`
       UPDATE workspaces
@@ -948,26 +1262,38 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
           webhook_ai_enabled = ?,
           webhook_ai_tone = ?,
           webhook_ai_instruction = ?,
-          webhook_cooldown_hours = ?
+          webhook_cooldown_hours = ?,
+          webhook_stop_on_reply = ?,
+          auto_optout_enabled = ?,
+          auto_optout_keywords = ?
       WHERE id = ?
-    `).run(autoEnabled, autoPosVenda, delayMin, winStart, winEnd, aiEnabled, aiTone, aiInstruction, cooldownHours, workspaceId);
+    `).run(autoEnabled, autoPosVenda, delayMin, winStart, winEnd, aiEnabled, aiTone, aiInstruction, cooldownHours, stopOnReply, autoOptout, optoutKw, workspaceId);
 
     return getWorkspaceById(workspaceId);
   }
 
-  // ---- Channels (Multi-WhatsApp) ----
+  // ---- Channels (Multi-WhatsApp + Daily Cap + Circuit Breaker) ----
+  function mapChannelRow(c) {
+    return {
+      id: c.id,
+      workspaceId: c.workspace_id,
+      label: c.label,
+      authRelDir: c.auth_rel_dir,
+      isDefault: Boolean(c.is_default),
+      dailyLimit: Number(c.daily_limit || 0),
+      consecutiveFails: Number(c.consecutive_fails || 0),
+      circuitBreakerMax: Number(c.circuit_breaker_max || 5),
+      pausedUntil: c.paused_until || '',
+      lastErrorReason: c.last_error_reason || '',
+      createdAt: c.created_at,
+    };
+  }
+
   function listChannels(workspaceId) {
     return db
       .prepare('SELECT * FROM channels WHERE workspace_id = ? ORDER BY is_default DESC, created_at ASC')
       .all(workspaceId)
-      .map((c) => ({
-        id: c.id,
-        workspaceId: c.workspace_id,
-        label: c.label,
-        authRelDir: c.auth_rel_dir,
-        isDefault: Boolean(c.is_default),
-        createdAt: c.created_at,
-      }));
+      .map(mapChannelRow);
   }
 
   function listAllChannels() {
@@ -979,29 +1305,61 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         ORDER BY c.is_default DESC, c.created_at ASC
       `)
       .all()
-      .map((c) => ({
-        id: c.id,
-        workspaceId: c.workspace_id,
-        label: c.label,
-        authRelDir: c.auth_rel_dir,
-        isDefault: Boolean(c.is_default),
-        createdAt: c.created_at,
-      }));
+      .map(mapChannelRow);
   }
 
   function getChannelById(workspaceId, channelId) {
     const c = db
       .prepare('SELECT * FROM channels WHERE workspace_id = ? AND id = ?')
       .get(workspaceId, channelId);
-    if (!c) return null;
-    return {
-      id: c.id,
-      workspaceId: c.workspace_id,
-      label: c.label,
-      authRelDir: c.auth_rel_dir,
-      isDefault: Boolean(c.is_default),
-      createdAt: c.created_at,
-    };
+    return c ? mapChannelRow(c) : null;
+  }
+
+  function countChannelSentToday(channelId) {
+    const todayPrefix = todayKeyBr();
+    // Match sends from last 24h converted by Brazil midnight approximation using UTC-3 offset
+    const nowBrStart = new Date(`${todayPrefix}T00:00:00-03:00`).toISOString();
+    return Number(
+      db.prepare('SELECT COUNT(*) AS n FROM send_logs WHERE channel_id = ? AND ok = 1 AND at >= ?')
+        .get(channelId, nowBrStart)?.n || 0
+    );
+  }
+
+  function updateChannelSettings(workspaceId, channelId, patch = {}) {
+    const ch = getChannelById(workspaceId, channelId);
+    if (!ch) throw new Error('Canal não encontrado.');
+    const label = patch.label !== undefined ? (String(patch.label).trim().slice(0, 40) || ch.label) : ch.label;
+    const dailyLimit = patch.dailyLimit !== undefined ? Math.max(0, Math.min(50000, Math.round(Number(patch.dailyLimit) || 0))) : ch.dailyLimit;
+    const circuitBreakerMax = patch.circuitBreakerMax !== undefined ? Math.max(2, Math.min(50, Math.round(Number(patch.circuitBreakerMax) || 5))) : ch.circuitBreakerMax;
+    const resetHealth = Boolean(patch.resetHealth);
+    if (resetHealth) {
+      db.prepare("UPDATE channels SET label = ?, daily_limit = ?, circuit_breaker_max = ?, consecutive_fails = 0, paused_until = '', last_error_reason = '' WHERE id = ? AND workspace_id = ?")
+        .run(label, dailyLimit, circuitBreakerMax, channelId, workspaceId);
+    } else {
+      db.prepare('UPDATE channels SET label = ?, daily_limit = ?, circuit_breaker_max = ? WHERE id = ? AND workspace_id = ?')
+        .run(label, dailyLimit, circuitBreakerMax, channelId, workspaceId);
+    }
+    return getChannelById(workspaceId, channelId);
+  }
+
+  function recordChannelSendOutcome(channelId, ok, errorMsg = '') {
+    if (!channelId) return;
+    if (ok) {
+      db.prepare("UPDATE channels SET consecutive_fails = 0, last_error_reason = '' WHERE id = ?").run(channelId);
+      return;
+    }
+    const row = db.prepare('SELECT consecutive_fails, circuit_breaker_max FROM channels WHERE id = ?').get(channelId);
+    if (!row) return;
+    const nextFails = Number(row.consecutive_fails || 0) + 1;
+    const maxFails = Math.max(2, Number(row.circuit_breaker_max || 5));
+    if (nextFails >= maxFails) {
+      const pauseUntil = new Date(Date.now() + 30 * 60_000).toISOString();
+      db.prepare('UPDATE channels SET consecutive_fails = ?, paused_until = ?, last_error_reason = ? WHERE id = ?')
+        .run(nextFails, pauseUntil, String(errorMsg || 'Circuit-breaker acionado').slice(0, 220), channelId);
+    } else {
+      db.prepare('UPDATE channels SET consecutive_fails = ?, last_error_reason = ? WHERE id = ?')
+        .run(nextFails, String(errorMsg || '').slice(0, 220), channelId);
+    }
   }
 
   function getDefaultChannel(workspaceId) {
@@ -1051,9 +1409,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
   // ---- Logs & Cooldown ----
   function appendSendLog(workspaceId, entry) {
-    db.prepare(`
-      INSERT INTO send_logs (workspace_id, channel_id, at, phone, name, occasion, message, source, ok, status, response, mode, provider)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    const res = db.prepare(`
+      INSERT INTO send_logs (workspace_id, channel_id, at, phone, name, occasion, message, source, ok, status, response, mode, provider, media_kind)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       workspaceId,
       String(entry.channelId || ''),
@@ -1067,8 +1425,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       Number(entry.status || 0),
       String(entry.response || '').slice(0, 2000),
       String(entry.mode || 'manual'),
-      String(entry.provider || 'whatsapp')
+      String(entry.provider || 'whatsapp'),
+      String(entry.mediaKind || '')
     );
+    if (entry.ok) incrementSendUsage(workspaceId, 1);
+    return Number(res.lastInsertRowid || 0);
   }
 
   function recentSendLogs(workspaceId, limit = 80) {
@@ -1090,6 +1451,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         response: r.response,
         mode: r.mode,
         provider: r.provider,
+        mediaKind: r.media_kind || '',
       }));
   }
 
@@ -1310,21 +1672,29 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   function createCampaign(workspaceId, payload) {
     const id = 'cmp_' + crypto.randomBytes(6).toString('hex');
     const now = new Date().toISOString();
+    const schedAt = String(payload.scheduledStartAt || '').trim();
+    const isFuture = schedAt && Date.parse(schedAt) > Date.now() + 15_000;
+    const initialStatus = isFuture ? 'scheduled' : 'running';
     db.prepare(`
       INSERT INTO campaigns (
         id, workspace_id, channel_id, status, message, occasion_templates_json,
-        interval_sec, interval_max_sec, ai_json, total, sent, failed, current_index, started_at
-      ) VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, 0, 0, 0, ?)
+        interval_sec, interval_max_sec, ai_json, total, sent, failed, current_index,
+        next_send_at, scheduled_start_at, media_id, started_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?)
     `).run(
       id,
       workspaceId,
       String(payload.channelId || ''),
+      initialStatus,
       String(payload.message || ''),
       JSON.stringify(payload.occasionTemplates || {}),
       Number(payload.intervalSec || 60),
       Number(payload.intervalMaxSec || payload.intervalSec || 60),
       JSON.stringify(payload.ai || {}),
       payload.items.length,
+      isFuture ? schedAt : '',
+      isFuture ? schedAt : '',
+      String(payload.mediaId || ''),
       now
     );
 
@@ -1367,6 +1737,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       channelId: c.channel_id,
       status: c.status,
       running: c.status === 'running',
+      paused: c.status === 'paused',
+      scheduled: c.status === 'scheduled',
+      scheduledStartAt: c.scheduled_start_at || '',
+      mediaId: c.media_id || '',
       message: c.message,
       occasionTemplates: occTpls,
       intervalSec: c.interval_sec,
@@ -1399,6 +1773,56 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       .all()
       .map((r) => getCampaignById(r.id))
       .filter(Boolean);
+  }
+
+  function getDueScheduledCampaigns(nowIso) {
+    return db
+      .prepare(`
+        SELECT c.id FROM campaigns c
+        JOIN workspaces w ON w.id = c.workspace_id
+        WHERE c.status = 'scheduled'
+          AND c.scheduled_start_at != ''
+          AND c.scheduled_start_at <= ?
+          AND w.status = 'active'
+        ORDER BY c.scheduled_start_at ASC
+      `)
+      .all(nowIso)
+      .map((r) => getCampaignById(r.id))
+      .filter(Boolean);
+  }
+
+  function listUpcomingScheduledCampaigns(workspaceId) {
+    return db
+      .prepare(`
+        SELECT id FROM campaigns
+        WHERE workspace_id = ? AND status IN ('scheduled', 'paused', 'running')
+        ORDER BY started_at DESC
+        LIMIT 8
+      `)
+      .all(workspaceId)
+      .map((r) => getCampaignById(r.id))
+      .filter(Boolean);
+  }
+
+  function cancelQueuedCampaignItemsForPhone(workspaceId, phoneKeys = [], reason = 'Auto opt-out') {
+    if (!phoneKeys.length) return 0;
+    const rows = db.prepare(`
+      SELECT ci.id, ci.phone
+      FROM campaign_items ci
+      JOIN campaigns c ON c.id = ci.campaign_id
+      WHERE c.workspace_id = ? AND c.status IN ('running', 'paused', 'scheduled') AND ci.status = 'queued'
+    `).all(workspaceId);
+    const set = new Set(phoneKeys);
+    const upd = db.prepare("UPDATE campaign_items SET status = 'skipped', error = ? WHERE id = ?");
+    let count = 0;
+    for (const r of rows) {
+      const d = String(r.phone || '').replace(/\D/g, '');
+      if (set.has(d)) {
+        upd.run(String(reason).slice(0, 140), r.id);
+        count++;
+      }
+    }
+    return count;
   }
 
   function getNextQueuedCampaignItem(campaignId) {
@@ -1507,15 +1931,17 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return [...done, ...active, ...queued].map(mapRow);
   }
 
-  // ---- Webhook Events ----
+  // ---- Webhook Events & Cadences ----
   function insertWebhookEvent(workspaceId, ev) {
     const id = 'wev_' + crypto.randomBytes(6).toString('hex');
     const now = new Date().toISOString();
     db.prepare(`
       INSERT INTO webhook_events (
         id, workspace_id, source, event_type, occasion, phone, name, email,
-        order_ref, amount, vars_json, raw_json, status, scheduled_for, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        order_ref, amount, vars_json, raw_json, status, scheduled_for,
+        cadence_group_id, step_index, step_total, step_message, media_id,
+        attributed_revenue, attributed_send_log_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       workspaceId,
@@ -1531,6 +1957,13 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       JSON.stringify(ev.raw || {}).slice(0, 8000),
       String(ev.status || 'inbox'),
       String(ev.scheduledFor || ''),
+      String(ev.cadenceGroupId || ''),
+      Number(ev.stepIndex || 1),
+      Number(ev.stepTotal || 1),
+      String(ev.stepMessage || ''),
+      String(ev.mediaId || ''),
+      Number(ev.attributedRevenue || 0),
+      Number(ev.attributedSendLogId || 0),
       now
     );
     return getWebhookEventById(workspaceId, id);
@@ -1553,6 +1986,13 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       vars,
       status: r.status,
       scheduledFor: r.scheduled_for,
+      cadenceGroupId: r.cadence_group_id || '',
+      stepIndex: Number(r.step_index || 1),
+      stepTotal: Number(r.step_total || 1),
+      stepMessage: r.step_message || '',
+      mediaId: r.media_id || '',
+      attributedRevenue: Number(r.attributed_revenue || 0),
+      attributedSendLogId: Number(r.attributed_send_log_id || 0),
       attempts: Number(r.attempts || 0),
       sentAt: r.sent_at,
       sentMessage: r.sent_message,
@@ -1574,9 +2014,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       .map(mapWebhookRow);
   }
 
-  function cancelPendingRecoveriesForPhone(workspaceId, phoneKeys = []) {
+  function cancelPendingRecoveriesForPhone(workspaceId, phoneKeys = [], opts = {}) {
     if (!phoneKeys.length) return 0;
-    const cutoff = new Date(Date.now() - 72 * 3600_000).toISOString();
+    const status = String(opts.status || 'canceled_paid');
+    const error = String(opts.error || 'Pagamento aprovado antes do disparo');
+    const cutoff = new Date(Date.now() - 168 * 3600_000).toISOString();
     const rows = db
       .prepare(`
         SELECT id, phone FROM webhook_events
@@ -1588,15 +2030,29 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       .all(workspaceId, cutoff);
     const keySet = new Set(phoneKeys);
     let canceled = 0;
-    const upd = db.prepare("UPDATE webhook_events SET status = 'canceled_paid', error = 'Pagamento aprovado antes do disparo' WHERE id = ?");
+    const upd = db.prepare("UPDATE webhook_events SET status = ?, scheduled_for = '', error = ? WHERE id = ?");
     for (const r of rows) {
       const digits = String(r.phone || '').replace(/\D/g, '');
       if (keySet.has(digits)) {
-        upd.run(r.id);
+        upd.run(status, error, r.id);
         canceled++;
       }
     }
     return canceled;
+  }
+
+  function findRecentSendForAttribution(workspaceId, phoneKeys = [], hours = 72) {
+    if (!phoneKeys.length) return null;
+    const cutoff = new Date(Date.now() - hours * 3600_000).toISOString();
+    const rows = db
+      .prepare('SELECT id, phone, at, occasion, mode FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ? ORDER BY id DESC LIMIT 300')
+      .all(workspaceId, cutoff);
+    const set = new Set(phoneKeys);
+    for (const r of rows) {
+      const d = String(r.phone || '').replace(/\D/g, '');
+      if (set.has(d)) return r;
+    }
+    return null;
   }
 
   function getDueScheduledWebhookEvents(nowIso, limit = 15) {
@@ -1753,7 +2209,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const params = [];
     if (category && category !== 'all') {
       if (category === 'threats') {
-        clauses.push("category IN ('honeypot', 'probe', 'ban', 'tamper')");
+        clauses.push("category IN ('honeypot', 'probe', 'ban', 'tamper', 'canary', 'hijack')");
       } else if (category === 'auth') {
         clauses.push("category IN ('auth_ok', 'auth_fail', 'lockdown')");
       } else {
@@ -1950,8 +2406,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowIso);
 
     const events24h = db.prepare('SELECT COUNT(*) AS n FROM security_events WHERE at >= ?').get(since24h)?.n || 0;
-    const honeypot24h = db.prepare("SELECT COUNT(*) AS n FROM security_events WHERE at >= ? AND category = 'honeypot'").get(since24h)?.n || 0;
-    const threats24h = db.prepare("SELECT COUNT(*) AS n FROM security_events WHERE at >= ? AND category IN ('honeypot','probe','tamper','ban')").get(since24h)?.n || 0;
+    const honeypot24h = db.prepare("SELECT COUNT(*) AS n FROM security_events WHERE at >= ? AND category IN ('honeypot','canary')").get(since24h)?.n || 0;
+    const threats24h = db.prepare("SELECT COUNT(*) AS n FROM security_events WHERE at >= ? AND category IN ('honeypot','probe','tamper','ban','canary','hijack')").get(since24h)?.n || 0;
     const authFail24h = db.prepare("SELECT COUNT(*) AS n FROM security_events WHERE at >= ? AND category = 'auth_fail'").get(since24h)?.n || 0;
     const unreadAlerts = db.prepare("SELECT COUNT(*) AS n FROM security_events WHERE severity IN ('high','critical') AND acknowledged = 0").get()?.n || 0;
     const activeBans = db.prepare('SELECT COUNT(*) AS n FROM ip_bans').get()?.n || 0;
@@ -1977,10 +2433,354 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     };
   }
 
+  // ---- Media Assets (PTT Audio / Images / PDFs) ----
+  function saveMediaAsset(workspaceId, { kind, filename, mimetype, buffer, ptt = true }) {
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error('Arquivo de mídia vazio.');
+    if (buffer.length > 12 * 1024 * 1024) throw new Error('Arquivo excede o limite de 12 MB.');
+    const id = 'med_' + crypto.randomBytes(6).toString('hex');
+    const cleanKind = ['image', 'audio', 'document'].includes(kind) ? kind : 'document';
+    const extFromMime = {
+      'image/jpeg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp',
+      'audio/ogg': '.ogg',
+      'audio/webm': '.webm',
+      'audio/mpeg': '.mp3',
+      'audio/mp4': '.m4a',
+      'application/pdf': '.pdf',
+    };
+    const baseMime = String(mimetype || 'application/octet-stream').split(';')[0].trim().toLowerCase();
+    const origExt = path.extname(String(filename || '')).replace(/[^a-z0-9.]/gi, '').slice(0, 8);
+    const ext = origExt || extFromMime[baseMime] || '.bin';
+    const relPath = path.join('media', workspaceId, `${id}${ext}`).replace(/\\/g, '/');
+    const absPath = path.join(dataDir, relPath);
+    fs.mkdirSync(path.dirname(absPath), { recursive: true });
+    fs.writeFileSync(absPath, buffer);
+    const now = new Date().toISOString();
+    const safeName = String(filename || `${cleanKind}${ext}`).replace(/[^\w.\-\s()]/g, '_').slice(0, 120);
+    db.prepare(`
+      INSERT INTO media_assets (id, workspace_id, kind, filename, mimetype, size_bytes, rel_path, ptt, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, workspaceId, cleanKind, safeName, String(mimetype || baseMime), buffer.length, relPath, ptt ? 1 : 0, now);
+    return getMediaAsset(workspaceId, id);
+  }
+
+  function mapMediaRow(r) {
+    return {
+      id: r.id,
+      workspaceId: r.workspace_id,
+      kind: r.kind,
+      filename: r.filename,
+      mimetype: r.mimetype,
+      sizeBytes: Number(r.size_bytes || 0),
+      relPath: r.rel_path,
+      absPath: path.join(dataDir, r.rel_path),
+      ptt: Boolean(r.ptt),
+      createdAt: r.created_at,
+    };
+  }
+
+  function getMediaAsset(workspaceId, mediaId, { includeBuffer = false } = {}) {
+    if (!mediaId) return null;
+    const row = db.prepare('SELECT * FROM media_assets WHERE workspace_id = ? AND id = ?').get(workspaceId, mediaId);
+    if (!row) return null;
+    const asset = mapMediaRow(row);
+    if (includeBuffer) {
+      if (!fs.existsSync(asset.absPath)) return null;
+      asset.buffer = fs.readFileSync(asset.absPath);
+    }
+    return asset;
+  }
+
+  function listMediaAssets(workspaceId, limit = 30) {
+    return db
+      .prepare('SELECT * FROM media_assets WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?')
+      .all(workspaceId, Math.min(60, Math.max(5, Number(limit) || 30)))
+      .map((r) => {
+        const a = mapMediaRow(r);
+        delete a.absPath;
+        return a;
+      });
+  }
+
+  function deleteMediaAsset(workspaceId, mediaId) {
+    const asset = getMediaAsset(workspaceId, mediaId);
+    if (!asset) return false;
+    db.prepare('DELETE FROM media_assets WHERE workspace_id = ? AND id = ?').run(workspaceId, mediaId);
+    try { fs.rmSync(asset.absPath, { force: true }); } catch {}
+    return true;
+  }
+
+  // ---- Incoming Replies ----
+  function insertIncomingReply(workspaceId, { channelId = '', phone, pushName = '', text = '', actionTaken = 'logged', createdAt }) {
+    const at = createdAt || new Date().toISOString();
+    const res = db.prepare(`
+      INSERT INTO incoming_replies (workspace_id, channel_id, phone, push_name, text, action_taken, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      workspaceId,
+      String(channelId || ''),
+      String(phone || '').replace(/\D/g, ''),
+      String(pushName || '').slice(0, 80),
+      String(text || '').slice(0, 800),
+      String(actionTaken || 'logged').slice(0, 64),
+      at
+    );
+    return Number(res.lastInsertRowid || 0);
+  }
+
+  function listIncomingReplies(workspaceId, limit = 40) {
+    return db
+      .prepare('SELECT * FROM incoming_replies WHERE workspace_id = ? ORDER BY id DESC LIMIT ?')
+      .all(workspaceId, Math.min(120, Math.max(5, Number(limit) || 40)))
+      .map((r) => ({
+        id: r.id,
+        channelId: r.channel_id,
+        phone: r.phone,
+        pushName: r.push_name,
+        text: r.text,
+        actionTaken: r.action_taken,
+        createdAt: r.created_at,
+      }));
+  }
+
+  // ---- Canary Tokens (Honeypot API Keys) ----
+  function listCanaryTokens() {
+    return db.prepare('SELECT * FROM canary_tokens ORDER BY created_at DESC LIMIT 50').all().map((r) => ({
+      id: r.id,
+      token: r.token,
+      label: r.label,
+      hits: Number(r.hits || 0),
+      lastHitAt: r.last_hit_at || '',
+      lastHitIp: r.last_hit_ip || '',
+      createdAt: r.created_at,
+    }));
+  }
+
+  function createCanaryToken(label = 'Chave isca personalizada') {
+    const id = 'cnr_' + crypto.randomBytes(6).toString('hex');
+    const token = randomToken('dsp_live_', 18);
+    const now = new Date().toISOString();
+    db.prepare('INSERT INTO canary_tokens (id, token, label, hits, created_at) VALUES (?, ?, ?, 0, ?)')
+      .run(id, token, String(label || 'Chave isca').trim().slice(0, 80), now);
+    return { id, token, label: String(label || 'Chave isca').trim().slice(0, 80), hits: 0, lastHitAt: '', lastHitIp: '', createdAt: now };
+  }
+
+  function deleteCanaryToken(id) {
+    db.prepare('DELETE FROM canary_tokens WHERE id = ?').run(String(id || ''));
+  }
+
+  function matchCanaryToken(rawKey) {
+    const clean = String(rawKey || '').trim();
+    if (!clean) return null;
+    const row = db.prepare('SELECT * FROM canary_tokens WHERE token = ?').get(clean);
+    if (!row) return null;
+    return {
+      id: row.id,
+      token: row.token,
+      label: row.label,
+      hits: Number(row.hits || 0),
+    };
+  }
+
+  function recordCanaryHit(id, ip) {
+    const now = new Date().toISOString();
+    db.prepare('UPDATE canary_tokens SET hits = hits + 1, last_hit_at = ?, last_hit_ip = ? WHERE id = ?')
+      .run(now, String(ip || '').slice(0, 64), id);
+  }
+
+  // ---- Action Audit Log ----
+  function appendAuditLog({ workspaceId = '', actorEmail = '', actorRole = '', action, target = '', detail = '', ip = '' }) {
+    const now = new Date().toISOString();
+    try {
+      db.prepare(`
+        INSERT INTO audit_logs (at, workspace_id, actor_email, actor_role, action, target, detail, ip)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        now,
+        String(workspaceId || '').slice(0, 64),
+        String(actorEmail || '').slice(0, 120),
+        String(actorRole || '').slice(0, 24),
+        String(action || 'ACTION').slice(0, 64),
+        String(target || '').slice(0, 140),
+        String(detail || '').slice(0, 500),
+        String(ip || '').slice(0, 64)
+      );
+    } catch {}
+  }
+
+  function listAuditLogs({ workspaceId = '', limit = 80 } = {}) {
+    const lim = Math.min(250, Math.max(10, Number(limit) || 80));
+    const rows = workspaceId
+      ? db.prepare('SELECT * FROM audit_logs WHERE workspace_id = ? ORDER BY id DESC LIMIT ?').all(workspaceId, lim)
+      : db.prepare('SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?').all(lim);
+    return rows.map((r) => ({
+      id: r.id,
+      at: r.at,
+      workspaceId: r.workspace_id,
+      actorEmail: r.actor_email,
+      actorRole: r.actor_role,
+      action: r.action,
+      target: r.target,
+      detail: r.detail,
+      ip: r.ip,
+    }));
+  }
+
+  // ---- Workspace Overview / ROI Analytics & Schedule ----
+  function getWorkspaceOverview(workspaceId, days = 7) {
+    const nDays = Math.min(30, Math.max(1, Number(days) || 7));
+    const sinceIso = new Date(Date.now() - nDays * 24 * 3600_000).toISOString();
+    const todayKey = todayKeyBr();
+    const todayStartIso = new Date(`${todayKey}T00:00:00-03:00`).toISOString();
+
+    const todayOk = Number(db.prepare('SELECT COUNT(*) AS n FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ?').get(workspaceId, todayStartIso)?.n || 0);
+    const todayFail = Number(db.prepare('SELECT COUNT(*) AS n FROM send_logs WHERE workspace_id = ? AND ok = 0 AND at >= ?').get(workspaceId, todayStartIso)?.n || 0);
+
+    const periodLogs = db.prepare('SELECT at, ok, mode FROM send_logs WHERE workspace_id = ? AND at >= ?').all(workspaceId, sinceIso);
+    let periodOk = 0;
+    let periodFail = 0;
+
+    // Build daily buckets for chart
+    const dayMap = new Map();
+    for (let i = nDays - 1; i >= 0; i--) {
+      const k = todayKeyBr(new Date(Date.now() - i * 86400_000));
+      dayMap.set(k, { date: k, label: k.slice(5).split('-').reverse().join('/'), ok: 0, fail: 0, recovered: 0, revenue: 0 });
+    }
+    for (const l of periodLogs) {
+      if (l.ok) periodOk++;
+      else periodFail++;
+      const dk = todayKeyBr(new Date(l.at));
+      const b = dayMap.get(dk);
+      if (b) {
+        if (l.ok) b.ok++;
+        else b.fail++;
+      }
+    }
+
+    const paidEvents = db.prepare(`
+      SELECT id, phone, name, amount, attributed_revenue, attributed_send_log_id, created_at
+      FROM webhook_events
+      WHERE workspace_id = ? AND occasion = 'pos_venda' AND created_at >= ?
+      ORDER BY created_at DESC
+    `).all(workspaceId, sinceIso);
+
+    let recoveredCount = 0;
+    let recoveredRevenue = 0;
+    const recentRecoveries = [];
+    for (const ev of paidEvents) {
+      if (ev.attributed_send_log_id > 0 || ev.attributed_revenue > 0) {
+        const rev = Number(ev.attributed_revenue || 0) || parseCurrencyNumber(ev.amount);
+        recoveredCount++;
+        recoveredRevenue += rev;
+        const dk = todayKeyBr(new Date(ev.created_at));
+        const b = dayMap.get(dk);
+        if (b) {
+          b.recovered++;
+          b.revenue += rev;
+        }
+        if (recentRecoveries.length < 8) {
+          recentRecoveries.push({
+            id: ev.id,
+            phone: ev.phone,
+            name: ev.name || 'Cliente',
+            amount: ev.amount || `R$ ${rev.toFixed(2)}`,
+            revenue: rev,
+            at: ev.created_at,
+          });
+        }
+      }
+    }
+
+    const repliesCount = Number(db.prepare('SELECT COUNT(*) AS n FROM incoming_replies WHERE workspace_id = ? AND created_at >= ?').get(workspaceId, sinceIso)?.n || 0);
+    const optoutsCount = Number(db.prepare("SELECT COUNT(*) AS n FROM incoming_replies WHERE workspace_id = ? AND action_taken = 'auto_optout' AND created_at >= ?").get(workspaceId, sinceIso)?.n || 0);
+    const autoStopsCount = Number(db.prepare("SELECT COUNT(*) AS n FROM webhook_events WHERE workspace_id = ? AND status IN ('canceled_paid', 'canceled_reply', 'canceled_optout') AND created_at >= ?").get(workspaceId, sinceIso)?.n || 0);
+
+    const upcomingWebhooks = db.prepare(`
+      SELECT id, phone, name, occasion, step_index, step_total, scheduled_for, source, amount
+      FROM webhook_events
+      WHERE workspace_id = ? AND status = 'scheduled' AND scheduled_for != ''
+      ORDER BY scheduled_for ASC
+      LIMIT 15
+    `).all(workspaceId).map((r) => ({
+      id: r.id,
+      phone: r.phone,
+      name: r.name,
+      occasion: r.occasion,
+      stepIndex: Number(r.step_index || 1),
+      stepTotal: Number(r.step_total || 1),
+      scheduledFor: r.scheduled_for,
+      source: r.source,
+      amount: r.amount,
+    }));
+
+    const upcomingCampaigns = listUpcomingScheduledCampaigns(workspaceId).map((c) => ({
+      id: c.id,
+      status: c.status,
+      total: c.total,
+      sent: c.sent,
+      failed: c.failed,
+      index: c.index,
+      scheduledStartAt: c.scheduledStartAt,
+      nextSendAt: c.nextSendAt,
+      startedAt: c.startedAt,
+    }));
+
+    const totalAttempts = periodOk + periodFail;
+    const deliveryRate = totalAttempts > 0 ? Math.round((periodOk / totalAttempts) * 100) : 100;
+
+    return {
+      days: nDays,
+      todayOk,
+      todayFail,
+      periodOk,
+      periodFail,
+      deliveryRate,
+      recoveredCount,
+      recoveredRevenue: Math.round(recoveredRevenue * 100) / 100,
+      repliesCount,
+      optoutsCount,
+      autoStopsCount,
+      sendQuota: getSendQuotaState(workspaceId),
+      aiQuota: getAiQuotaState(workspaceId),
+      dailySeries: [...dayMap.values()],
+      recentRecoveries,
+      upcomingWebhooks,
+      upcomingCampaigns,
+    };
+  }
+
+  // ---- Forensic IP Dossier & Consistent SQLite Hot Backup ----
+  function getForensicDossier(ip = '') {
+    const cleanIp = String(ip || '').trim();
+    const events = cleanIp
+      ? db.prepare('SELECT * FROM security_events WHERE ip = ? ORDER BY id DESC LIMIT 500').all(cleanIp).map(mapSecurityEventRow)
+      : db.prepare("SELECT * FROM security_events WHERE category IN ('honeypot','probe','tamper','auth_fail','ban','canary','hijack') ORDER BY id DESC LIMIT 500").all().map(mapSecurityEventRow);
+    return {
+      exportedAt: new Date().toISOString(),
+      targetIp: cleanIp || 'ALL_THREATS',
+      ipIntel: cleanIp ? getIpIntelCache(cleanIp) : null,
+      banStatus: cleanIp ? getIpBan(cleanIp) : null,
+      whitelisted: cleanIp ? isIpWhitelisted(cleanIp) : false,
+      totalEvents: events.length,
+      events,
+    };
+  }
+
+  function createConsistentBackup(destFilePath) {
+    if (fs.existsSync(destFilePath)) fs.rmSync(destFilePath, { force: true });
+    const escaped = String(destFilePath).replace(/'/g, "''");
+    db.exec(`VACUUM INTO '${escaped}'`);
+    return destFilePath;
+  }
+
   return {
     db,
     dbPath,
     bootInfo,
+    parseCurrencyNumber,
+    todayKeyBr,
+    checkWorkspacePlanStatus,
     kvGet,
     kvSet,
     kvDelete,
@@ -1989,6 +2789,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     platformDelete,
     createSession,
     getSessionContext,
+    setSessionImpersonation,
+    revokeSessionByHash,
     deleteSession,
     listActiveSessions,
     revokeSessionByPrefix,
@@ -2001,10 +2803,16 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getUserByEmail,
     getUserById,
     updateUserPassword,
+    setUserTotpSecret,
+    enableUserTotp,
+    disableUserTotp,
+    consumeUserBackupCode,
     rotateWorkspaceApiKey,
     rotateWorkspaceWebhookToken,
     getAiQuotaState,
     incrementAiUsage,
+    getSendQuotaState,
+    incrementSendUsage,
     createClientWorkspace,
     listWorkspacesForAdmin,
     updateWorkspaceAdmin,
@@ -2017,6 +2825,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     createChannel,
     deleteChannel,
     setDefaultChannel,
+    countChannelSentToday,
+    updateChannelSettings,
+    recordChannelSendOutcome,
     appendSendLog,
     recentSendLogs,
     clearSendLogs,
@@ -2034,6 +2845,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getCampaignById,
     getLatestCampaign,
     getRunningCampaigns,
+    getDueScheduledCampaigns,
+    listUpcomingScheduledCampaigns,
+    cancelQueuedCampaignItemsForPhone,
     getNextQueuedCampaignItem,
     resetStuckSendingItems,
     updateCampaignItem,
@@ -2043,6 +2857,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getWebhookEventById,
     listWebhookEvents,
     cancelPendingRecoveriesForPhone,
+    findRecentSendForAttribution,
     getDueScheduledWebhookEvents,
     updateWebhookEvent,
     clearWebhookEvents,
@@ -2061,5 +2876,21 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getIpIntelCache,
     saveIpIntelCache,
     getSecuritySummary,
+    saveMediaAsset,
+    getMediaAsset,
+    listMediaAssets,
+    deleteMediaAsset,
+    insertIncomingReply,
+    listIncomingReplies,
+    listCanaryTokens,
+    createCanaryToken,
+    deleteCanaryToken,
+    matchCanaryToken,
+    recordCanaryHit,
+    appendAuditLog,
+    listAuditLogs,
+    getWorkspaceOverview,
+    getForensicDossier,
+    createConsistentBackup,
   };
 }

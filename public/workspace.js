@@ -13,6 +13,7 @@
   let secCategoryFilter = 'all';
   let secOverviewCache = null;
   let secPollTimer = null;
+  let overviewDays = 7;
 
   const PLATFORM_GUIDES = {
     kiwify: 'Na <strong>Kiwify</strong>: Apps → Webhooks → Criar Webhook → cole a URL acima e marque <code>pix_created</code>, <code>billet_created</code>, <code>cart_abandoned</code>, <code>order_approved</code> e <code>order_rejected</code>.',
@@ -82,12 +83,27 @@
     syncWebKeyLoginPolicy(authState.allowWebKeyLogin);
   }
 
+  function syncImpersonationBanner(impersonating) {
+    const bar = $('impersonateBar');
+    if (!bar) return;
+    if (impersonating && impersonating.active) {
+      bar.style.display = 'flex';
+      if ($('impersonateText')) {
+        $('impersonateText').textContent = `Modo suporte · visualizando: ${impersonating.workspaceName}`;
+      }
+    } else {
+      bar.style.display = 'none';
+    }
+  }
+
   async function handleLoggedIn(meData) {
     authState = {
       authenticated: true,
       user: meData.user,
       workspace: meData.workspace,
       aiQuota: meData.aiQuota || null,
+      sendQuota: meData.sendQuota || null,
+      impersonating: meData.impersonating || null,
       allowWebKeyLogin: meData.allowWebKeyLogin !== false,
     };
     const isAdmin = meData.user?.role === 'admin';
@@ -95,11 +111,15 @@
     core()?.setWorkspaceApiKey(meData.workspace?.apiKey || '');
 
     document.body.classList.remove('auth-loading', 'auth-locked');
+    if ($('login2faWrap')) $('login2faWrap').style.display = 'none';
+    if ($('loginTotpCode')) $('loginTotpCode').value = '';
+    syncImpersonationBanner(meData.impersonating);
+
     if ($('btnAccountMenu')) {
       $('btnAccountMenu').style.display = '';
       $('userChipName').textContent = meData.workspace?.name || meData.user?.name || 'Conta';
-      $('userRoleTag').textContent = isAdmin ? 'ADMIN' : 'CONTA';
-      $('userRoleTag').className = 'user-role-tag' + (isAdmin ? '' : ' is-client');
+      $('userRoleTag').textContent = meData.impersonating?.active ? 'SUPORTE' : isAdmin ? 'ADMIN' : 'CONTA';
+      $('userRoleTag').className = 'user-role-tag' + (isAdmin && !meData.impersonating?.active ? '' : ' is-client');
     }
 
     if ($('tab-contas')) $('tab-contas').classList.toggle('is-hidden', !isAdmin);
@@ -111,6 +131,9 @@
     await core()?.loadServerThemeIfNeeded();
     await core()?.refreshAll();
     await Promise.all([
+      loadOverview(),
+      loadReplies(),
+      loadAuditLogs(),
       loadBases(),
       loadBlacklist(),
       loadWebhookConfig(),
@@ -181,6 +204,7 @@
     const email = ($('loginEmail')?.value || '').trim();
     const password = $('loginPassword')?.value || '';
     const company_code = ($('loginCompanyCode')?.value || '').trim();
+    const totpCode = ($('loginTotpCode')?.value || '').trim();
     if (!email || !password) {
       setSt($('loginStatus'), 'Preencha seu e-mail e senha.', 'err');
       return;
@@ -192,13 +216,20 @@
     try {
       const { res, data } = await apiFetch('/v1/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password, company_code }),
+        body: JSON.stringify({ email, password, company_code, totpCode }),
       });
+      if (data.requires2fa) {
+        if ($('login2faWrap')) $('login2faWrap').style.display = '';
+        setSt($('loginStatus'), data.error || 'Digite o código de 6 dígitos do seu autenticador.', res.ok ? 'warn' : 'err');
+        $('loginTotpCode')?.focus();
+        return;
+      }
       if (!res.ok || !data.ok) {
         setSt($('loginStatus'), data.error || 'Falha no login.', 'err');
         return;
       }
       $('loginPassword').value = '';
+      if ($('loginTotpCode')) $('loginTotpCode').value = '';
       const me = await apiFetch('/v1/auth/me');
       if (me.data?.authenticated) await handleLoggedIn(me.data);
       toast('Bem-vindo ao painel.', 'ok');
@@ -212,6 +243,7 @@
 
   $('btnLoginKeySubmit')?.addEventListener('click', async () => {
     const apiKey = ($('loginApiKey')?.value || '').trim();
+    const totpCode = ($('loginTotpCode')?.value || '').trim();
     if (!apiKey) {
       setSt($('loginStatus'), 'Cole sua API Key.', 'err');
       return;
@@ -223,13 +255,20 @@
     try {
       const { res, data } = await apiFetch('/v1/auth/login-key', {
         method: 'POST',
-        body: JSON.stringify({ apiKey }),
+        body: JSON.stringify({ apiKey, totpCode }),
       });
+      if (data.requires2fa) {
+        if ($('login2faWrap')) $('login2faWrap').style.display = '';
+        setSt($('loginStatus'), data.error || 'Digite o código 2FA para concluir.', res.ok ? 'warn' : 'err');
+        $('loginTotpCode')?.focus();
+        return;
+      }
       if (!res.ok || !data.ok) {
         setSt($('loginStatus'), data.error || 'Chave recusada.', 'err');
         return;
       }
       $('loginApiKey').value = '';
+      if ($('loginTotpCode')) $('loginTotpCode').value = '';
       const me = await apiFetch('/v1/auth/me');
       if (me.data?.authenticated) await handleLoggedIn(me.data);
       toast('Acesso liberado.', 'ok');
@@ -238,6 +277,15 @@
     } finally {
       btn.disabled = false;
       setBtnLabel(btn, 'Entrar com API Key');
+    }
+  });
+
+  $('btnExitImpersonate')?.addEventListener('click', async () => {
+    const { res } = await apiFetch('/v1/admin/impersonate/exit', { method: 'POST', body: '{}' });
+    if (res.ok) {
+      const me = await apiFetch('/v1/auth/me');
+      if (me.data?.authenticated) await handleLoggedIn(me.data);
+      toast('Você voltou para o workspace Admin.', 'ok');
     }
   });
 
@@ -260,12 +308,82 @@
     }
   }
 
+  async function refresh2faModalUI() {
+    const { res, data } = await apiFetch('/v1/auth/2fa/status');
+    if (!res.ok || !data.ok) return;
+    const on = Boolean(data.enabled);
+    if ($('acc2faPill')) {
+      $('acc2faPill').className = 'ai-pill ' + (on ? 'ok' : 'warn');
+      $('acc2faPill').textContent = on ? `ativo (${data.backupRemaining || 0} backup)` : 'desativado';
+    }
+    if ($('btn2faStartSetup')) $('btn2faStartSetup').style.display = on ? 'none' : '';
+    if ($('btn2faDisable')) $('btn2faDisable').style.display = on ? '' : 'none';
+    if ($('acc2faSetupArea')) $('acc2faSetupArea').style.display = 'none';
+  }
+
   function openAccountModal() {
     fillAccountModal();
     setSt($('changePassStatus'), '', '');
+    setSt($('acc2faStatus'), '', '');
+    if ($('acc2faBackupArea')) $('acc2faBackupArea').style.display = 'none';
+    refresh2faModalUI();
     $('accountModal')?.classList.add('open');
   }
   function closeAccountModal() { $('accountModal')?.classList.remove('open'); }
+
+  $('btn2faStartSetup')?.addEventListener('click', async () => {
+    setSt($('acc2faStatus'), 'Gerando QR Code 2FA...', 'warn');
+    const { res, data } = await apiFetch('/v1/auth/2fa/setup', { method: 'POST', body: '{}' });
+    if (res.ok && data.ok) {
+      if ($('acc2faQrImg')) $('acc2faQrImg').src = data.qrDataUrl;
+      if ($('acc2faSecretText')) $('acc2faSecretText').textContent = data.secret;
+      if ($('acc2faSetupArea')) $('acc2faSetupArea').style.display = '';
+      if ($('acc2faVerifyCode')) { $('acc2faVerifyCode').value = ''; $('acc2faVerifyCode').focus(); }
+      setSt($('acc2faStatus'), '', '');
+    } else {
+      setSt($('acc2faStatus'), data.error || 'Erro ao gerar 2FA.', 'err');
+    }
+  });
+
+  $('btn2faCancelSetup')?.addEventListener('click', () => {
+    if ($('acc2faSetupArea')) $('acc2faSetupArea').style.display = 'none';
+  });
+
+  $('btn2faConfirm')?.addEventListener('click', async () => {
+    const code = ($('acc2faVerifyCode')?.value || '').trim();
+    setSt($('acc2faStatus'), 'Validando código...', 'warn');
+    const { res, data } = await apiFetch('/v1/auth/2fa/verify', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+    if (res.ok && data.ok) {
+      if ($('acc2faSetupArea')) $('acc2faSetupArea').style.display = 'none';
+      if ($('acc2faBackupArea')) $('acc2faBackupArea').style.display = '';
+      if ($('acc2faBackupCodes')) $('acc2faBackupCodes').textContent = (data.backupCodes || []).join('   ');
+      setSt($('acc2faStatus'), '2FA ativado com sucesso!', 'ok');
+      toast('2FA TOTP ativado na sua conta.', 'ok');
+      await refresh2faModalUI();
+    } else {
+      setSt($('acc2faStatus'), data.error || 'Código inválido.', 'err');
+    }
+  });
+
+  $('btn2faDisable')?.addEventListener('click', async () => {
+    const password = prompt('Confirme sua senha atual para desativar o 2FA:');
+    if (!password) return;
+    const code = prompt('Digite o código atual do autenticador (ou código de recuperação):') || '';
+    const { res, data } = await apiFetch('/v1/auth/2fa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password, code }),
+    });
+    if (res.ok && data.ok) {
+      setSt($('acc2faStatus'), '2FA desativado.', '');
+      toast('Autenticação 2FA desativada.');
+      await refresh2faModalUI();
+    } else {
+      setSt($('acc2faStatus'), data.error || 'Falha ao desativar 2FA.', 'err');
+    }
+  });
 
   $('btnAccountMenu')?.addEventListener('click', openAccountModal);
   $('btnCloseAccountModal')?.addEventListener('click', closeAccountModal);
@@ -377,8 +495,59 @@
     if ($('btnDeleteChip')) {
       $('btnDeleteChip').style.display = activeCh && channelsCache.length > 1 && activeCh.id !== 'ch_admin_main' ? '' : 'none';
     }
+    if (activeCh) {
+      if ($('chipDailyLimit') && !$('chipDailyLimit').matches(':focus')) $('chipDailyLimit').value = String(activeCh.dailyLimit || 0);
+      if ($('chipBreakerMax') && !$('chipBreakerMax').matches(':focus')) $('chipBreakerMax').value = String(activeCh.circuitBreakerMax || 5);
+      if ($('chipUsageSummary')) {
+        const limTxt = activeCh.dailyLimit > 0 ? String(activeCh.dailyLimit) : '∞';
+        $('chipUsageSummary').textContent = `${activeCh.sentToday || 0} / ${limTxt} · ${activeCh.consecutiveFails || 0} falha(s)`;
+      }
+      if ($('chipHealthPill')) {
+        const hs = activeCh.healthState || 'healthy';
+        $('chipHealthPill').className = 'ai-pill ' + (hs === 'healthy' ? 'ok' : 'warn');
+        $('chipHealthPill').textContent = hs === 'circuit_open' ? 'pausa proteção' : hs === 'daily_cap' ? 'teto atingido' : 'saudável';
+      }
+      if ($('btnResetChipHealth')) {
+        $('btnResetChipHealth').style.display = (activeCh.circuitOpen || activeCh.consecutiveFails > 0) ? '' : 'none';
+      }
+    }
     renderChannelSelectors();
   }
+
+  $('btnSaveChipLimits')?.addEventListener('click', async () => {
+    const id = core()?.getSelectedChannelId() || channelsCache[0]?.id;
+    if (!id) return;
+    setSt($('chipLimitsStatus'), 'Salvando...', 'warn');
+    const { res, data } = await apiFetch(`/v1/whatsapp/channels/${encodeURIComponent(id)}/settings`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        dailyLimit: Number($('chipDailyLimit')?.value || 0),
+        circuitBreakerMax: Number($('chipBreakerMax')?.value || 5),
+      }),
+    });
+    if (res.ok && data.ok) {
+      channelsCache = data.channels || channelsCache;
+      renderWaChipsBar();
+      setSt($('chipLimitsStatus'), 'Limites salvos.', 'ok');
+      toast('Proteção do chip atualizada.', 'ok');
+    } else {
+      setSt($('chipLimitsStatus'), data.error || 'Erro ao salvar.', 'err');
+    }
+  });
+
+  $('btnResetChipHealth')?.addEventListener('click', async () => {
+    const id = core()?.getSelectedChannelId() || channelsCache[0]?.id;
+    if (!id) return;
+    const { res, data } = await apiFetch(`/v1/whatsapp/channels/${encodeURIComponent(id)}/settings`, {
+      method: 'PATCH',
+      body: JSON.stringify({ resetHealth: true }),
+    });
+    if (res.ok && data.ok) {
+      channelsCache = data.channels || channelsCache;
+      renderWaChipsBar();
+      toast('Chip reativado e contador zerado.', 'ok');
+    }
+  });
 
   window.__onWaStatusPayload = (data) => {
     if (Array.isArray(data.channels)) {
@@ -628,6 +797,208 @@
     }
   });
 
+  // ===== OVERVIEW / PLANEJAMENTO, ROI, REPLIES & AUDIT =====
+  function fmtBrl(n) {
+    try {
+      return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }).format(Number(n || 0));
+    } catch {
+      return `R$ ${Number(n || 0).toFixed(0)}`;
+    }
+  }
+
+  async function loadOverview() {
+    const { res, data } = await apiFetch(`/v1/overview?days=${overviewDays}`);
+    if (!res.ok || !data.ok) return;
+    if ($('ovKpiSent')) $('ovKpiSent').textContent = String(data.periodOk || 0);
+    if ($('ovKpiRate')) $('ovKpiRate').textContent = `${data.deliveryRate ?? 100}% entrega (${data.periodFail || 0} falha)`;
+    if ($('ovKpiRev')) $('ovKpiRev').textContent = fmtBrl(data.recoveredRevenue || 0);
+    if ($('ovKpiRecCount')) $('ovKpiRecCount').textContent = `${data.recoveredCount || 0} venda(s) atribuída(s)`;
+    if ($('ovKpiReplies')) $('ovKpiReplies').textContent = `${data.repliesCount || 0} / ${data.autoStopsCount || 0}`;
+    if ($('ovKpiOptouts')) $('ovKpiOptouts').textContent = `${data.optoutsCount || 0} auto opt-out`;
+    if ($('ovKpiQuota')) {
+      const sq = data.sendQuota || {};
+      $('ovKpiQuota').textContent = sq.unlimited ? '∞' : `${sq.used || 0}/${sq.limit || 0}`;
+    }
+    if ($('ovKpiToday')) $('ovKpiToday').textContent = `${data.todayOk || 0} OK hoje`;
+    if ($('ovChartLegend')) $('ovChartLegend').textContent = overviewDays === 1 ? 'hoje' : `últimos ${overviewDays} dias`;
+
+    const chart = $('ovDailyChart');
+    if (chart && Array.isArray(data.dailySeries)) {
+      const series = data.dailySeries.slice(-14);
+      const maxVal = Math.max(1, ...series.map((d) => (d.ok || 0) + (d.fail || 0)));
+      chart.innerHTML = series.map((d) => {
+        const tot = (d.ok || 0) + (d.fail || 0);
+        const okPct = Math.round(((d.ok || 0) / maxVal) * 100);
+        const failPct = Math.round(((d.fail || 0) / maxVal) * 100);
+        return `
+          <div class="ov-bar-col" title="${esc(d.label)}: ${d.ok} OK · ${d.fail} falhas · ${d.recovered} recuperações (${fmtBrl(d.revenue)})">
+            <span class="ov-bar-val">${tot > 0 ? tot : ''}</span>
+            <div class="ov-bar-stack">
+              ${d.fail > 0 ? `<div class="ov-bar-fail" style="height:${Math.max(4, failPct)}%"></div>` : ''}
+              <div class="ov-bar-ok" style="height:${d.ok > 0 ? Math.max(6, okPct) : 2}%"></div>
+            </div>
+            <span class="ov-bar-lbl">${esc(d.label)}</span>
+          </div>`;
+      }).join('');
+    }
+
+    const chipsBox = $('ovChipsHealth');
+    if (chipsBox && Array.isArray(data.channels)) {
+      if (!data.channels.length) {
+        chipsBox.innerHTML = '<div class="stage-feed-empty">Nenhum chip WhatsApp cadastrado.</div>';
+      } else {
+        chipsBox.innerHTML = data.channels.map((c) => {
+          const lim = Number(c.dailyLimit || 0);
+          const pct = lim > 0 ? Math.min(100, Math.round(((c.sentToday || 0) / lim) * 100)) : 0;
+          const barCls = c.circuitOpen || pct >= 100 ? 'err' : pct >= 80 ? 'warn' : '';
+          const tagCls = c.circuitOpen ? 'err' : c.capReached ? 'warn' : c.ready ? 'ok' : '';
+          const tagTxt = c.circuitOpen ? 'PAUSA PROTEÇÃO' : c.capReached ? 'TETO DIÁRIO' : c.ready ? 'ONLINE' : String(c.status || 'OFFLINE').toUpperCase();
+          return `
+            <div class="item-row${c.circuitOpen ? ' is-danger' : ''}">
+              <div class="item-row-main">
+                <div class="item-row-title">
+                  <span>${esc(c.label)}</span>
+                  <span class="mini-tag ${tagCls}">${esc(tagTxt)}</span>
+                  <span class="mini-tag">Hoje: ${c.sentToday || 0}/${lim > 0 ? lim : '∞'}</span>
+                  ${c.consecutiveFails > 0 ? `<span class="mini-tag warn">${c.consecutiveFails} falha(s) seg.</span>` : ''}
+                </div>
+                ${lim > 0 ? `<div class="chip-meter-track"><div class="chip-meter-fill ${barCls}" style="width:${pct}%"></div></div>` : ''}
+              </div>
+            </div>`;
+        }).join('');
+      }
+    }
+
+    const upBox = $('ovUpcomingList');
+    const upCamps = data.upcomingCampaigns || [];
+    const upWhs = data.upcomingWebhooks || [];
+    const totalSched = upCamps.length + upWhs.length;
+    if ($('ovSchedCount')) $('ovSchedCount').textContent = `${totalSched} ativo(s)/agendado(s)`;
+    if (upBox) {
+      if (!totalSched) {
+        upBox.innerHTML = '<div class="stage-feed-empty">Nenhuma campanha ou cadência agendada no momento.</div>';
+      } else {
+        const rows = [];
+        upCamps.forEach((c) => {
+          rows.push(`
+            <div class="item-row">
+              <div class="item-row-main">
+                <div class="item-row-title">
+                  <span>Campanha Fila (${c.index}/${c.total})</span>
+                  <span class="mini-tag warn">${esc(c.status.toUpperCase())}</span>
+                </div>
+                <div class="item-row-meta">${c.scheduledStartAt && c.status === 'scheduled' ? 'Inicia em ' + esc(fmtT(c.scheduledStartAt)) : 'Iniciada ' + esc(fmtT(c.startedAt))} · OK ${c.sent} / Falha ${c.failed}</div>
+              </div>
+            </div>`);
+        });
+        upWhs.forEach((w) => {
+          rows.push(`
+            <div class="item-row">
+              <div class="item-row-main">
+                <div class="item-row-title">
+                  <span>${esc(w.name || 'Lead')}</span>
+                  <span class="mono" style="font-size:0.72rem;color:var(--ink-2)">+${esc(w.phone)}</span>
+                  <span class="mini-tag">${esc(w.occasion)}</span>
+                  ${w.stepTotal > 1 ? `<span class="mini-tag warn">Etapa ${w.stepIndex}/${w.stepTotal}</span>` : ''}
+                </div>
+                <div class="item-row-meta">${esc(w.source)}${w.amount ? ' · ' + esc(w.amount) : ''} · Dispara ${esc(fmtT(w.scheduledFor))}</div>
+              </div>
+            </div>`);
+        });
+        upBox.innerHTML = rows.join('');
+      }
+    }
+  }
+
+  async function loadReplies() {
+    const { res, data } = await apiFetch('/v1/replies?limit=30');
+    if (!res.ok || !data.ok) return;
+    const box = $('ovRepliesList');
+    if (!box) return;
+    const items = data.items || [];
+    if (!items.length) {
+      box.innerHTML = '<div class="stage-feed-empty">Nenhuma resposta capturada ainda. Quem responder pausa a cadência; quem escrever SAIR/PARAR vai pra Blacklist.</div>';
+      return;
+    }
+    const actMap = {
+      auto_optout: { txt: 'AUTO OPT-OUT', cls: 'err' },
+      stopped_cadence: { txt: 'AUTO-STOP CADÊNCIA', cls: 'ok' },
+      replied: { txt: 'RESPONDEU', cls: '' },
+    };
+    box.innerHTML = items.map((r) => {
+      const a = actMap[r.actionTaken] || { txt: r.actionTaken, cls: '' };
+      return `
+        <div class="item-row${r.actionTaken === 'auto_optout' ? ' is-danger' : ''}">
+          <div class="item-row-main">
+            <div class="item-row-title">
+              <span>${esc(r.pushName || 'Lead')}</span>
+              <span class="mono" style="font-size:0.72rem;color:var(--ink-2)">+${esc(r.phone)}</span>
+              <span class="mini-tag ${a.cls}">${esc(a.txt)}</span>
+            </div>
+            <div class="item-row-meta">"${esc(r.text)}" · ${esc(fmtT(r.createdAt))}</div>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  async function loadAuditLogs() {
+    const { res, data } = await apiFetch('/v1/audit?limit=40');
+    if (!res.ok || !data.ok) return;
+    const items = data.items || [];
+    if ($('ovAuditCount')) $('ovAuditCount').textContent = String(items.length);
+    const box = $('ovAuditList');
+    if (!box) return;
+    if (!items.length) {
+      box.innerHTML = '<div class="stage-feed-empty">Nenhuma ação auditada ainda.</div>';
+      return;
+    }
+    box.innerHTML = items.map((a) => `
+      <div class="item-row">
+        <div class="item-row-main">
+          <div class="item-row-title">
+            <span class="mini-tag">${esc(a.action)}</span>
+            <span>${esc(a.target || '—')}</span>
+          </div>
+          <div class="item-row-meta">${esc(a.actorEmail || 'sistema')} · ${esc(a.detail)} · ${esc(fmtT(a.at))}</div>
+        </div>
+      </div>`).join('');
+  }
+
+  document.querySelectorAll('[data-ov-days]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      overviewDays = Number(btn.dataset.ovDays || 7);
+      document.querySelectorAll('[data-ov-days]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      loadOverview();
+    });
+  });
+
+  $('btnReloadOverview')?.addEventListener('click', () => {
+    Promise.all([loadOverview(), loadReplies(), loadAuditLogs()]);
+    toast('Visão geral atualizada.', 'ok');
+  });
+  $('btnOvOpenCanal')?.addEventListener('click', () => core()?.switchTab('canal'));
+  $('tab-visao')?.addEventListener('click', () => {
+    loadOverview();
+    loadReplies();
+    loadAuditLogs();
+  });
+
+  $('btnSimReply')?.addEventListener('click', async () => {
+    const phone = ($('simReplyPhone')?.value || '').trim();
+    const text = ($('simReplyText')?.value || '').trim();
+    if (!phone || !text) { toast('Informe número e texto.', 'err'); return; }
+    const { res, data } = await apiFetch('/v1/whatsapp/simulate-reply', {
+      method: 'POST',
+      body: JSON.stringify({ phone, text }),
+    });
+    if (res.ok && data.ok) {
+      toast(`Resposta processada: ${data.actionTaken} (${data.canceled || 0} agendamento(s) cancelado(s)).`, 'ok');
+      await Promise.all([loadOverview(), loadReplies(), loadBlacklist(), loadWebhookEvents()]);
+    } else {
+      toast(data.error || 'Erro ao simular resposta.', 'err');
+    }
+  });
+
   // ===== UNIVERSAL WEBHOOK & AUTO-RECOVERY =====
   function renderPlatformGuides() {
     const bar = $('whPlatformBar');
@@ -655,6 +1026,10 @@
     renderPlatformGuides();
   });
 
+  $('whCadenceToggle')?.addEventListener('change', () => {
+    if ($('whCadenceStepsBox')) $('whCadenceStepsBox').style.display = $('whCadenceToggle').checked ? '' : 'none';
+  });
+
   async function loadWebhookConfig() {
     const { res, data } = await apiFetch('/v1/webhooks/config');
     if (!res.ok || !data.ok) return;
@@ -666,9 +1041,24 @@
     if ($('whWinStart')) $('whWinStart').value = data.webhookWindowStart || '08:00';
     if ($('whWinEnd')) $('whWinEnd').value = data.webhookWindowEnd || '21:00';
     if ($('whAiToggle')) $('whAiToggle').checked = !!data.webhookAiEnabled;
+    if ($('whStopOnReplyToggle')) $('whStopOnReplyToggle').checked = data.webhookStopOnReply !== false;
+    if ($('whAutoOptoutToggle')) $('whAutoOptoutToggle').checked = data.autoOptoutEnabled !== false;
+    if ($('whOptoutKeywords') && data.autoOptoutKeywords !== undefined) $('whOptoutKeywords').value = data.autoOptoutKeywords;
+
+    const cad = data.cadence || { enabled: false, steps: [] };
+    if ($('whCadenceToggle')) $('whCadenceToggle').checked = Boolean(cad.enabled);
+    if ($('whCadenceStepsBox')) $('whCadenceStepsBox').style.display = cad.enabled ? '' : 'none';
+    (cad.steps || []).slice(0, 3).forEach((s, i) => {
+      if ($(`cadDelay${i}`)) $(`cadDelay${i}`).value = String(s.delayMin || (i === 0 ? 15 : i === 1 ? 360 : 1440));
+      if ($(`cadMsg${i}`)) $(`cadMsg${i}`).value = s.message || '';
+      if ($(`cadEn${i}`)) $(`cadEn${i}`).checked = Boolean(s.enabled);
+      if ($(`cadMedia${i}`)) $(`cadMedia${i}`).value = s.mediaId || '';
+    });
+
     if ($('whModeSummary')) {
+      const cadTag = cad.enabled ? ` · Cadência ${(cad.steps || []).filter((x) => x.enabled).length}x` : '';
       $('whModeSummary').textContent = data.webhookAutoEnabled
-        ? `Automático (${data.webhookDelayMin}min · ${data.webhookWindowStart}–${data.webhookWindowEnd})`
+        ? `Automático (${data.webhookDelayMin}min · ${data.webhookWindowStart}–${data.webhookWindowEnd}${cadTag})`
         : 'Bandeja manual';
     }
     if ($('tabAutoDot')) $('tabAutoDot').classList.toggle('show', !!data.webhookAutoEnabled);
@@ -698,6 +1088,15 @@
 
   $('btnSaveWhCfg')?.addEventListener('click', async () => {
     setSt($('whCfgStatus'), 'Salvando regras...', 'warn');
+    const cadence = {
+      enabled: Boolean($('whCadenceToggle')?.checked),
+      steps: [0, 1, 2].map((i) => ({
+        enabled: i === 0 ? true : Boolean($(`cadEn${i}`)?.checked),
+        delayMin: Number($(`cadDelay${i}`)?.value || (i === 0 ? 15 : i === 1 ? 360 : 1440)),
+        message: $(`cadMsg${i}`)?.value || '',
+        mediaId: $(`cadMedia${i}`)?.value || '',
+      })),
+    };
     const { res, data } = await apiFetch('/v1/webhooks/config', {
       method: 'POST',
       body: JSON.stringify({
@@ -707,11 +1106,15 @@
         webhookWindowStart: $('whWinStart')?.value || '08:00',
         webhookWindowEnd: $('whWinEnd')?.value || '21:00',
         webhookAiEnabled: !!$('whAiToggle')?.checked,
+        webhookStopOnReply: !!$('whStopOnReplyToggle')?.checked,
+        autoOptoutEnabled: !!$('whAutoOptoutToggle')?.checked,
+        autoOptoutKeywords: ($('whOptoutKeywords')?.value || '').trim(),
+        cadence,
       }),
     });
     if (res.ok && data.ok) {
       whConfigCache = data;
-      setSt($('whCfgStatus'), 'Regras salvas na VPS.', 'ok');
+      setSt($('whCfgStatus'), 'Regras e cadência salvas na VPS.', 'ok');
       toast('Automação atualizada.', 'ok');
       await loadWebhookConfig();
     } else {
@@ -735,6 +1138,8 @@
       scheduled: { txt: 'AGENDADO', cls: 'warn' },
       sent: { txt: 'ENVIADO', cls: 'ok' },
       canceled_paid: { txt: 'CANCELADO (PAGOU)', cls: 'ok' },
+      canceled_reply: { txt: 'AUTO-STOP (RESPONDEU)', cls: 'ok' },
+      canceled_optout: { txt: 'AUTO OPT-OUT', cls: 'err' },
       canceled_manual: { txt: 'CANCELADO', cls: '' },
       skipped_blacklist: { txt: 'BLACKLIST', cls: 'err' },
       skipped_cooldown: { txt: 'COOLDOWN', cls: '' },
@@ -743,14 +1148,18 @@
     box.innerHTML = events.map((ev) => {
       const st = statusMap[ev.status] || { txt: ev.status, cls: '' };
       const canCancel = ev.status === 'inbox' || ev.status === 'scheduled';
+      const stepTag = ev.stepTotal > 1 ? `<span class="mini-tag warn">Etapa ${ev.stepIndex}/${ev.stepTotal}</span>` : '';
+      const roiTag = ev.attributedRevenue > 0 ? `<span class="mini-tag ok">ROI ${esc(fmtBrl(ev.attributedRevenue))}</span>` : '';
       return `
-        <div class="item-row${ev.status === 'failed' || ev.status === 'skipped_blacklist' ? ' is-danger' : ''}">
+        <div class="item-row${ev.status === 'failed' || ev.status === 'skipped_blacklist' || ev.status === 'canceled_optout' ? ' is-danger' : ''}">
           <div class="item-row-main">
             <div class="item-row-title">
               <span>${esc(ev.name || 'Sem nome')}</span>
               <span class="mono" style="font-size:0.74rem;color:var(--ink-2)">+${esc(ev.phone)}</span>
               <span class="mini-tag">${esc(ev.source)}</span>
               <span class="mini-tag">${esc(ev.occasion)}</span>
+              ${stepTag}
+              ${roiTag}
               <span class="mini-tag ${st.cls}">${esc(st.txt)}</span>
             </div>
             <div class="item-row-meta">
@@ -900,6 +1309,8 @@
       const aiTxt = w.aiMode === 'included'
         ? (w.aiMonthlyQuota === 0 ? 'IA inclusa ∞' : `IA ${w.aiUsedCount}/${w.aiMonthlyQuota}`)
         : w.aiMode === 'byok' ? 'BYOK' : 'Sem IA';
+      const sendTxt = w.monthlySendLimit > 0 ? `Mês ${w.sendUsedCount || 0}/${w.monthlySendLimit}` : 'Envios ∞';
+      const expTag = w.planExpiresAt ? `<span class="mini-tag warn">Vence ${esc(w.planExpiresAt)}</span>` : '';
       return `
         <div class="item-row${paused ? ' is-paused' : ''}">
           <div class="item-row-main">
@@ -908,6 +1319,8 @@
               ${isAdminWs ? '<span class="mini-tag ok">ADMIN</span>' : paused ? '<span class="mini-tag warn">PAUSADA</span>' : '<span class="mini-tag ok">ATIVA</span>'}
               <span class="mini-tag">${w.waReadyCount}/${w.maxChannels} chip(s)</span>
               <span class="mini-tag">${esc(aiTxt)}</span>
+              <span class="mini-tag">${esc(sendTxt)}</span>
+              ${expTag}
             </div>
             <div class="item-row-meta">
               ${esc(w.ownerEmail)} · ${w.totalSent} envio(s) OK · ${w.totalContacts} contato(s)${w.lastLoginAt ? ' · Último acesso ' + esc(fmtT(w.lastLoginAt)) : ''}
@@ -915,6 +1328,8 @@
           </div>
           ${isAdminWs ? '' : `
           <div class="item-row-actions">
+            <button class="btn btn-primary btn-sm" type="button" data-ws-impersonate="${esc(w.id)}" data-ws-name="${esc(w.name)}">Ver como</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-ws-edit="${esc(w.id)}" data-ws-limit="${w.monthlySendLimit || 0}" data-ws-exp="${esc(w.planExpiresAt || '')}" data-ws-chips="${w.maxChannels || 1}">Plano</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-toggle="${esc(w.id)}" data-ws-next="${paused ? 'active' : 'paused'}">${paused ? 'Ativar' : 'Pausar'}</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-reset="${esc(w.id)}" data-ws-email="${esc(w.ownerEmail)}">Reset senha</button>
             <button class="btn btn-danger btn-sm" type="button" data-ws-del="${esc(w.id)}" data-ws-name="${esc(w.name)}">Excluir</button>
@@ -931,15 +1346,19 @@
     const aiMode = $('newCliAiMode')?.value || 'included';
     const aiMonthlyQuota = Number($('newCliAiQuota')?.value || 2000);
     const maxChannels = Number($('newCliMaxChips')?.value || 1);
+    const monthlySendLimit = Number($('newCliSendLimit')?.value || 0);
+    const planExpiresAt = ($('newCliPlanExpires')?.value || '').trim();
     setSt($('createClientStatus'), 'Criando conta...', 'warn');
     const { res, data } = await apiFetch('/v1/admin/workspaces', {
       method: 'POST',
-      body: JSON.stringify({ workspaceName, email, password, aiMode, aiMonthlyQuota, maxChannels }),
+      body: JSON.stringify({ workspaceName, email, password, aiMode, aiMonthlyQuota, maxChannels, monthlySendLimit, planExpiresAt }),
     });
     if (res.ok && data.ok) {
       $('newCliWsName').value = '';
       $('newCliEmail').value = '';
       $('newCliPass').value = '';
+      if ($('newCliSendLimit')) $('newCliSendLimit').value = '0';
+      if ($('newCliPlanExpires')) $('newCliPlanExpires').value = '';
       setSt($('createClientStatus'), `Conta "${workspaceName}" criada! Login: ${email}`, 'ok');
       toast('Conta de cliente criada.', 'ok');
       await loadAdminWorkspaces();
@@ -951,6 +1370,46 @@
   $('btnReloadWorkspaces')?.addEventListener('click', loadAdminWorkspaces);
 
   $('adminWorkspacesList')?.addEventListener('click', async (e) => {
+    const imp = e.target.closest('[data-ws-impersonate]');
+    if (imp) {
+      const { res, data } = await apiFetch(`/v1/admin/impersonate/${encodeURIComponent(imp.dataset.wsImpersonate)}`, {
+        method: 'POST',
+        body: '{}',
+      });
+      if (res.ok && data.ok) {
+        const me = await apiFetch('/v1/auth/me');
+        if (me.data?.authenticated) await handleLoggedIn(me.data);
+        core()?.switchTab('visao');
+        toast(`Visualizando workspace "${imp.dataset.wsName}".`, 'ok');
+      } else {
+        toast(data.error || 'Não foi possível entrar como cliente.', 'err');
+      }
+      return;
+    }
+    const edt = e.target.closest('[data-ws-edit]');
+    if (edt) {
+      const newLim = prompt('Limite mensal de disparos (0 = ilimitado):', edt.dataset.wsLimit || '0');
+      if (newLim === null) return;
+      const newExp = prompt('Vencimento do plano (YYYY-MM-DD ou vazio para sem vencimento):', edt.dataset.wsExp || '');
+      if (newExp === null) return;
+      const newCh = prompt('Máximo de chips WhatsApp (1 a 10):', edt.dataset.wsChips || '1');
+      if (newCh === null) return;
+      const { res, data } = await apiFetch(`/v1/admin/workspaces/${encodeURIComponent(edt.dataset.wsEdit)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          monthlySendLimit: Number(newLim) || 0,
+          planExpiresAt: newExp.trim(),
+          maxChannels: Number(newCh) || 1,
+        }),
+      });
+      if (res.ok && data.ok) {
+        toast('Plano da conta atualizado.', 'ok');
+        await loadAdminWorkspaces();
+      } else {
+        toast(data.error || 'Erro ao atualizar plano.', 'err');
+      }
+      return;
+    }
     const tog = e.target.closest('[data-ws-toggle]');
     if (tog) {
       const { res } = await apiFetch(`/v1/admin/workspaces/${encodeURIComponent(tog.dataset.wsToggle)}`, {
@@ -1022,7 +1481,11 @@
       if ($('secLockdownToggle')) $('secLockdownToggle').checked = Boolean(cfg.lockdownMode);
       if ($('secAllowWebKeyToggle')) $('secAllowWebKeyToggle').checked = Boolean(cfg.allowWebKeyLogin);
       if ($('secHoneypotToggle')) $('secHoneypotToggle').checked = Boolean(cfg.honeypotEnabled);
+      if ($('secInteractiveTrapToggle')) $('secInteractiveTrapToggle').checked = cfg.interactiveTrapEnabled !== false;
+      if ($('secAntiHijackToggle')) $('secAntiHijackToggle').checked = cfg.antiHijackEnabled !== false;
       if ($('secAutoBanToggle')) $('secAutoBanToggle').checked = Boolean(cfg.honeypotAutoBan);
+      if ($('secAdminWlOnlyToggle')) $('secAdminWlOnlyToggle').checked = Boolean(cfg.adminWhitelistOnly);
+      if ($('secAdminCountries')) $('secAdminCountries').value = cfg.adminAllowedCountries || '';
       if ($('secMaxFailsInput')) $('secMaxFailsInput').value = String(cfg.bruteForceMaxFails ?? 5);
       if ($('secTrapBanHours')) $('secTrapBanHours').value = String(cfg.honeypotBanHours ?? 168);
       if ($('secTarpitMs')) $('secTarpitMs').value = String(cfg.honeypotTarpitMs ?? 950);
@@ -1033,6 +1496,32 @@
     if (Array.isArray(traps) && $('secTrapsList')) {
       $('secTrapsList').innerHTML = traps.map((t) => `<li>${esc(t)}</li>`).join('');
     }
+  }
+
+  async function loadSecurityCanaries() {
+    const { res, data } = await apiFetch('/v1/admin/security/canaries');
+    if (!res.ok || !data.ok) return;
+    const box = $('secCanariesList');
+    if (!box) return;
+    const list = data.canaries || [];
+    if (!list.length) {
+      box.innerHTML = '<div class="stage-feed-empty">Nenhuma chave isca cadastrada.</div>';
+      return;
+    }
+    box.innerHTML = list.map((c) => `
+      <div class="item-row${c.hits > 0 ? ' is-danger' : ''}">
+        <div class="item-row-main">
+          <div class="item-row-title">
+            <span>${esc(c.label)}</span>
+            <span class="mini-tag ${c.hits > 0 ? 'err' : 'ok'}">${c.hits} acionamento(s)</span>
+          </div>
+          <div class="item-row-meta mono">${esc(c.token)}${c.lastHitIp ? ` · Último IP: ${esc(c.lastHitIp)}` : ''}</div>
+        </div>
+        <div class="item-row-actions">
+          <button class="btn btn-secondary btn-sm" type="button" data-copy-canary="${esc(c.token)}">Copiar</button>
+          <button class="btn btn-danger btn-sm" type="button" data-del-canary="${esc(c.id)}">Excluir</button>
+        </div>
+      </div>`).join('');
   }
 
   function renderSecurityEvents(events) {
@@ -1091,6 +1580,7 @@
             </details>
             ${canBan ? `
             <div class="item-row-actions">
+              <a class="btn btn-secondary btn-sm" href="/v1/admin/security/export?ip=${encodeURIComponent(ev.ip)}&format=json" download>Dossiê</a>
               <button class="btn btn-danger btn-sm" type="button" data-sec-ban-ip="${esc(ev.ip)}" data-sec-ban-rule="${esc(ev.ruleId)}">Banir IP</button>
               <button class="btn btn-secondary btn-sm" type="button" data-sec-wl-ip="${esc(ev.ip)}">Whitelist</button>
             </div>` : ''}
@@ -1223,6 +1713,7 @@
       loadSecurityOverviewAndEvents(false),
       loadSecuritySessions(),
       loadSecurityBans(),
+      loadSecurityCanaries(),
     ]);
   }
 
@@ -1379,13 +1870,58 @@
     }
   });
 
+  $('btnSecExportJson')?.addEventListener('click', () => {
+    const ip = encodeURIComponent(($('secIpSearch')?.value || '').trim());
+    window.location.href = `/v1/admin/security/export?ip=${ip}&format=json`;
+  });
+  $('btnSecExportCsv')?.addEventListener('click', () => {
+    const ip = encodeURIComponent(($('secIpSearch')?.value || '').trim());
+    window.location.href = `/v1/admin/security/export?ip=${ip}&format=csv`;
+  });
+
+  $('btnAddCanary')?.addEventListener('click', async () => {
+    const label = ($('newCanaryLabel')?.value || '').trim() || 'Chave isca personalizada';
+    const { res, data } = await apiFetch('/v1/admin/security/canaries', {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    });
+    if (res.ok && data.ok) {
+      if ($('newCanaryLabel')) $('newCanaryLabel').value = '';
+      toast('Nova chave isca criada.', 'ok');
+      await loadSecurityCanaries();
+    }
+  });
+
+  $('secCanariesList')?.addEventListener('click', async (e) => {
+    const cp = e.target.closest('[data-copy-canary]');
+    if (cp) {
+      try {
+        await navigator.clipboard.writeText(cp.dataset.copyCanary);
+        toast('Chave isca copiada.', 'ok');
+      } catch { toast('Copie manualmente.'); }
+      return;
+    }
+    const del = e.target.closest('[data-del-canary]');
+    if (del) {
+      const { res } = await apiFetch(`/v1/admin/security/canaries/${encodeURIComponent(del.dataset.delCanary)}`, { method: 'DELETE' });
+      if (res.ok) {
+        toast('Chave isca removida.');
+        await loadSecurityCanaries();
+      }
+    }
+  });
+
   $('btnSecSaveCfg')?.addEventListener('click', async () => {
     setSt($('secCfgStatus'), 'Salvando políticas...', 'warn');
     const payload = {
       lockdownMode: Boolean($('secLockdownToggle')?.checked),
       allowWebKeyLogin: Boolean($('secAllowWebKeyToggle')?.checked),
       honeypotEnabled: Boolean($('secHoneypotToggle')?.checked),
+      interactiveTrapEnabled: Boolean($('secInteractiveTrapToggle')?.checked),
+      antiHijackEnabled: Boolean($('secAntiHijackToggle')?.checked),
       honeypotAutoBan: Boolean($('secAutoBanToggle')?.checked),
+      adminWhitelistOnly: Boolean($('secAdminWlOnlyToggle')?.checked),
+      adminAllowedCountries: ($('secAdminCountries')?.value || '').trim(),
       bruteForceMaxFails: Number($('secMaxFailsInput')?.value || 5),
       honeypotBanHours: Number($('secTrapBanHours')?.value ?? 168),
       honeypotTarpitMs: Number($('secTarpitMs')?.value ?? 950),

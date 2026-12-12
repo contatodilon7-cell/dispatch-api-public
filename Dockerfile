@@ -13,11 +13,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY package.json ./
 RUN npm install --omit=dev
 
-COPY server.js whatsapp.js wa-manager.js personalizer.js db.js webhooks.js security.js ./
+COPY server.js whatsapp.js wa-manager.js personalizer.js db.js webhooks.js security.js totp.js ./
 COPY public ./public
 COPY config.docker.json ./config.json
 
-RUN mkdir -p /app/data/wa-auth /app/data/wa-channels /app/data/logs \
+RUN mkdir -p /app/data/wa-auth /app/data/wa-channels /app/data/logs /app/data/media \
   && chown -R node:node /app
 
 USER node

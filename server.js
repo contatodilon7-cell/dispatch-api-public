@@ -1,11 +1,14 @@
-// language: Node 22+ ESM | dispatch-api v2 — Multi-workspace Dispatch + Login + SQLite + Universal Webhooks + Bases + Multi-WhatsApp + Dual AI
+// language: Node 22+ ESM | dispatch-api v3.0 — Media/PTT, Multi-Step Cadences, Auto-Stop/Opt-Out, Interactive Decoys, Canary Tokens, Anti-Hijack, 2FA TOTP, ROI Overview, Impersonation & Backup
 import express from 'express';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import qrcode from 'qrcode';
 import { fileURLToPath } from 'url';
 import {
   ADMIN_WORKSPACE_ID,
   createDatabase,
+  sha256Hex,
   verifyPassword,
 } from './db.js';
 import { createWhatsAppManager } from './wa-manager.js';
@@ -29,15 +32,24 @@ import {
 } from './webhooks.js';
 import {
   ACTIVE_HONEYPOT_PATHS_DISPLAY,
+  DECOY_TELEMETRY_SCRIPT,
   createSecurityEngine,
   extractClientIp,
+  extractUaFamily,
+  formatForensicCsv,
   parseDeviceLabel,
 } from './security.js';
+import {
+  buildOtpAuthUri,
+  generateBackupCodes,
+  generateTotpSecret,
+  verifyTotpCode,
+} from './totp.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
 const CONFIG_PATH = path.join(ROOT, 'config.json');
-const DATA_DIR = path.join(ROOT, 'data');
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data');
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -56,8 +68,164 @@ function readConfig() {
 
 const legacyCfg0 = readConfig();
 const store = createDatabase({ dataDir: DATA_DIR, legacyConfig: legacyCfg0 });
-const waManager = createWhatsAppManager({ dataDir: DATA_DIR, store });
+
+// ---- Incoming WhatsApp Reply Listener (Auto-Opt-Out + Cadence Auto-Stop) ----
+function normalizePlainText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function matchesOptOutKeyword(text, keywordsCsv) {
+  const norm = normalizePlainText(text);
+  if (!norm || norm.length > 140) return false;
+  const kws = String(keywordsCsv || 'sair,parar,pare,stop,cancelar,remover,descadastrar,nao quero')
+    .split(/[,;\r\n]+/)
+    .map((k) => normalizePlainText(k))
+    .filter((k) => k.length >= 2);
+  for (const kw of kws) {
+    if (norm === kw) return true;
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(^|\\b)${escaped}(\\b|$)`, 'i').test(norm)) return true;
+  }
+  return false;
+}
+
+function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '', text = '', at }) {
+  try {
+    const ws = store.getWorkspaceById(workspaceId);
+    if (!ws) return { actionTaken: 'ignored', canceled: 0 };
+    const cleanPhone = normalizePhone(phone, ws.phonePrefix || '55') || String(phone || '').replace(/\D/g, '');
+    if (!cleanPhone) return { actionTaken: 'ignored', canceled: 0 };
+    const keys = phoneMatchKeys(cleanPhone);
+
+    if (ws.autoOptoutEnabled && text && matchesOptOutKeyword(text, ws.autoOptoutKeywords)) {
+      store.addBlacklistPhones(ws.id, [cleanPhone], `Auto opt-out via WhatsApp: "${String(text).slice(0, 60)}"`);
+      const canceledWh = store.cancelPendingRecoveriesForPhone(ws.id, keys, {
+        status: 'canceled_optout',
+        error: `Auto opt-out ("${String(text).slice(0, 40)}")`,
+      });
+      const canceledCamp = store.cancelQueuedCampaignItemsForPhone(ws.id, keys, 'Auto opt-out via WhatsApp');
+      store.insertIncomingReply(ws.id, {
+        channelId: channel?.id || '',
+        phone: cleanPhone,
+        pushName,
+        text,
+        actionTaken: 'auto_optout',
+        createdAt: at,
+      });
+      return { actionTaken: 'auto_optout', canceled: canceledWh + canceledCamp };
+    }
+
+    let canceledWh = 0;
+    if (ws.webhookStopOnReply) {
+      canceledWh = store.cancelPendingRecoveriesForPhone(ws.id, keys, {
+        status: 'canceled_reply',
+        error: 'Lead respondeu no WhatsApp (Auto-Stop)',
+      });
+    }
+    const actionTaken = canceledWh > 0 ? 'stopped_cadence' : 'replied';
+    store.insertIncomingReply(ws.id, {
+      channelId: channel?.id || '',
+      phone: cleanPhone,
+      pushName,
+      text,
+      actionTaken,
+      createdAt: at,
+    });
+    return { actionTaken, canceled: canceledWh };
+  } catch (err) {
+    console.error('[reply-listener]', err?.message || err);
+    return { actionTaken: 'error', canceled: 0 };
+  }
+}
+
+const waManager = createWhatsAppManager({
+  dataDir: DATA_DIR,
+  store,
+  onIncomingMessage: handleIncomingWhatsAppReply,
+});
 const sec = createSecurityEngine({ store, waManager });
+
+function audit(req, action, target = '', detail = '') {
+  try {
+    store.appendAuditLog({
+      workspaceId: req?.ctx?.workspace?.id || '',
+      actorEmail: req?.ctx?.user?.email || '',
+      actorRole: req?.ctx?.user?.role || '',
+      action,
+      target,
+      detail,
+      ip: req ? extractClientIp(req) : '',
+    });
+  } catch {}
+}
+
+// ---- Multi-Step Cadence Helpers ----
+const DEFAULT_CADENCE_STEPS = [
+  {
+    enabled: true,
+    delayMin: 15,
+    label: 'Etapa 1 · Lembrete imediato',
+    message: '',
+    mediaId: '',
+  },
+  {
+    enabled: true,
+    delayMin: 360,
+    label: 'Etapa 2 · Quebra de objeção (6h)',
+    message: '{Oi|Olá} {{primeiro_nome|tudo bem}}! Passando rapidinho pra saber se conseguiu finalizar {{produto|seu pedido}} ({{valor_pedido|valor_simulado|}}). Se ficou alguma dúvida ou quiser um novo código, é só responder aqui.',
+    mediaId: '',
+  },
+  {
+    enabled: true,
+    delayMin: 1440,
+    label: 'Etapa 3 · Última chamada (24h)',
+    message: '{{primeiro_nome|Oi}}, último aviso sobre {{produto|seu atendimento}}. Se ainda quiser concluir, me responde aqui que eu te ajudo agora.',
+    mediaId: '',
+  },
+];
+
+function getWorkspaceCadence(workspaceId) {
+  const saved = store.kvGet(workspaceId, 'webhook_cadence')?.value;
+  if (!saved || !Array.isArray(saved.steps) || !saved.steps.length) {
+    return {
+      enabled: false,
+      steps: DEFAULT_CADENCE_STEPS.map((s) => ({ ...s })),
+    };
+  }
+  const steps = saved.steps.slice(0, 3).map((s, idx) => ({
+    enabled: Boolean(s.enabled),
+    delayMin: Math.min(10080, Math.max(1, Math.round(Number(s.delayMin) || DEFAULT_CADENCE_STEPS[idx]?.delayMin || 60))),
+    label: String(s.label || DEFAULT_CADENCE_STEPS[idx]?.label || `Etapa ${idx + 1}`).slice(0, 60),
+    message: String(s.message || '').slice(0, 2000),
+    mediaId: String(s.mediaId || '').slice(0, 48),
+  }));
+  while (steps.length < 3) {
+    steps.push({ ...DEFAULT_CADENCE_STEPS[steps.length], enabled: false });
+  }
+  return { enabled: Boolean(saved.enabled), steps };
+}
+
+function saveWorkspaceCadence(workspaceId, incoming) {
+  if (!incoming || typeof incoming !== 'object') return getWorkspaceCadence(workspaceId);
+  const rawSteps = Array.isArray(incoming.steps) ? incoming.steps.slice(0, 3) : DEFAULT_CADENCE_STEPS;
+  const steps = rawSteps.map((s, idx) => ({
+    enabled: idx === 0 ? true : Boolean(s.enabled),
+    delayMin: Math.min(10080, Math.max(1, Math.round(Number(s.delayMin) || DEFAULT_CADENCE_STEPS[idx]?.delayMin || 60))),
+    label: String(s.label || DEFAULT_CADENCE_STEPS[idx]?.label || `Etapa ${idx + 1}`).slice(0, 60),
+    message: String(s.message || '').slice(0, 2000),
+    mediaId: String(s.mediaId || '').slice(0, 48),
+  }));
+  while (steps.length < 3) {
+    steps.push({ ...DEFAULT_CADENCE_STEPS[steps.length], enabled: false });
+  }
+  const payload = { enabled: Boolean(incoming.enabled), steps };
+  store.kvSet(workspaceId, 'webhook_cadence', payload);
+  return payload;
+}
 
 // ---- Phone & CSV Helpers ----
 function normalizePhone(phone, prefix = '55') {
@@ -409,33 +577,72 @@ function deepReplace(value, phone, message) {
   return value;
 }
 
-async function dispatchForWorkspace(workspaceId, phone, message, cfg, channelId = '') {
+async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, channelId = '') {
+  const sendQuota = store.getSendQuotaState(workspaceId);
+  if (sendQuota.exceeded) {
+    return {
+      ok: false,
+      status: 429,
+      response: `Limite mensal de disparos da conta atingido (${sendQuota.used}/${sendQuota.limit}).`,
+      provider: cfg.transport || 'whatsapp',
+      channelId: '',
+      mediaKind: '',
+    };
+  }
+
+  const text = typeof messageOrPayload === 'string'
+    ? messageOrPayload
+    : String(messageOrPayload?.text ?? messageOrPayload?.message ?? '');
+  const mediaId = typeof messageOrPayload === 'object' ? String(messageOrPayload?.mediaId || '').trim() : '';
+  let media = null;
+  if (mediaId) {
+    media = store.getMediaAsset(workspaceId, mediaId, { includeBuffer: true });
+    if (!media) {
+      return {
+        ok: false,
+        status: 400,
+        response: 'Arquivo de mídia anexado não foi encontrado nesta conta.',
+        provider: cfg.transport || 'whatsapp',
+        channelId: '',
+        mediaKind: '',
+      };
+    }
+  }
+
   const transport = (cfg.transport || 'whatsapp').toLowerCase();
   if (transport === 'whatsapp' || transport === 'baileys') {
-    return waManager.sendText(workspaceId, phone, message, channelId);
+    const res = await waManager.sendMessage(workspaceId, phone, { text, media }, channelId);
+    return { ...res, mediaKind: media?.kind || '' };
   }
   if (transport === 'webhook') {
-    const body = deepReplace(structuredClone(cfg.webhook.bodyTemplate), phone, message);
+    const body = deepReplace(structuredClone(cfg.webhook.bodyTemplate), phone, text);
     const res = await fetch(cfg.webhook.url, {
       method: 'POST',
       headers: cfg.webhook.headers || { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    const text = await res.text();
-    return { ok: res.ok, status: res.status, response: text.slice(0, 2000), provider: 'webhook', channelId: '' };
+    const rText = await res.text();
+    return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'webhook', channelId: '', mediaKind: media?.kind || '' };
   }
   if (transport === 'telegram') {
     const token = cfg.telegram?.botToken;
-    if (!token) return { ok: false, status: 0, response: 'telegram.botToken vazio', provider: 'telegram', channelId: '' };
+    if (!token) return { ok: false, status: 0, response: 'telegram.botToken vazio', provider: 'telegram', channelId: '', mediaKind: '' };
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: phone, text: message, parse_mode: cfg.telegram.parseMode || undefined }),
+      body: JSON.stringify({ chat_id: phone, text, parse_mode: cfg.telegram.parseMode || undefined }),
     });
-    const text = await res.text();
-    return { ok: res.ok, status: res.status, response: text.slice(0, 2000), provider: 'telegram', channelId: '' };
+    const rText = await res.text();
+    return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'telegram', channelId: '', mediaKind: media?.kind || '' };
   }
-  return { ok: true, status: 200, response: 'log-transport: queued locally', provider: 'log', channelId: channelId || 'log' };
+  return {
+    ok: true,
+    status: 200,
+    response: media ? `log-transport: queued locally (${media.kind}: ${media.filename})` : 'log-transport: queued locally',
+    provider: 'log',
+    channelId: channelId || 'log',
+    mediaKind: media?.kind || '',
+  };
 }
 
 // ---- Persistent Multi-Workspace Campaign Runner ----
@@ -448,7 +655,12 @@ function campaignStatusForWorkspace(workspaceId) {
     return {
       ok: true,
       id: '',
+      status: 'idle',
       running: false,
+      paused: false,
+      scheduled: false,
+      scheduledStartAt: '',
+      mediaId: '',
       index: 0,
       total: 0,
       sent: 0,
@@ -471,7 +683,12 @@ function campaignStatusForWorkspace(workspaceId) {
   return {
     ok: true,
     id: camp.id,
+    status: camp.status,
     running: camp.running && Boolean(runner && runner.campaignId === camp.id && !runner.stop),
+    paused: camp.status === 'paused',
+    scheduled: camp.status === 'scheduled',
+    scheduledStartAt: camp.scheduledStartAt || '',
+    mediaId: camp.mediaId || '',
     index: camp.index,
     total: camp.total,
     sent: camp.sent,
@@ -481,7 +698,7 @@ function campaignStatusForWorkspace(workspaceId) {
     aiEnabled: Boolean(camp.ai?.enabled),
     channelId: camp.channelId || '',
     currentPhone: runner && runner.campaignId === camp.id ? runner.currentPhone : '',
-    nextSendAt: camp.running ? camp.nextSendAt : '',
+    nextSendAt: camp.running || camp.status === 'scheduled' ? camp.nextSendAt : '',
     lastPhone: camp.lastPhone,
     lastOk: camp.lastOk,
     lastAt: camp.lastAt,
@@ -492,6 +709,38 @@ function campaignStatusForWorkspace(workspaceId) {
   };
 }
 
+function pauseWorkspaceCampaign(workspaceId) {
+  const runner = activeRunners.get(workspaceId);
+  if (runner) {
+    runner.stop = true;
+    if (runner.timer) clearTimeout(runner.timer);
+    activeRunners.delete(workspaceId);
+  }
+  const latest = store.getLatestCampaign(workspaceId);
+  if (latest && (latest.status === 'running' || latest.status === 'scheduled')) {
+    store.resetStuckSendingItems(latest.id);
+    store.updateCampaignRow(latest.id, {
+      status: 'paused',
+      nextSendAt: '',
+    });
+  }
+}
+
+function resumeWorkspaceCampaign(workspaceId) {
+  const latest = store.getLatestCampaign(workspaceId);
+  if (!latest || (latest.status !== 'paused' && latest.status !== 'scheduled')) {
+    throw new Error('Não há campanha pausada ou agendada para retomar.');
+  }
+  const nextItem = store.getNextQueuedCampaignItem(latest.id);
+  if (!nextItem) {
+    store.updateCampaignRow(latest.id, { status: 'completed', nextSendAt: '', finishedAt: new Date().toISOString() });
+    throw new Error('Todos os contatos desta campanha já foram processados.');
+  }
+  store.resetStuckSendingItems(latest.id);
+  store.updateCampaignRow(latest.id, { status: 'running', nextSendAt: '' });
+  launchWorkspaceCampaignRunner(workspaceId, latest.id, 0);
+}
+
 function stopWorkspaceCampaign(workspaceId) {
   const runner = activeRunners.get(workspaceId);
   if (runner) {
@@ -500,7 +749,7 @@ function stopWorkspaceCampaign(workspaceId) {
     activeRunners.delete(workspaceId);
   }
   const latest = store.getLatestCampaign(workspaceId);
-  if (latest && latest.running) {
+  if (latest && (latest.running || latest.status === 'paused' || latest.status === 'scheduled')) {
     store.updateCampaignRow(latest.id, {
       status: 'stopped',
       nextSendAt: '',
@@ -600,7 +849,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
   // Check blacklist right before sending (in case added while queue was running)
   const blacklisted = phone ? store.isBlacklisted(workspaceId, phone, phoneMatchKeys) : false;
 
-  if (!phone || !message || blacklisted) {
+  if (!phone || (!message && !camp.mediaId) || blacklisted) {
     failedDelta = 1;
     lastOk = false;
     lastError = blacklisted
@@ -633,7 +882,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
     });
   } else {
     try {
-      const result = await dispatchForWorkspace(workspaceId, phone, message, cfg, camp.channelId);
+      const result = await dispatchForWorkspace(workspaceId, phone, { text: message, mediaId: camp.mediaId }, cfg, camp.channelId);
       lastOk = Boolean(result.ok);
       lastAt = new Date().toISOString();
       lastError = result.ok ? '' : String(result.response || '');
@@ -643,7 +892,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
         status: result.ok ? 'ok' : 'failed',
         at: lastAt,
         baseMessage: resolved.baseMessage,
-        message,
+        message: message || `[${result.mediaKind || 'mídia'}]`,
         source: resolved.source,
         error: lastError,
         aiError: resolved.aiError,
@@ -654,13 +903,14 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
         phone,
         name: item.name,
         occasion: item.occasion,
-        message,
+        message: message || `[${result.mediaKind || 'mídia'}]`,
         source: resolved.source,
         ok: lastOk,
         status: result.status,
         response: result.response,
         mode: 'auto',
         provider: result.provider,
+        mediaKind: result.mediaKind || '',
       });
     } catch (err) {
       failedDelta = 1;
@@ -698,10 +948,13 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
   const nextSent = camp.sent + sentDelta;
   const nextFailed = camp.failed + failedDelta;
 
+  // Re-check DB status (pauseWorkspaceCampaign sets status = 'paused' cleanly)
+  const freshCamp = store.getCampaignById(campaignId);
   const hasMore = Boolean(store.getNextQueuedCampaignItem(campaignId));
-  if (runner.stop || !hasMore) {
+  if (runner.stop || !freshCamp || freshCamp.status !== 'running' || !hasMore) {
+    const finalStatus = freshCamp?.status === 'paused' ? 'paused' : (runner.stop ? 'stopped' : 'completed');
     store.updateCampaignRow(campaignId, {
-      status: runner.stop ? 'stopped' : 'completed',
+      status: finalStatus,
       index: nextIndex,
       sent: nextSent,
       failed: nextFailed,
@@ -710,7 +963,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
       lastAt,
       lastError,
       nextSendAt: '',
-      finishedAt: new Date().toISOString(),
+      finishedAt: finalStatus === 'paused' ? '' : new Date().toISOString(),
     });
     activeRunners.delete(workspaceId);
     return;
@@ -769,27 +1022,40 @@ function bootResumeCampaigns() {
   }
 }
 
-// ---- Universal Webhook Auto-Recovery Worker ----
+// ---- Universal Webhook Auto-Recovery & Scheduled Campaigns Worker ----
 let webhookWorkerBusy = false;
 async function processDueWebhookEvents() {
   if (webhookWorkerBusy) return;
   webhookWorkerBusy = true;
   try {
     const nowIso = new Date().toISOString();
+
+    // 1. Launch any scheduled campaigns whose scheduled_start_at has arrived
+    const dueCamps = store.getDueScheduledCampaigns(nowIso);
+    for (const c of dueCamps) {
+      if (activeRunners.has(c.workspaceId)) continue;
+      store.updateCampaignRow(c.id, { status: 'running', nextSendAt: '' });
+      launchWorkspaceCampaignRunner(c.workspaceId, c.id, 0);
+    }
+
+    // 2. Process due scheduled webhook events (supports multi-step cadences + media)
     const due = store.getDueScheduledWebhookEvents(nowIso, 10);
     if (!due.length) return;
     const cfg = readConfig();
 
     for (const ev of due) {
       const ws = store.getWorkspaceById(ev.workspaceId);
-      if (!ws || ws.status !== 'active') continue;
+      if (!ws) continue;
+      const planCheck = store.checkWorkspacePlanStatus(ws);
+      if (!planCheck.active) continue;
 
       if (store.isBlacklisted(ws.id, ev.phone, phoneMatchKeys)) {
         store.updateWebhookEvent(ev.id, { status: 'skipped_blacklist', error: 'Número na blacklist' });
         continue;
       }
 
-      if (ws.webhookCooldownHours > 0) {
+      // Apply cooldown only on step 1 (so step 2 & step 3 of the same cadence can fire)
+      if (ws.webhookCooldownHours > 0 && Number(ev.stepIndex || 1) <= 1) {
         const recent = store.buildRecentSentIndex(ws.id, ws.webhookCooldownHours, phoneMatchKeys);
         if (findRecentSent(recent, ev.phone)) {
           store.updateWebhookEvent(ev.id, {
@@ -809,8 +1075,10 @@ async function processDueWebhookEvents() {
         obs: ev.orderRef,
         vars: ev.vars || {},
       };
-      const picked = resolveOccasionTemplate(recipient, tpls.default || '', tpls);
-      const rendered = renderTemplate(picked.template, recipient);
+      const baseTpl = ev.stepMessage && String(ev.stepMessage).trim()
+        ? String(ev.stepMessage).trim()
+        : resolveOccasionTemplate(recipient, tpls.default || '', tpls).template;
+      const rendered = renderTemplate(baseTpl, recipient);
       let finalMessage = rendered.text;
       let source = rendered.source;
 
@@ -834,18 +1102,18 @@ async function processDueWebhookEvents() {
         }
       }
 
-      if (!finalMessage) {
+      if (!finalMessage && !ev.mediaId) {
         store.updateWebhookEvent(ev.id, { status: 'failed', error: 'Modelo vazio para esta ocasião' });
         continue;
       }
 
-      const result = await dispatchForWorkspace(ws.id, ev.phone, finalMessage, cfg, '');
+      const result = await dispatchForWorkspace(ws.id, ev.phone, { text: finalMessage, mediaId: ev.mediaId || '' }, cfg, '');
       const sentAt = new Date().toISOString();
       if (result.ok) {
         store.updateWebhookEvent(ev.id, {
           status: 'sent',
           sentAt,
-          sentMessage: finalMessage,
+          sentMessage: finalMessage || `[${result.mediaKind || 'mídia'}]`,
           error: '',
           attempts: ev.attempts + 1,
         });
@@ -855,13 +1123,14 @@ async function processDueWebhookEvents() {
           phone: ev.phone,
           name: ev.name,
           occasion: ev.occasion,
-          message: finalMessage,
+          message: finalMessage || `[${result.mediaKind || 'mídia'}]`,
           source,
           ok: true,
           status: result.status,
           response: result.response,
-          mode: 'webhook',
+          mode: ev.stepTotal > 1 ? `cadencia_${ev.stepIndex}/${ev.stepTotal}` : 'webhook',
           provider: result.provider,
+          mediaKind: result.mediaKind || '',
         });
       } else {
         const nextAttempts = ev.attempts + 1;
@@ -885,13 +1154,14 @@ async function processDueWebhookEvents() {
             phone: ev.phone,
             name: ev.name,
             occasion: ev.occasion,
-            message: finalMessage,
+            message: finalMessage || `[${result.mediaKind || 'mídia'}]`,
             source,
             ok: false,
             status: result.status,
             response: result.response,
-            mode: 'webhook',
+            mode: ev.stepTotal > 1 ? `cadencia_${ev.stepIndex}/${ev.stepTotal}` : 'webhook',
             provider: result.provider,
+            mediaKind: result.mediaKind || '',
           });
         }
       }
@@ -950,17 +1220,32 @@ function resolveRequestAuth(req) {
   if (cookies[SESSION_COOKIE]) {
     const ctx = store.getSessionContext(cookies[SESSION_COOKIE], ip);
     if (ctx) {
+      const hijack = sec.checkSessionHijack(req, ctx);
+      if (hijack.hijacked) return null;
       const cfg = sec.getConfig();
       if (cfg.lockdownMode && ctx.user.role !== 'admin') return null;
+      if (ctx.user.role === 'admin') {
+        const gate = sec.checkAdminAccessGate(req, ctx.user.email);
+        if (!gate.allowed) return null;
+      }
       return ctx;
     }
   }
-  const gotKey = req.header('x-api-key') || req.header('x-panel-token') || req.query.key || '';
+  const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const gotKey = req.header('x-api-key') || req.header('x-panel-token') || req.query.key || (bearer.startsWith('dsp_') ? bearer : '') || '';
   if (gotKey) {
+    // Canary Token detection (planted trap keys trigger instant critical alarm + auto-ban)
+    if (sec.checkCanaryKey(req, gotKey)) {
+      return null;
+    }
     const ctx = store.getApiKeyContext(gotKey);
     if (ctx) {
       const cfg = sec.getConfig();
       if (cfg.lockdownMode && ctx.user.role !== 'admin') return null;
+      if (ctx.user.role === 'admin') {
+        const gate = sec.checkAdminAccessGate(req, ctx.user.email);
+        if (!gate.allowed) return null;
+      }
       return ctx;
     }
     // Track invalid API key attempts for key-spray detection
@@ -1009,6 +1294,10 @@ function publicWorkspaceSummary(ws) {
     status: ws.status,
     aiMode: ws.aiMode,
     aiMonthlyQuota: ws.aiMonthlyQuota,
+    monthlySendLimit: ws.monthlySendLimit || 0,
+    planExpiresAt: ws.planExpiresAt || '',
+    planName: ws.planName || 'Pro',
+    autoPauseExpired: Boolean(ws.autoPauseExpired),
     maxChannels: ws.maxChannels,
     phonePrefix: ws.phonePrefix,
     apiKeyHint: maskSecret(ws.apiKey),
@@ -1022,12 +1311,74 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(sec.headersMiddleware);
 app.use(sec.banGateMiddleware);
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(sec.honeypotAndSensorMiddleware);
 
 app.get('/robots.txt', (_req, res) => {
   res.type('text/plain').send('User-agent: *\nDisallow: /\n');
+});
+
+// Interactive Decoy Panel telemetry script & beacon endpoint (strict CSP safe, no inline script)
+app.get('/sys-core/init.js', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('application/javascript; charset=utf-8').send(DECOY_TELEMETRY_SCRIPT);
+});
+
+app.post('/v1/decoy/telemetry', (req, res) => {
+  const ip = extractClientIp(req);
+  const cfg = sec.getConfig();
+  const stage = String(req.body?.stage || 'visit').slice(0, 24);
+  const fp = req.body?.fp && typeof req.body.fp === 'object' ? req.body.fp : {};
+  const enteredUser = String(req.body?.enteredUser || '').trim().slice(0, 120);
+  const enteredSecret = String(req.body?.enteredSecret || '').slice(0, 120);
+
+  const isSubmit = stage === 'submit';
+  const ruleId = isSubmit ? 'DECOY_CREDENTIAL_TRAP' : 'DECOY_FINGERPRINT_CAPTURED';
+  let actionTaken = 'decoy_logged';
+
+  if (isSubmit && cfg.honeypotAutoBan && !sec.isProtectedIp(ip)) {
+    actionTaken = 'auto_banned';
+    const cached = store.getIpIntelCache(ip);
+    const geoSummary = cached ? [cached.country, cached.city, cached.isp].filter(Boolean).join(' · ') : '';
+    store.upsertIpBan({
+      ip,
+      reason: `Intruso capturado no falso painel Admin (${enteredUser || 'sem usuário'})`,
+      ruleId,
+      source: 'auto',
+      score: 100,
+      durationHours: cfg.honeypotBanHours,
+      geoSummary,
+    });
+  }
+
+  const fpParts = [
+    fp.canvasHash ? `canvas=${fp.canvasHash}` : null,
+    fp.gpuRenderer ? `gpu=${String(fp.gpuRenderer).slice(0, 70)}` : null,
+    fp.screen ? `tela=${fp.screen}` : null,
+    fp.tz ? `tz=${fp.tz}` : null,
+    fp.cores ? `cpu=${fp.cores}` : null,
+    fp.webdriver ? 'WEBDRIVER=true' : null,
+  ].filter(Boolean).join(' | ');
+
+  const snippet = isSubmit
+    ? `Digitou user="${enteredUser}" secret="${enteredSecret ? enteredSecret.slice(0, 40) : ''}" · ${fpParts}`
+    : `Fingerprint coletado em ${fp.path || '/admin-panel'}: ${fpParts}`;
+
+  sec.recordEvent(req, {
+    category: 'honeypot',
+    severity: isSubmit ? 'critical' : 'high',
+    ruleId,
+    score: isSubmit ? 100 : 92,
+    ip,
+    path: String(fp.path || '/admin-panel').slice(0, 200),
+    userEmail: enteredUser,
+    payloadSnippet: snippet,
+    headersExtra: { machineFingerprint: fp },
+    actionTaken,
+  });
+
+  return res.json({ ok: true, status: 'pending' });
 });
 
 // Static bundled artwork store
@@ -1080,10 +1431,12 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '2.1.0',
+    version: '3.0.0',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
+    impersonating: ctx.impersonating || null,
+    sendQuota: store.getSendQuotaState(wsId),
     user: ctx.user,
     ai: {
       configured: aiStatus.configured,
@@ -1185,11 +1538,12 @@ app.post('/v1/auth/login', (req, res) => {
     return res.status(fail.banned ? 429 : 401).json({ ok: false, error: `E-mail ou senha incorretos.${extra}` });
   }
   const ws = store.getWorkspaceById(user.workspace_id);
-  if (!ws || ws.status !== 'active') {
+  const planCheck = store.checkWorkspacePlanStatus(ws);
+  if (!ws || !planCheck.active) {
     sec.recordEvent(req, {
       category: 'auth_fail',
       severity: 'low',
-      ruleId: 'PAUSED_ACCOUNT_LOGIN',
+      ruleId: planCheck.expired ? 'PLAN_EXPIRED_LOGIN' : 'PAUSED_ACCOUNT_LOGIN',
       score: 25,
       ip,
       workspaceId: user.workspace_id,
@@ -1197,7 +1551,7 @@ app.post('/v1/auth/login', (req, res) => {
       actionTaken: 'blocked',
       suppressExternalAlert: true,
     });
-    return res.status(403).json({ ok: false, error: 'Esta conta está pausada. Fale com o administrador.' });
+    return res.status(403).json({ ok: false, error: planCheck.reason || 'Esta conta está pausada. Fale com o administrador.' });
   }
   if (secCfg.lockdownMode && user.role !== 'admin') {
     sec.recordEvent(req, {
@@ -1212,14 +1566,49 @@ app.post('/v1/auth/login', (req, res) => {
     });
     return res.status(403).json({ ok: false, error: 'Painel em manutenção de segurança. Tente novamente em breve.' });
   }
+  if (user.role === 'admin') {
+    const gate = sec.checkAdminAccessGate(req, email);
+    if (!gate.allowed) {
+      return res.status(403).json({ ok: false, error: gate.error });
+    }
+  }
+
+  // 2FA TOTP verification if enabled on account
+  if (user.totp_enabled && user.totp_secret) {
+    const totpCode = String(req.body?.totpCode || '').trim();
+    if (!totpCode) {
+      return res.status(200).json({
+        ok: false,
+        requires2fa: true,
+        error: 'Digite o código de 6 dígitos do autenticador (ou código de recuperação).',
+      });
+    }
+    const validTotp = verifyTotpCode(user.totp_secret, totpCode) || store.consumeUserBackupCode(user.id, totpCode);
+    if (!validTotp) {
+      const fail = sec.recordAuthFailure(req, {
+        ruleId: 'TOTP_FAIL',
+        userEmail: email,
+        payloadSnippet: `Código 2FA inválido para ${email}`,
+      });
+      return res.status(fail.banned ? 429 : 401).json({
+        ok: false,
+        requires2fa: true,
+        error: fail.banned ? 'IP bloqueado por tentativas inválidas de 2FA.' : 'Código do autenticador inválido ou expirado.',
+      });
+    }
+  }
 
   sec.clearAuthFailures(ip);
   const ua = String(req.headers['user-agent'] || '');
+  const geo = store.getIpIntelCache(ip);
   const sess = store.createSession(user, {
     ip,
     userAgent: ua,
     deviceLabel: parseDeviceLabel(ua),
-    authMethod: 'password',
+    uaFamily: extractUaFamily(ua),
+    country: String(req.headers['cf-ipcountry'] || geo?.countryCode || geo?.country || ''),
+    asn: String(geo?.asn || ''),
+    authMethod: user.totp_enabled ? 'password+2fa' : 'password',
   });
   setSessionCookie(req, res, sess.token);
   sec.recordEvent(req, {
@@ -1230,14 +1619,14 @@ app.post('/v1/auth/login', (req, res) => {
     ip,
     workspaceId: ws.id,
     userEmail: user.email,
-    payloadSnippet: `Acesso via e-mail/senha (${parseDeviceLabel(ua)})`,
+    payloadSnippet: `Acesso via e-mail/senha${user.totp_enabled ? ' + 2FA' : ''} (${parseDeviceLabel(ua)})`,
     actionTaken: 'logged',
     acknowledged: true,
     suppressExternalAlert: true,
   });
   return res.json({
     ok: true,
-    user: { id: user.id, email: user.email, name: user.name, role: user.role, workspaceId: ws.id },
+    user: { id: user.id, email: user.email, name: user.name, role: user.role, totpEnabled: Boolean(user.totp_enabled), workspaceId: ws.id },
     workspace: publicWorkspaceSummary(ws),
   });
 });
@@ -1246,6 +1635,12 @@ app.post('/v1/auth/login-key', (req, res) => {
   const ip = extractClientIp(req);
   const secCfg = sec.getConfig();
   const apiKey = String(req.body?.apiKey || '').trim();
+
+  // Check Canary Token trap BEFORE regular lookup
+  if (apiKey && sec.checkCanaryKey(req, apiKey)) {
+    return res.status(401).json({ ok: false, error: 'API Key inválida ou conta pausada.' });
+  }
+
   const ctx = store.getApiKeyContext(apiKey);
 
   if (!ctx) {
@@ -1259,7 +1654,6 @@ app.post('/v1/auth/login-key', (req, res) => {
     });
   }
 
-  // Respect admin policy: if web API key login is disabled, only allow Admin emergency access or reject clients
   if (!secCfg.allowWebKeyLogin && ctx.user.role !== 'admin') {
     sec.recordEvent(req, {
       category: 'auth_fail',
@@ -1278,16 +1672,40 @@ app.post('/v1/auth/login-key', (req, res) => {
   if (secCfg.lockdownMode && ctx.user.role !== 'admin') {
     return res.status(403).json({ ok: false, error: 'Painel em manutenção de segurança. Tente novamente em breve.' });
   }
+  if (ctx.user.role === 'admin') {
+    const gate = sec.checkAdminAccessGate(req, ctx.user.email);
+    if (!gate.allowed) return res.status(403).json({ ok: false, error: gate.error });
+  }
+
+  const owner = store.getUserById(ctx.user.id);
+  if (owner && owner.totp_enabled && owner.totp_secret) {
+    const totpCode = String(req.body?.totpCode || '').trim();
+    if (!totpCode) {
+      return res.status(200).json({
+        ok: false,
+        requires2fa: true,
+        error: 'Digite o código de 6 dígitos do autenticador para concluir o acesso.',
+      });
+    }
+    const validTotp = verifyTotpCode(owner.totp_secret, totpCode) || store.consumeUserBackupCode(owner.id, totpCode);
+    if (!validTotp) {
+      sec.recordAuthFailure(req, { ruleId: 'TOTP_FAIL', userEmail: owner.email, payloadSnippet: 'Código 2FA inválido no login por API Key' });
+      return res.status(401).json({ ok: false, requires2fa: true, error: 'Código do autenticador inválido.' });
+    }
+  }
 
   sec.clearAuthFailures(ip);
   const ua = String(req.headers['user-agent'] || '');
-  const owner = store.getUserById(ctx.user.id);
+  const geo = store.getIpIntelCache(ip);
   if (owner && owner.active) {
     const sess = store.createSession(owner, {
       ip,
       userAgent: ua,
       deviceLabel: parseDeviceLabel(ua),
-      authMethod: 'apikey',
+      uaFamily: extractUaFamily(ua),
+      country: String(req.headers['cf-ipcountry'] || geo?.countryCode || geo?.country || ''),
+      asn: String(geo?.asn || ''),
+      authMethod: owner.totp_enabled ? 'apikey+2fa' : 'apikey',
     });
     setSessionCookie(req, res, sess.token);
   }
@@ -1333,13 +1751,71 @@ app.get('/v1/auth/me', (req, res) => {
     authenticated: true,
     authType: ctx.authType,
     allowWebKeyLogin: Boolean(secCfg.allowWebKeyLogin),
+    impersonating: ctx.impersonating || null,
     user: ctx.user,
     workspace: {
       ...publicWorkspaceSummary(ctx.workspace),
       apiKey: ctx.workspace.apiKey,
     },
     aiQuota: store.getAiQuotaState(ctx.workspace.id),
+    sendQuota: store.getSendQuotaState(ctx.workspace.id),
   });
+});
+
+// ---- 2FA (TOTP Authenticator) Endpoints ----
+app.get('/v1/auth/2fa/status', requireAuth, (req, res) => {
+  const u = store.getUserById(req.ctx.user.id);
+  if (!u) return res.status(404).json({ ok: false, error: 'Usuário não encontrado.' });
+  let backupRemaining = 0;
+  try { backupRemaining = JSON.parse(u.totp_backup_codes_json || '[]').length; } catch {}
+  return res.json({ ok: true, enabled: Boolean(u.totp_enabled), backupRemaining });
+});
+
+app.post('/v1/auth/2fa/setup', requireAuth, async (req, res) => {
+  try {
+    const u = store.getUserById(req.ctx.user.id);
+    if (!u) return res.status(404).json({ ok: false, error: 'Usuário não encontrado.' });
+    const secret = generateTotpSecret(20);
+    store.setUserTotpSecret(u.id, secret);
+    const otpauthUrl = buildOtpAuthUri({ secret, accountName: u.email, issuer: 'Dispatch' });
+    const qrDataUrl = await qrcode.toDataURL(otpauthUrl);
+    return res.json({ ok: true, secret, otpauthUrl, qrDataUrl });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/auth/2fa/verify', requireAuth, (req, res) => {
+  const code = String(req.body?.code || '').trim();
+  const u = store.getUserById(req.ctx.user.id);
+  if (!u || !u.totp_secret) {
+    return res.status(400).json({ ok: false, error: 'Inicie a configuração do 2FA primeiro.' });
+  }
+  if (!verifyTotpCode(u.totp_secret, code)) {
+    return res.status(400).json({ ok: false, error: 'Código inválido. Confira o relógio do celular e tente novamente.' });
+  }
+  const backupCodes = generateBackupCodes(6);
+  const hashes = backupCodes.map((c) => sha256Hex(c));
+  store.enableUserTotp(u.id, hashes);
+  audit(req, '2FA_ENABLED', u.email, 'Autenticação 2FA TOTP ativada na conta');
+  return res.json({ ok: true, enabled: true, backupCodes });
+});
+
+app.post('/v1/auth/2fa/disable', requireAuth, (req, res) => {
+  const password = String(req.body?.password || '');
+  const code = String(req.body?.code || '').trim();
+  const u = store.getUserById(req.ctx.user.id);
+  if (!u) return res.status(404).json({ ok: false, error: 'Usuário não encontrado.' });
+  if (!verifyPassword(password, u.password_hash)) {
+    return res.status(400).json({ ok: false, error: 'Senha atual incorreta.' });
+  }
+  if (u.totp_enabled && u.totp_secret && code) {
+    const ok = verifyTotpCode(u.totp_secret, code) || store.consumeUserBackupCode(u.id, code);
+    if (!ok) return res.status(400).json({ ok: false, error: 'Código 2FA inválido.' });
+  }
+  store.disableUserTotp(u.id);
+  audit(req, '2FA_DISABLED', u.email, 'Autenticação 2FA desativada');
+  return res.json({ ok: true, enabled: false });
 });
 
 // Client tamper/anomaly telemetry beacon (authenticated sessions only)
@@ -1477,10 +1953,146 @@ app.delete('/v1/whatsapp/channels/:id', requireAuth, (req, res) => {
   try {
     const removed = store.deleteChannel(req.ctx.workspace.id, req.params.id);
     waManager.destroyChannelFiles(removed);
+    audit(req, 'CHANNEL_DELETED', removed.label, `Canal ${removed.id} removido`);
     return res.json({ ok: true, channels: waManager.listWorkspaceChannelsStatus(req.ctx.workspace.id) });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
   }
+});
+
+// Channel daily cap + circuit-breaker settings & health reset
+app.patch('/v1/whatsapp/channels/:id/settings', requireAuth, (req, res) => {
+  try {
+    const ch = store.updateChannelSettings(req.ctx.workspace.id, req.params.id, {
+      label: req.body?.label,
+      dailyLimit: req.body?.dailyLimit,
+      circuitBreakerMax: req.body?.circuitBreakerMax,
+      resetHealth: Boolean(req.body?.resetHealth),
+    });
+    audit(req, 'CHANNEL_SETTINGS', ch.label, `Teto=${ch.dailyLimit}/dia, breaker=${ch.circuitBreakerMax}, reset=${Boolean(req.body?.resetHealth)}`);
+    return res.json({
+      ok: true,
+      channel: waManager.getChannelStatus(ch),
+      channels: waManager.listWorkspaceChannelsStatus(req.ctx.workspace.id),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+// Batch WhatsApp Number Validator
+app.post('/v1/whatsapp/validate', requireAuth, async (req, res) => {
+  try {
+    const ws = req.ctx.workspace;
+    const cfg = readConfig();
+    const rawInput = req.body?.phones || req.body?.recipients || '';
+    const parsed = parseRecipientList(rawInput, {
+      normalizePhoneFn: normalizePhone,
+      prefix: ws.phonePrefix || cfg.phoneCountryPrefix,
+      transport: cfg.transport,
+    });
+    if (!parsed.length) return res.status(400).json({ ok: false, error: 'Informe ao menos 1 número para validar.' });
+    const slice = parsed.slice(0, 200);
+    const phoneList = slice.map((p) => p.phone).filter(Boolean);
+    const transport = (cfg.transport || 'whatsapp').toLowerCase();
+
+    let checked = [];
+    if (transport === 'whatsapp' || transport === 'baileys') {
+      checked = await waManager.validateNumbers(ws.id, phoneList, String(req.body?.channelId || '').trim());
+    } else {
+      // Non-WA transport (e.g. local test log transport)
+      checked = phoneList.map((p) => ({ phone: p, exists: p.length >= 10, jid: `${p}@s.whatsapp.net` }));
+    }
+
+    const existsSet = new Set(checked.filter((c) => c.exists).map((c) => c.phone));
+    const validItems = slice.filter((p) => existsSet.has(p.phone));
+    const invalidItems = slice.filter((p) => !existsSet.has(p.phone));
+
+    return res.json({
+      ok: true,
+      total: slice.length,
+      validCount: validItems.length,
+      invalidCount: invalidItems.length,
+      results: checked,
+      validCsv: leadsToCsv(validItems),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+// Incoming Replies Feed & Reply Simulator (tests Auto-Opt-Out + Cadence Auto-Stop)
+app.get('/v1/replies', requireAuth, (req, res) => {
+  const limit = Math.min(120, Math.max(10, Number(req.query.limit) || 40));
+  return res.json({ ok: true, items: store.listIncomingReplies(req.ctx.workspace.id, limit) });
+});
+
+app.post('/v1/whatsapp/simulate-reply', requireAuth, (req, res) => {
+  const ws = req.ctx.workspace;
+  const cfg = readConfig();
+  const rawPhone = String(req.body?.phone || '').trim();
+  const text = String(req.body?.text || '').trim();
+  if (!rawPhone || !text) {
+    return res.status(400).json({ ok: false, error: 'Informe telefone e texto da resposta simulada.' });
+  }
+  const phone = normalizePhone(rawPhone, ws.phonePrefix || cfg.phoneCountryPrefix);
+  const outcome = handleIncomingWhatsAppReply({
+    workspaceId: ws.id,
+    channel: store.getDefaultChannel(ws.id),
+    phone,
+    pushName: String(req.body?.name || 'Simulado'),
+    text,
+    at: new Date().toISOString(),
+  });
+  return res.json({ ok: true, phone, ...outcome });
+});
+
+// ---- Media Assets (PTT Audio / Image / PDF) ----
+app.get('/v1/media', requireAuth, (req, res) => {
+  return res.json({ ok: true, items: store.listMediaAssets(req.ctx.workspace.id, 30) });
+});
+
+app.post('/v1/media/upload', requireAuth, (req, res) => {
+  try {
+    const rawB64 = String(req.body?.dataBase64 || '').trim();
+    if (!rawB64) return res.status(400).json({ ok: false, error: 'Conteúdo do arquivo vazio.' });
+    const match = /^data:([^;]+);base64,(.*)$/s.exec(rawB64);
+    const mimetype = String(req.body?.mimetype || (match ? match[1] : 'application/octet-stream')).trim();
+    const b64Clean = match ? match[2] : rawB64;
+    const buffer = Buffer.from(b64Clean, 'base64');
+    let kind = String(req.body?.kind || '').toLowerCase();
+    if (!['image', 'audio', 'document'].includes(kind)) {
+      if (mimetype.startsWith('image/')) kind = 'image';
+      else if (mimetype.startsWith('audio/')) kind = 'audio';
+      else kind = 'document';
+    }
+    const media = store.saveMediaAsset(req.ctx.workspace.id, {
+      kind,
+      filename: String(req.body?.filename || `${kind}.${kind === 'audio' ? 'ogg' : kind === 'image' ? 'jpg' : 'pdf'}`),
+      mimetype,
+      buffer,
+      ptt: req.body?.ptt !== false,
+    });
+    const pub = { ...media };
+    delete pub.absPath;
+    audit(req, 'MEDIA_UPLOAD', pub.filename, `${pub.kind} (${Math.round(pub.sizeBytes / 1024)} KB)`);
+    return res.status(201).json({ ok: true, media: pub });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.get('/v1/media/:id/file', requireAuth, (req, res) => {
+  const asset = store.getMediaAsset(req.ctx.workspace.id, req.params.id, { includeBuffer: true });
+  if (!asset) return res.status(404).json({ ok: false, error: 'Mídia não encontrada.' });
+  res.setHeader('Content-Type', asset.mimetype || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${asset.filename.replace(/"/g, '')}"`);
+  return res.send(asset.buffer);
+});
+
+app.delete('/v1/media/:id', requireAuth, (req, res) => {
+  const removed = store.deleteMediaAsset(req.ctx.workspace.id, req.params.id);
+  return res.json({ ok: true, removed, items: store.listMediaAssets(req.ctx.workspace.id, 30) });
 });
 
 // Backward-compatible WA status / logout
@@ -1818,7 +2430,7 @@ app.delete('/v1/blacklist/:id', requireAuth, (req, res) => {
   return res.json({ ok: true, items: store.listBlacklist(req.ctx.workspace.id) });
 });
 
-// ---- Universal Webhook Config & Receiver ----
+// ---- Universal Webhook Config & Receiver (with Multi-Step Cadence + Revenue Attribution) ----
 function buildWebhookConfigPayload(req, ws) {
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
   const host = req.get('host');
@@ -1835,6 +2447,10 @@ function buildWebhookConfigPayload(req, ws) {
     webhookAiTone: ws.webhookAiTone,
     webhookAiInstruction: ws.webhookAiInstruction,
     webhookCooldownHours: ws.webhookCooldownHours,
+    webhookStopOnReply: ws.webhookStopOnReply,
+    autoOptoutEnabled: ws.autoOptoutEnabled,
+    autoOptoutKeywords: ws.autoOptoutKeywords,
+    cadence: getWorkspaceCadence(ws.id),
     platforms: WEBHOOK_PLATFORMS,
   };
 }
@@ -1847,6 +2463,10 @@ app.get('/v1/webhooks/config', requireAuth, (req, res) => {
 app.post('/v1/webhooks/config', requireAuth, (req, res) => {
   try {
     const ws = store.updateWebhookSettings(req.ctx.workspace.id, req.body || {});
+    if (req.body?.cadence && typeof req.body.cadence === 'object') {
+      saveWorkspaceCadence(req.ctx.workspace.id, req.body.cadence);
+    }
+    audit(req, 'WEBHOOK_CONFIG_SAVED', ws.name, `auto=${ws.webhookAutoEnabled}, stopOnReply=${ws.webhookStopOnReply}, optOut=${ws.autoOptoutEnabled}`);
     return res.json({ ok: true, ...buildWebhookConfigPayload(req, ws) });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
@@ -1856,6 +2476,7 @@ app.post('/v1/webhooks/config', requireAuth, (req, res) => {
 app.post('/v1/webhooks/rotate-token', requireAuth, (req, res) => {
   store.rotateWorkspaceWebhookToken(req.ctx.workspace.id);
   const ws = store.getWorkspaceById(req.ctx.workspace.id);
+  audit(req, 'WEBHOOK_TOKEN_ROTATED', ws.name, 'URL secreta de webhook girada');
   return res.json({ ok: true, ...buildWebhookConfigPayload(req, ws) });
 });
 
@@ -1874,13 +2495,69 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
   }
 
   let canceledCount = 0;
+  let attributedRevenue = 0;
+  let attributedSendLogId = 0;
   if (parsed.occasion === 'pos_venda') {
-    canceledCount = store.cancelPendingRecoveriesForPhone(ws.id, phoneMatchKeys(parsed.phone));
+    const keys = phoneMatchKeys(parsed.phone);
+    canceledCount = store.cancelPendingRecoveriesForPhone(ws.id, keys, {
+      status: 'canceled_paid',
+      error: 'Pagamento aprovado antes do disparo',
+    });
+    const prevSend = store.findRecentSendForAttribution(ws.id, keys, 72);
+    if (prevSend) {
+      attributedSendLogId = Number(prevSend.id || 0);
+      attributedRevenue = store.parseCurrencyNumber(parsed.amount);
+    }
+  }
+
+  const blacklisted = store.isBlacklisted(ws.id, parsed.phone, phoneMatchKeys);
+  const cadence = getWorkspaceCadence(ws.id);
+  const activeCadenceSteps = cadence.enabled ? cadence.steps.filter((s) => s.enabled) : [];
+
+  // Multi-step cadence scheduling for unpaid events when auto-recovery + cadence are enabled
+  if (!blacklisted && ws.webhookAutoEnabled && parsed.occasion !== 'pos_venda' && activeCadenceSteps.length > 1) {
+    const cadenceGroupId = 'cad_' + crypto.randomBytes(5).toString('hex');
+    const createdEvents = [];
+    for (let idx = 0; idx < activeCadenceSteps.length; idx++) {
+      const step = activeCadenceSteps[idx];
+      const scheduledFor = computeScheduledTime({
+        delayMin: step.delayMin,
+        windowStart: ws.webhookWindowStart,
+        windowEnd: ws.webhookWindowEnd,
+      });
+      const saved = store.insertWebhookEvent(ws.id, {
+        source: parsed.source,
+        eventType: parsed.eventType,
+        occasion: parsed.occasion,
+        phone: parsed.phone,
+        name: parsed.name,
+        email: parsed.email,
+        orderRef: parsed.orderRef,
+        amount: parsed.amount,
+        vars: parsed.vars,
+        raw: idx === 0 ? body : {},
+        status: 'scheduled',
+        scheduledFor,
+        cadenceGroupId,
+        stepIndex: idx + 1,
+        stepTotal: activeCadenceSteps.length,
+        stepMessage: step.message || '',
+        mediaId: step.mediaId || '',
+      });
+      createdEvents.push(saved);
+    }
+    return {
+      ok: true,
+      statusCode: 200,
+      event: createdEvents[0],
+      cadenceStepsScheduled: createdEvents.length,
+      canceledPreviousRecoveries: canceledCount,
+    };
   }
 
   let status = 'inbox';
   let scheduledFor = '';
-  const blacklisted = store.isBlacklisted(ws.id, parsed.phone, phoneMatchKeys);
+  let mediaId = '';
   if (blacklisted) {
     status = 'skipped_blacklist';
   } else if (ws.webhookAutoEnabled) {
@@ -1892,6 +2569,9 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
         windowStart: ws.webhookWindowStart,
         windowEnd: ws.webhookWindowEnd,
       });
+      if (parsed.occasion !== 'pos_venda' && activeCadenceSteps[0]?.mediaId) {
+        mediaId = activeCadenceSteps[0].mediaId;
+      }
     }
   }
 
@@ -1908,9 +2588,18 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
     raw: body,
     status,
     scheduledFor,
+    mediaId,
+    attributedRevenue,
+    attributedSendLogId,
   });
 
-  return { ok: true, statusCode: 200, event: saved, canceledPreviousRecoveries: canceledCount };
+  return {
+    ok: true,
+    statusCode: 200,
+    event: saved,
+    canceledPreviousRecoveries: canceledCount,
+    attributedRevenue,
+  };
 }
 
 // Public Universal Webhook Receiver (authenticated by secret webhookToken)
@@ -2105,8 +2794,25 @@ app.get('/v1/campaign', requireAuth, (req, res) => {
   return res.json(campaignStatusForWorkspace(req.ctx.workspace.id));
 });
 
+app.post('/v1/campaign/pause', requireAuth, (req, res) => {
+  pauseWorkspaceCampaign(req.ctx.workspace.id);
+  audit(req, 'CAMPAIGN_PAUSED', req.ctx.workspace.name, 'Fila pausada pelo operador');
+  return res.json(campaignStatusForWorkspace(req.ctx.workspace.id));
+});
+
+app.post('/v1/campaign/resume', requireAuth, (req, res) => {
+  try {
+    resumeWorkspaceCampaign(req.ctx.workspace.id);
+    audit(req, 'CAMPAIGN_RESUMED', req.ctx.workspace.name, 'Fila retomada do ponto exato');
+    return res.json(campaignStatusForWorkspace(req.ctx.workspace.id));
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
 app.post('/v1/campaign/stop', requireAuth, (req, res) => {
   stopWorkspaceCampaign(req.ctx.workspace.id);
+  audit(req, 'CAMPAIGN_STOPPED', req.ctx.workspace.name, 'Fila encerrada');
   return res.json(campaignStatusForWorkspace(req.ctx.workspace.id));
 });
 
@@ -2114,11 +2820,27 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
   const ws = req.ctx.workspace;
   const existingRunner = activeRunners.get(ws.id);
   if (existingRunner && !existingRunner.stop) {
-    return res.status(409).json({ ok: false, error: 'ja existe campanha rodando nesta conta; pare antes' });
+    return res.status(409).json({ ok: false, error: 'ja existe campanha rodando nesta conta; pare ou pause antes' });
+  }
+  const sendQuota = store.getSendQuotaState(ws.id);
+  if (sendQuota.exceeded) {
+    return res.status(429).json({ ok: false, error: `Limite mensal de disparos da conta atingido (${sendQuota.used}/${sendQuota.limit}).` });
   }
 
   const cfg = readConfig();
   const message = String(req.body?.message || '').trim();
+  const mediaId = String(req.body?.mediaId || '').trim();
+  const scheduledStartAtRaw = String(req.body?.scheduledStartAt || '').trim();
+  let scheduledStartAt = '';
+  if (scheduledStartAtRaw) {
+    const ts = Date.parse(scheduledStartAtRaw);
+    if (Number.isFinite(ts) && ts > Date.now() + 15_000) {
+      scheduledStartAt = new Date(ts).toISOString();
+    }
+  }
+  if (mediaId && !store.getMediaAsset(ws.id, mediaId)) {
+    return res.status(400).json({ ok: false, error: 'Arquivo de mídia anexado não encontrado.' });
+  }
   const occasionTemplates =
     req.body?.occasionTemplates && typeof req.body.occasionTemplates === 'object' && !Array.isArray(req.body.occasionTemplates)
       ? req.body.occasionTemplates
@@ -2173,8 +2895,8 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
   const hasAnyOccasionTpl =
     occasionTemplates && Object.values(occasionTemplates).some((v) => String(v || '').trim().length > 0);
   const hasAllCustomMessages = parsed.every((p) => typeof p.message === 'string' && p.message.trim());
-  if (!message && !hasAnyOccasionTpl && !hasAllCustomMessages) {
-    return res.status(400).json({ ok: false, error: 'message e obrigatorio' });
+  if (!message && !mediaId && !hasAnyOccasionTpl && !hasAllCustomMessages) {
+    return res.status(400).json({ ok: false, error: 'Informe uma mensagem ou anexe uma mídia.' });
   }
 
   let interval = Number(req.body?.interval ?? 60);
@@ -2205,6 +2927,8 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
   const camp = store.createCampaign(ws.id, {
     channelId,
     message,
+    mediaId,
+    scheduledStartAt,
     occasionTemplates: occasionTemplates || {},
     intervalSec,
     intervalMaxSec,
@@ -2212,19 +2936,23 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
     items: parsed,
   });
 
-  launchWorkspaceCampaignRunner(ws.id, camp.id, 0);
+  if (camp.status === 'running') {
+    launchWorkspaceCampaignRunner(ws.id, camp.id, 0);
+  }
+  audit(req, scheduledStartAt ? 'CAMPAIGN_SCHEDULED' : 'CAMPAIGN_STARTED', camp.id, `${parsed.length} contato(s)${mediaId ? ' + mídia' : ''}${scheduledStartAt ? ' · agendada p/ ' + scheduledStartAt : ''}`);
   return res.json({ ...campaignStatusForWorkspace(ws.id), skippedRecentTotal, skippedBlacklistTotal });
 });
 
-// ---- Direct Single Message ----
+// ---- Direct Single Message (Text + Optional Media/PTT/PDF) ----
 app.post('/v1/messages', requireAuth, async (req, res) => {
   const ws = req.ctx.workspace;
   const cfg = readConfig();
   const message = String(req.body?.message || '').trim();
+  const mediaId = String(req.body?.mediaId || '').trim();
   const phoneRaw = String(req.body?.phone || req.body?.to || '').trim();
   const channelId = String(req.body?.channelId || '').trim();
-  if (!phoneRaw || !message) {
-    return res.status(400).json({ ok: false, error: 'phone e message sao obrigatorios' });
+  if (!phoneRaw || (!message && !mediaId)) {
+    return res.status(400).json({ ok: false, error: 'Informe o destino e uma mensagem ou mídia anexada.' });
   }
   const phone = cfg.transport === 'telegram' ? phoneRaw : normalizePhone(phoneRaw, ws.phonePrefix || cfg.phoneCountryPrefix);
   if (!phone) return res.status(400).json({ ok: false, error: 'destino invalido' });
@@ -2234,22 +2962,23 @@ app.post('/v1/messages', requireAuth, async (req, res) => {
   }
 
   try {
-    const result = await dispatchForWorkspace(ws.id, phone, message, cfg, channelId);
+    const result = await dispatchForWorkspace(ws.id, phone, { text: message, mediaId }, cfg, channelId);
     store.appendSendLog(ws.id, {
       channelId: result.channelId || channelId,
       at: new Date().toISOString(),
       phone,
-      message,
+      message: message || `[${result.mediaKind || 'mídia'}]`,
       ok: Boolean(result.ok),
       status: result.status,
       response: result.response,
       mode: 'manual',
       provider: result.provider,
+      mediaKind: result.mediaKind || '',
     });
     if (result.ok) {
-      return res.json({ ok: true, phone, provider: result.provider, channelId: result.channelId, providerStatus: result.status });
+      return res.json({ ok: true, phone, provider: result.provider, channelId: result.channelId, mediaKind: result.mediaKind || '', providerStatus: result.status });
     }
-    return res.status(502).json({
+    return res.status(result.status === 429 ? 429 : 502).json({
       ok: false,
       phone,
       provider: result.provider,
@@ -2259,6 +2988,22 @@ app.post('/v1/messages', requireAuth, async (req, res) => {
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || String(err) });
   }
+});
+
+// ---- Workspace Overview / ROI Analytics & Audit Log ----
+app.get('/v1/overview', requireAuth, (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  const days = Math.min(30, Math.max(1, Number(req.query.days) || 7));
+  const data = store.getWorkspaceOverview(wsId, days);
+  const channels = waManager.listWorkspaceChannelsStatus(wsId);
+  return res.json({ ok: true, ...data, channels });
+});
+
+app.get('/v1/audit', requireAuth, (req, res) => {
+  const isAdmin = req.ctx.user.role === 'admin' && !req.ctx.impersonating?.active;
+  const wsFilter = isAdmin ? String(req.query.workspaceId || '').trim() : req.ctx.workspace.id;
+  const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 80));
+  return res.json({ ok: true, items: store.listAuditLogs({ workspaceId: wsFilter, limit }) });
 });
 
 // ---- Admin Endpoints (Client Accounts & Platform Master AI) ----
@@ -2286,9 +3031,13 @@ app.post('/v1/admin/workspaces', requireAuth, requireAdmin, (req, res) => {
       password: req.body?.password,
       aiMode: req.body?.aiMode || 'included',
       aiMonthlyQuota: req.body?.aiMonthlyQuota ?? 2000,
+      monthlySendLimit: req.body?.monthlySendLimit ?? 0,
+      planExpiresAt: req.body?.planExpiresAt || '',
+      planName: req.body?.planName || 'Pro',
       maxChannels: req.body?.maxChannels ?? 1,
       phonePrefix: req.body?.phonePrefix || '55',
     });
+    audit(req, 'CLIENT_CREATED', created.workspace.name, `${created.user.email} · IA=${created.workspace.aiMode} · Limite=${created.workspace.monthlySendLimit || '∞'}/mês`);
     return res.status(201).json({ ok: true, ...created });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
@@ -2298,9 +3047,52 @@ app.post('/v1/admin/workspaces', requireAuth, requireAdmin, (req, res) => {
 app.patch('/v1/admin/workspaces/:id', requireAuth, requireAdmin, (req, res) => {
   try {
     const updated = store.updateWorkspaceAdmin(req.params.id, req.body || {});
+    audit(req, 'CLIENT_UPDATED', updated.name, `status=${updated.status}, chips=${updated.maxChannels}, lim=${updated.monthlySendLimit || '∞'}, venc=${updated.planExpiresAt || '—'}`);
     return res.json({ ok: true, workspace: publicWorkspaceSummary(updated) });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+// Admin Impersonation ("Entrar como Cliente" sem precisar de senha)
+app.post('/v1/admin/impersonate/exit', requireAuth, requireAdmin, (req, res) => {
+  if (req.ctx.sessionHash) {
+    store.setSessionImpersonation(req.ctx.sessionHash, '');
+  }
+  audit(req, 'IMPERSONATE_EXIT', 'ws_admin', 'Admin voltou ao workspace principal');
+  return res.json({ ok: true });
+});
+
+app.post('/v1/admin/impersonate/:id', requireAuth, requireAdmin, (req, res) => {
+  if (!req.ctx.sessionHash) {
+    return res.status(400).json({ ok: false, error: 'Entre pelo navegador (sessão) para usar o modo "Ver como Cliente".' });
+  }
+  const target = store.getWorkspaceById(req.params.id);
+  if (!target) return res.status(404).json({ ok: false, error: 'Conta não encontrada.' });
+  store.setSessionImpersonation(req.ctx.sessionHash, target.id === ADMIN_WORKSPACE_ID ? '' : target.id);
+  audit(req, 'IMPERSONATE_START', target.name, `Admin entrou no workspace ${target.id}`);
+  return res.json({ ok: true, workspace: publicWorkspaceSummary(target) });
+});
+
+// Consistent Hot SQLite Backup (1-click download)
+app.get('/v1/admin/backup/db', requireAuth, requireAdmin, (req, res) => {
+  const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+  const tmpFile = path.join(DATA_DIR, `tmp-backup-${Date.now()}.db`);
+  try {
+    store.createConsistentBackup(tmpFile);
+    audit(req, 'DB_BACKUP_DOWNLOADED', `dispatch-backup-${stamp}.db`, 'Backup consistente SQLite (VACUUM INTO)');
+    res.setHeader('Content-Type', 'application/x-sqlite3');
+    res.setHeader('Content-Disposition', `attachment; filename="dispatch-backup-${stamp}.db"`);
+    res.setHeader('Cache-Control', 'no-store');
+    const stream = fs.createReadStream(tmpFile);
+    const cleanup = () => { try { fs.rmSync(tmpFile, { force: true }); } catch {} };
+    stream.on('end', cleanup);
+    stream.on('error', () => { cleanup(); if (!res.headersSent) res.status(500).end(); });
+    res.on('close', cleanup);
+    stream.pipe(res);
+  } catch (err) {
+    try { fs.rmSync(tmpFile, { force: true }); } catch {}
+    return res.status(500).json({ ok: false, error: err.message || 'Falha ao gerar backup SQLite.' });
   }
 });
 
@@ -2520,6 +3312,14 @@ app.delete('/v1/admin/security/whitelist/:ip', requireAuth, requireAdmin, (req, 
 
 app.post('/v1/admin/security/config', requireAuth, requireAdmin, (req, res) => {
   const prev = sec.getConfig();
+  const ip = extractClientIp(req);
+  // Anti-lockout guard: refuse enabling adminWhitelistOnly unless current IP is local or already whitelisted
+  if (req.body?.adminWhitelistOnly && !prev.adminWhitelistOnly && !sec.isProtectedIp(ip)) {
+    return res.status(400).json({
+      ok: false,
+      error: `Proteja seu IP atual (${ip}) na Whitelist antes de ativar a trava exclusiva por Whitelist.`,
+    });
+  }
   const next = sec.saveConfig(req.body || {});
   if (!prev.lockdownMode && next.lockdownMode) {
     store.revokeAllClientSessions();
@@ -2535,7 +3335,42 @@ app.post('/v1/admin/security/config', requireAuth, requireAdmin, (req, res) => {
       suppressExternalAlert: true,
     });
   }
+  audit(req, 'SECURITY_CONFIG_UPDATED', 'security_config', `lockdown=${next.lockdownMode}, antiHijack=${next.antiHijackEnabled}, countries=${next.adminAllowedCountries || 'ALL'}`);
   return res.json({ ok: true, config: next });
+});
+
+// Admin Canary Tokens (Honeypot API Keys)
+app.get('/v1/admin/security/canaries', requireAuth, requireAdmin, (_req, res) => {
+  return res.json({ ok: true, canaries: store.listCanaryTokens() });
+});
+
+app.post('/v1/admin/security/canaries', requireAuth, requireAdmin, (req, res) => {
+  const label = String(req.body?.label || 'Chave isca personalizada').trim();
+  const created = store.createCanaryToken(label);
+  audit(req, 'CANARY_CREATED', created.label, 'Nova chave isca gerada');
+  return res.status(201).json({ ok: true, canary: created, canaries: store.listCanaryTokens() });
+});
+
+app.delete('/v1/admin/security/canaries/:id', requireAuth, requireAdmin, (req, res) => {
+  store.deleteCanaryToken(req.params.id);
+  return res.json({ ok: true, canaries: store.listCanaryTokens() });
+});
+
+// Admin Forensic IP Dossier Export (JSON / CSV)
+app.get('/v1/admin/security/export', requireAuth, requireAdmin, (req, res) => {
+  const ip = String(req.query.ip || '').trim();
+  const fmt = String(req.query.format || 'json').toLowerCase();
+  const dossier = store.getForensicDossier(ip);
+  const safeName = (ip || 'ameacas').replace(/[^a-zA-Z0-9._-]/g, '_');
+  audit(req, 'FORENSIC_EXPORT', safeName, `Formato=${fmt}, eventos=${dossier.totalEvents}`);
+  if (fmt === 'csv') {
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="dossie-${safeName}.csv"`);
+    return res.send('\uFEFF' + formatForensicCsv(dossier));
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="dossie-${safeName}.json"`);
+  return res.send(JSON.stringify(dossier, null, 2));
 });
 
 app.post('/v1/admin/security/test-alert', requireAuth, requireAdmin, async (req, res) => {
@@ -2575,7 +3410,7 @@ const port = Number(process.env.PORT || legacyCfg0.port || 8080);
 
 const server = app.listen(port, async () => {
   console.log('');
-  console.log('Dispatch API v2.1 (Security Shield + Honeypot + Access Control + Multi-Workspace) no ar');
+  console.log('Dispatch API v3.0 (Media/PTT + Cadences + Auto-Stop + Interactive Decoys + Canary + Anti-Hijack + 2FA + ROI Overview + SaaS Admin) no ar');
   console.log(`  Painel:  http://localhost:${port}/`);
   console.log(`  Health:  http://localhost:${port}/health`);
   console.log(`  DB:      ${store.dbPath}`);

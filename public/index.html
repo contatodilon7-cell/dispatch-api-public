@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=11" />
-  <link rel="stylesheet" href="/hybrid.css?v=9" />
+  <link rel="stylesheet" href="/hybrid.css?v=10" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -226,6 +226,13 @@
               </button>
             </div>
 
+            <div id="login2faWrap" class="auth-2fa-box" style="display:none">
+              <div class="auth-field" style="margin-bottom:10px">
+                <label for="loginTotpCode">Código 2FA (Autenticador ou código de recuperação)</label>
+                <input id="loginTotpCode" class="mono" type="text" inputmode="numeric" maxlength="12" placeholder="000000" autocomplete="one-time-code" />
+              </div>
+            </div>
+
             <div id="loginStatus" class="auth-status-msg" role="status" aria-live="polite"></div>
 
             <div class="auth-alt-toggle">
@@ -283,6 +290,40 @@
           <span id="changePassStatus" class="inline-status"></span>
         </div>
       </form>
+
+      <div id="acc2faBox" class="panel-box" style="margin-bottom:12px">
+        <div class="panel-box-head">
+          <strong>Autenticação 2FA (TOTP)</strong>
+          <span id="acc2faPill" class="ai-pill warn">desativado</span>
+        </div>
+        <p class="helper" style="margin-top:0">Proteja o login com Google Authenticator, Authy ou 1Password.</p>
+        <div id="acc2faSetupArea" style="display:none;margin-bottom:10px">
+          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+            <img id="acc2faQrImg" alt="QR Code 2FA" style="width:128px;height:128px;border-radius:6px;background:#fff;padding:4px" />
+            <div style="flex:1 1 160px;min-width:0">
+              <div style="font-size:0.74rem;color:var(--ink-2);margin-bottom:4px">Escaneie o QR ou cole a chave manual:</div>
+              <code id="acc2faSecretText" class="inline-code" style="word-break:break-all;display:inline-block;margin-bottom:8px"></code>
+              <div class="field" style="margin-bottom:0">
+                <label for="acc2faVerifyCode">Código de 6 dígitos</label>
+                <input id="acc2faVerifyCode" class="mono" type="text" inputmode="numeric" maxlength="6" placeholder="123456" />
+              </div>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn2faConfirm" class="btn btn-primary btn-sm" type="button">Ativar 2FA agora</button>
+            <button id="btn2faCancelSetup" class="btn btn-secondary btn-sm" type="button">Cancelar</button>
+          </div>
+        </div>
+        <div id="acc2faBackupArea" style="display:none;margin-bottom:10px">
+          <div style="font-size:0.75rem;color:var(--ok);font-weight:600;margin-bottom:5px">Guarde estes códigos de recuperação (uso único):</div>
+          <pre id="acc2faBackupCodes" class="backup-codes-pre"></pre>
+        </div>
+        <div id="acc2faActions" class="btn-row">
+          <button id="btn2faStartSetup" class="btn btn-secondary btn-sm" type="button">Configurar 2FA</button>
+          <button id="btn2faDisable" class="btn btn-danger btn-sm" type="button" style="display:none">Desativar 2FA</button>
+          <span id="acc2faStatus" class="inline-status"></span>
+        </div>
+      </div>
 
       <div class="btn-row" style="justify-content:space-between">
         <button id="btnModalClose2" class="btn btn-secondary btn-sm" type="button">Fechar</button>
@@ -449,6 +490,11 @@
         </div>
       </div>
 
+      <div id="impersonateBar" class="impersonate-bar" style="display:none" role="status">
+        <span id="impersonateText">Modo suporte · visualizando cliente</span>
+        <button id="btnExitImpersonate" class="btn btn-secondary btn-sm" type="button">Voltar p/ Admin</button>
+      </div>
+
       <div id="banner" class="alert-strip warn" role="status">
         <div class="alert-left">
           <span class="alert-msg" id="bannerText">Conectando ao servidor...</span>
@@ -468,6 +514,9 @@
       </div>
 
       <nav class="tab-bar" role="tablist" aria-label="Seções do console">
+        <button class="tab-btn" role="tab" id="tab-visao" aria-controls="view-visao" aria-selected="false" data-tab="visao" type="button">
+          <span>Visão</span>
+        </button>
         <button class="tab-btn" role="tab" id="tab-disparo" aria-controls="view-disparo" aria-selected="true" data-tab="disparo" type="button">
           <span class="tab-ico" data-sym="disparo" aria-hidden="true"></span>
           <span>Disparo</span>
@@ -499,6 +548,92 @@
       </nav>
 
       <div class="console-body">
+        <!-- VIEW: VISÃO GERAL / PLANEJAMENTO & ROI -->
+        <div id="view-visao" class="view" role="tabpanel" aria-labelledby="tab-visao">
+          <div class="section-head">
+            <div class="section-title-wrap">
+              <h2>Visão &amp; Planejamento</h2>
+            </div>
+            <div class="occ-label-actions">
+              <div class="seg-group" role="group" aria-label="Período da visão">
+                <button class="seg-btn" type="button" data-ov-days="1" aria-pressed="false">Hoje</button>
+                <button class="seg-btn" type="button" data-ov-days="7" aria-pressed="true">7d</button>
+                <button class="seg-btn" type="button" data-ov-days="30" aria-pressed="false">30d</button>
+              </div>
+              <button id="btnReloadOverview" class="link-btn" type="button">Atualizar</button>
+            </div>
+          </div>
+
+          <div class="sec-kpi-grid">
+            <div class="sec-kpi is-ok">
+              <span>Enviados OK</span>
+              <strong id="ovKpiSent">0</strong>
+              <small id="ovKpiRate" class="kpi-sub">100% entrega</small>
+            </div>
+            <div class="sec-kpi is-ok">
+              <span>Recuperado (ROI)</span>
+              <strong id="ovKpiRev">R$ 0</strong>
+              <small id="ovKpiRecCount" class="kpi-sub">0 vendas atrib.</small>
+            </div>
+            <div class="sec-kpi is-warn">
+              <span>Respostas / Stop</span>
+              <strong id="ovKpiReplies">0</strong>
+              <small id="ovKpiOptouts" class="kpi-sub">0 auto opt-out</small>
+            </div>
+            <div class="sec-kpi">
+              <span>Cota Mensal</span>
+              <strong id="ovKpiQuota">∞</strong>
+              <small id="ovKpiToday" class="kpi-sub">0 hoje</small>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-head">
+              <strong>Volume diário (OK · Falha · Recuperações)</strong>
+              <span id="ovChartLegend" class="field-meta">últimos 7 dias</span>
+            </div>
+            <div id="ovDailyChart" class="ov-chart"></div>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-head">
+              <strong>Saúde &amp; Teto dos Chips</strong>
+              <button id="btnOvOpenCanal" class="link-btn" type="button">Gerenciar chips →</button>
+            </div>
+            <div id="ovChipsHealth" class="item-list"></div>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-head">
+              <strong>Agenda próxima (Campanhas &amp; Cadências)</strong>
+              <span id="ovSchedCount" class="field-meta">0 agendado(s)</span>
+            </div>
+            <div id="ovUpcomingList" class="item-list">
+              <div class="stage-feed-empty">Nenhum envio agendado no momento.</div>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-head">
+              <strong>Respostas recebidas &amp; Auto-Opt-Out</strong>
+              <span class="field-meta">escuta ao vivo no WhatsApp</span>
+            </div>
+            <div class="wh-sim-row" style="margin-bottom:10px">
+              <input id="simReplyPhone" class="mono" type="tel" value="5511999991111" placeholder="Número" />
+              <input id="simReplyText" type="text" value="SAIR" placeholder="Ex.: SAIR ou Quero fechar!" />
+              <button id="btnSimReply" class="btn btn-secondary btn-sm" type="button">Simular resposta</button>
+            </div>
+            <div id="ovRepliesList" class="item-list">
+              <div class="stage-feed-empty">Nenhuma resposta capturada ainda. Quem responder pausa a cadência; quem escrever SAIR/PARAR vai pra Blacklist.</div>
+            </div>
+          </div>
+
+          <details class="api-ref" style="margin-top:8px">
+            <summary>Auditoria de ações recentes (<span id="ovAuditCount">0</span>)</summary>
+            <div id="ovAuditList" class="item-list" style="margin-top:8px"></div>
+          </details>
+        </div>
+
         <!-- VIEW: DISPARO -->
         <div id="view-disparo" class="view active" role="tabpanel" aria-labelledby="tab-disparo">
           <div class="section-head">
@@ -525,9 +660,27 @@
           <div class="field">
             <div class="field-row">
               <label for="message">Mensagem</label>
-              <span class="field-meta" id="msgChars">0 caracteres</span>
+              <div class="occ-label-actions">
+                <button id="btnDirectMediaToggle" class="link-btn is-accent" type="button">+ Anexar mídia / PTT</button>
+                <span class="field-meta" id="msgChars">0 caracteres</span>
+              </div>
             </div>
-            <textarea id="message" placeholder="Escreva a mensagem para envio imediato..."></textarea>
+            <textarea id="message" placeholder="Escreva a mensagem (ou anexe áudio gravado PTT, imagem ou PDF)..."></textarea>
+            <div id="directMediaChip" class="media-attached-pill" style="display:none"></div>
+            <div id="directMediaDock" class="media-dock" style="display:none">
+              <div class="media-dock-row">
+                <button id="btnDirectRecPtt" class="btn btn-secondary btn-sm" type="button">● Gravar áudio PTT</button>
+                <span id="directRecTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
+                <label class="btn btn-secondary btn-sm file-link-btn">
+                  <input id="directMediaFile" type="file" accept="image/*,audio/*,application/pdf" />
+                  Subir imagem / PDF / áudio
+                </label>
+                <select id="directMediaLibSelect" class="media-lib-select" aria-label="Mídias recentes">
+                  <option value="">Usar mídia salva...</option>
+                </select>
+              </div>
+              <div id="directMediaStatus" class="inline-status" style="margin-top:6px"></div>
+            </div>
           </div>
 
           <div class="btn-row">
@@ -572,7 +725,10 @@
                 </label>
                 <button id="btnLoadSample" class="link-btn" type="button" title="Preencher modelo multi-ocasião">Exemplo</button>
               </div>
-              <button id="btnDedup" class="link-btn" type="button">Deduplicar</button>
+              <div class="occ-label-actions">
+                <button id="btnValidateWa" class="link-btn is-accent" type="button" title="Verificar quais números têm WhatsApp ativo e filtrar inválidos">Validar WA</button>
+                <button id="btnDedup" class="link-btn" type="button">Deduplicar</button>
+              </div>
             </div>
             <p class="helper">Puxe do Tracking, das Bases salvas ou cole qualquer lista: <code class="inline-code">número;nome;ocasião;obs</code> (ou CSV com cabeçalho próprio).</p>
 
@@ -663,6 +819,7 @@
             <div class="field-row">
               <label id="campMsgLabel" for="campMessage">Texto-base (variáveis + spintax)</label>
               <div class="occ-label-actions">
+                <button id="btnCampMediaToggle" class="link-btn is-accent" type="button" title="Anexar áudio gravado PTT, imagem ou PDF na fila">+ Mídia / PTT</button>
                 <button id="btnToggleOccLibrary" class="link-btn" type="button" title="Abrir modelos por ocasião">Modelos ▾</button>
                 <button id="btnSaveTemplates" class="link-btn is-accent" type="button" style="display:none" title="Salvar modelos de ocasião na VPS">Salvar modelos</button>
               </div>
@@ -677,6 +834,21 @@
               <button class="var-chip is-spin" type="button" data-insert-var="{Oi|Olá|Salve}">+ {Oi|Olá|Salve}</button>
             </div>
             <textarea id="campMessage" placeholder="{Oi|Olá|Salve} {{primeiro_nome}}, {{saudacao}}! Passando pra falar sobre {{ocasiao}}."></textarea>
+            <div id="campMediaChip" class="media-attached-pill" style="display:none"></div>
+            <div id="campMediaDock" class="media-dock" style="display:none">
+              <div class="media-dock-row">
+                <button id="btnCampRecPtt" class="btn btn-secondary btn-sm" type="button">● Gravar áudio PTT</button>
+                <span id="campRecTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
+                <label class="btn btn-secondary btn-sm file-link-btn">
+                  <input id="campMediaFile" type="file" accept="image/*,audio/*,application/pdf" />
+                  Subir imagem / PDF / áudio
+                </label>
+                <select id="campMediaLibSelect" class="media-lib-select" aria-label="Mídias salvas">
+                  <option value="">Usar mídia salva...</option>
+                </select>
+              </div>
+              <div id="campMediaStatus" class="inline-status" style="margin-top:6px"></div>
+            </div>
           </div>
 
           <div class="hybrid-ai-box">
@@ -792,11 +964,21 @@
             </div>
           </div>
 
+          <div class="cooldown-strip" style="margin-top:0">
+            <span style="font-size:0.75rem;color:var(--ink-2)">Agendar início (opcional)</span>
+            <div class="occ-label-actions">
+              <input id="campScheduleAt" class="mono schedule-dt-input" type="datetime-local" aria-label="Agendar data e hora de início da fila" />
+              <button id="btnClearSchedule" class="link-btn" type="button" style="display:none">Agora</button>
+            </div>
+          </div>
+
           <p class="helper">Fila persistente em banco (retoma se reiniciar). Números na Blacklist e no cooldown são bloqueados automaticamente.</p>
 
           <div class="btn-row">
             <button id="btnPreview" class="btn btn-secondary" type="button">Gerar prévia</button>
             <button id="btnStart" class="btn btn-primary" type="button">Iniciar fila</button>
+            <button id="btnPause" class="btn btn-secondary" type="button" style="display:none">Pausar</button>
+            <button id="btnResume" class="btn btn-primary" type="button" style="display:none">Retomar</button>
             <button id="btnStop" class="btn btn-danger" type="button">Parar fila</button>
             <button id="btnRefresh" class="btn btn-secondary" type="button">Atualizar</button>
           </div>
@@ -955,8 +1137,58 @@
                 <input id="whPosVendaToggle" type="checkbox" />
                 <span>Disparar pós-venda ao aprovar</span>
               </label>
+              <label class="trk-check">
+                <input id="whStopOnReplyToggle" type="checkbox" checked />
+                <span>Auto-Stop se lead responder</span>
+              </label>
+              <label class="trk-check">
+                <input id="whAutoOptoutToggle" type="checkbox" checked />
+                <span>Auto-Blacklist ("SAIR / PARAR")</span>
+              </label>
             </div>
-            <p class="helper" style="margin-top:0">Se o cliente pagar antes do horário agendado, o Dispatch <strong>cancela a recuperação sozinho</strong>.</p>
+            <div class="field" style="margin-bottom:10px">
+              <label for="whOptoutKeywords">Palavras de Auto-Opt-Out (separadas por vírgula)</label>
+              <input id="whOptoutKeywords" class="mono" type="text" value="sair,parar,pare,stop,cancelar,remover,descadastrar,nao quero,não quero" />
+            </div>
+
+            <div class="cadence-box">
+              <div class="panel-box-head" style="margin-bottom:6px">
+                <label class="toggle-wrap" for="whCadenceToggle">
+                  <input id="whCadenceToggle" type="checkbox" />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Cadência Multi-Etapas (D0 → D+1 → D+3)</span>
+                </label>
+                <span class="field-meta">Auto-stop se pagar ou responder</span>
+              </div>
+              <div id="whCadenceStepsBox" style="display:none">
+                <div class="cadence-step-row">
+                  <div class="cadence-step-head">
+                    <strong>Etapa 1 (D0)</strong>
+                    <label class="cooldown-hours-wrap"><span>após</span><input id="cadDelay0" class="mono cooldown-hours-input" type="number" min="1" max="10080" value="15" /><span>min</span></label>
+                    <select id="cadMedia0" class="media-lib-select"><option value="">Sem mídia</option></select>
+                  </div>
+                  <textarea id="cadMsg0" rows="2" placeholder="Deixe vazio para usar o modelo padrão da ocasião (ex.: pendente/simulou)."></textarea>
+                </div>
+                <div class="cadence-step-row">
+                  <div class="cadence-step-head">
+                    <label class="trk-check"><input id="cadEn1" type="checkbox" checked /><strong>Etapa 2 (D+1)</strong></label>
+                    <label class="cooldown-hours-wrap"><span>após</span><input id="cadDelay1" class="mono cooldown-hours-input" type="number" min="5" max="10080" value="360" /><span>min</span></label>
+                    <select id="cadMedia1" class="media-lib-select"><option value="">Sem mídia</option></select>
+                  </div>
+                  <textarea id="cadMsg1" rows="2" placeholder="Mensagem de quebra de objeção..."></textarea>
+                </div>
+                <div class="cadence-step-row">
+                  <div class="cadence-step-head">
+                    <label class="trk-check"><input id="cadEn2" type="checkbox" checked /><strong>Etapa 3 (D+3)</strong></label>
+                    <label class="cooldown-hours-wrap"><span>após</span><input id="cadDelay2" class="mono cooldown-hours-input" type="number" min="15" max="10080" value="1440" /><span>min</span></label>
+                    <select id="cadMedia2" class="media-lib-select"><option value="">Sem mídia</option></select>
+                  </div>
+                  <textarea id="cadMsg2" rows="2" placeholder="Mensagem de última chamada..."></textarea>
+                </div>
+              </div>
+            </div>
+
+            <p class="helper" style="margin-top:8px">Se o cliente pagar ou responder antes do próximo toque, o Dispatch <strong>cancela a cadência sozinho</strong> e contabiliza o ROI na aba Visão.</p>
             <div class="btn-row">
               <button id="btnSaveWhCfg" class="btn btn-primary btn-sm" type="button">Salvar regras</button>
               <span id="whCfgStatus" class="inline-status"></span>
@@ -1071,6 +1303,32 @@
               <button id="btnLogout" class="btn btn-danger btn-sm" type="button">Desconectar chip</button>
               <button id="btnDeleteChip" class="btn btn-danger btn-sm" type="button" style="display:none">Excluir chip</button>
             </div>
+
+            <div class="chip-health-box">
+              <div class="panel-box-head" style="margin-bottom:8px">
+                <strong>Proteção do Chip (Teto Diário &amp; Circuit-Breaker)</strong>
+                <span id="chipHealthPill" class="ai-pill ok">saudável</span>
+              </div>
+              <div class="grid-3">
+                <div class="field" style="margin-bottom:6px">
+                  <label for="chipDailyLimit">Teto diário (0 = ∞)</label>
+                  <input id="chipDailyLimit" class="mono" type="number" min="0" max="50000" value="0" />
+                </div>
+                <div class="field" style="margin-bottom:6px">
+                  <label for="chipBreakerMax">Pausar após falhas</label>
+                  <input id="chipBreakerMax" class="mono" type="number" min="2" max="50" value="5" />
+                </div>
+                <div class="field" style="margin-bottom:6px">
+                  <label>Hoje / Falhas seg.</label>
+                  <div id="chipUsageSummary" class="mono" style="font-size:0.78rem;padding:9px 2px;color:var(--ink-2)">0 / ∞ · 0 falha(s)</div>
+                </div>
+              </div>
+              <div class="btn-row">
+                <button id="btnSaveChipLimits" class="btn btn-primary btn-sm" type="button">Salvar proteção</button>
+                <button id="btnResetChipHealth" class="btn btn-secondary btn-sm" type="button" style="display:none">Reativar chip agora</button>
+                <span id="chipLimitsStatus" class="inline-status"></span>
+              </div>
+            </div>
           </div>
 
           <div class="section-head" style="margin-top:20px">
@@ -1126,9 +1384,12 @@
         <div id="view-contas" class="view is-admin-hidden" role="tabpanel" aria-labelledby="tab-contas">
           <div class="section-head">
             <div class="section-title-wrap">
-              <h2>Contas &amp; IA Mestre</h2>
+              <h2>Contas &amp; SaaS Admin</h2>
             </div>
-            <span class="section-meta">Painel Administrador</span>
+            <div class="occ-label-actions">
+              <a id="btnDownloadBackup" class="link-btn is-accent" href="/v1/admin/backup/db" download>⬇ Backup SQLite</a>
+              <span class="section-meta">Painel Admin</span>
+            </div>
           </div>
 
           <!-- Master AI Config -->
@@ -1203,14 +1464,24 @@
                 <input id="newCliAiQuota" class="mono" type="number" min="0" value="2000" />
               </div>
             </div>
-            <div class="grid-2" style="align-items:end">
-              <div class="field" style="margin-bottom:0">
-                <label for="newCliMaxChips">Máx. chips WhatsApp</label>
+            <div class="grid-3">
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliMaxChips">Máx. chips WA</label>
                 <input id="newCliMaxChips" class="mono" type="number" min="1" max="10" value="1" />
               </div>
-              <button id="btnCreateClient" class="btn btn-primary btn-sm" type="button" style="height:38px">Criar conta de cliente</button>
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliSendLimit">Limite envios/mês (0=∞)</label>
+                <input id="newCliSendLimit" class="mono" type="number" min="0" value="0" />
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliPlanExpires">Vencimento (opcional)</label>
+                <input id="newCliPlanExpires" class="mono" type="date" />
+              </div>
             </div>
-            <div id="createClientStatus" class="inline-status" style="margin-top:8px"></div>
+            <div class="btn-row">
+              <button id="btnCreateClient" class="btn btn-primary btn-sm" type="button">Criar conta de cliente</button>
+              <span id="createClientStatus" class="inline-status"></span>
+            </div>
           </div>
 
           <div class="section-head" style="margin-top:6px">
@@ -1275,7 +1546,9 @@
                 <button class="seg-btn" type="button" data-sec-cat="auth" aria-pressed="false">Logins</button>
               </div>
               <input id="secIpSearch" class="mono" type="search" placeholder="Filtrar IP..." />
-              <button id="btnSecClearEvents" class="link-btn is-danger" type="button">Limpar log</button>
+              <button id="btnSecExportJson" class="link-btn is-accent" type="button" title="Baixar dossiê forense em JSON">Dossiê JSON</button>
+              <button id="btnSecExportCsv" class="link-btn" type="button" title="Baixar dossiê forense em CSV">CSV</button>
+              <button id="btnSecClearEvents" class="link-btn is-danger" type="button">Limpar</button>
             </div>
 
             <div id="secEventsList" class="item-list">
@@ -1384,6 +1657,23 @@
               </div>
 
               <div class="sec-rule-row">
+                <label class="toggle-wrap" for="secInteractiveTrapToggle">
+                  <input id="secInteractiveTrapToggle" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Falso Painel Admin Interativo (coleta Canvas/GPU/TZ + senhas digitadas)</span>
+                </label>
+                <span class="field-meta">Armado em /admin-panel, /painel-antigo, /backup-keys, /root-console e /sysadmin</span>
+              </div>
+
+              <div class="sec-rule-row">
+                <label class="toggle-wrap" for="secAntiHijackToggle">
+                  <input id="secAntiHijackToggle" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Anti-Hijack de sessão (derruba cookie se mudar navegador ou país)</span>
+                </label>
+              </div>
+
+              <div class="sec-rule-row">
                 <label class="toggle-wrap" for="secAutoBanToggle">
                   <input id="secAutoBanToggle" type="checkbox" checked />
                   <span class="toggle-track" aria-hidden="true"><i></i></span>
@@ -1391,13 +1681,29 @@
                 </label>
               </div>
 
-              <div class="grid-3" style="margin-top:10px">
+              <div class="sec-rule-row">
+                <label class="toggle-wrap" for="secAdminWlOnlyToggle">
+                  <input id="secAdminWlOnlyToggle" type="checkbox" />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Trava rígida: Admin só entra por IP da Whitelist</span>
+                </label>
+                <span class="field-meta">Proteja seu IP na aba Bloqueios antes de ativar</span>
+              </div>
+
+              <div class="grid-2" style="margin-top:10px">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="secAdminCountries">Países permitidos pro Admin (ISO, vazio = todos)</label>
+                  <input id="secAdminCountries" class="mono" type="text" placeholder="Ex.: BR ou BR,PT" />
+                </div>
                 <div class="field" style="margin-bottom:8px">
                   <label for="secMaxFailsInput">Máx. falhas login</label>
                   <input id="secMaxFailsInput" class="mono" type="number" min="3" max="50" value="5" />
                 </div>
+              </div>
+
+              <div class="grid-2">
                 <div class="field" style="margin-bottom:8px">
-                  <label for="secTrapBanHours">Ban ratoeira (h)</label>
+                  <label for="secTrapBanHours">Ban ratoeira (h · 0=perm.)</label>
                   <input id="secTrapBanHours" class="mono" type="number" min="0" max="8760" value="168" title="0 = permanente" />
                 </div>
                 <div class="field" style="margin-bottom:8px">
@@ -1406,6 +1712,18 @@
                 </div>
               </div>
               <p class="helper" style="margin-top:0">Ban = <code class="inline-code">0</code> significa bloqueio permanente. Tarpit segura scanners lentos enquanto captura IP, geo e headers.</p>
+            </div>
+
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Chaves Isca (Canary Tokens)</strong>
+                <span class="field-meta">se alguém copiar e testar, ban + alerta imediato</span>
+              </div>
+              <div class="wh-sim-row" style="margin-bottom:10px">
+                <input id="newCanaryLabel" type="text" placeholder="Nome da isca (ex.: Isca Swagger / Código)" />
+                <button id="btnAddCanary" class="btn btn-secondary btn-sm" type="button">+ Nova chave isca</button>
+              </div>
+              <div id="secCanariesList" class="item-list"></div>
             </div>
 
             <div class="panel-box">
@@ -1703,7 +2021,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=15" defer></script>
-  <script src="/workspace.js?v=2" defer></script>
+  <script src="/app.js?v=16" defer></script>
+  <script src="/workspace.js?v=3" defer></script>
 </body>
 </html>

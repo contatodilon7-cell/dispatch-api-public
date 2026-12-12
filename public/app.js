@@ -180,6 +180,9 @@
   let connectedMeRaw = '';
   let sessionAuthed = false;
   let selectedWaChannelId = '';
+  let directMediaId = '';
+  let campMediaId = '';
+  let mediaLibrary = [];
   let pollTimer = null;
   let toastTimer = null;
   let logoutConfirmArmed = false;
@@ -1290,7 +1293,264 @@
     $('phonePreview').textContent = 'DDI + DDD + número';
     $('phonePreview').className = 'field-meta';
     $('msgChars').textContent = '0 caracteres';
+    directMediaId = '';
+    renderMediaAttachmentUI('direct');
     setStatus(statusEl, '', '');
+  });
+
+  // ===== Media & Live Voice PTT Recorder (Disparo + Fila + Biblioteca) =====
+  function populateAllMediaSelects() {
+    const opts = '<option value="">Usar mídia salva...</option>' + mediaLibrary.map((m) => {
+      const ico = m.kind === 'audio' ? '🎤' : m.kind === 'image' ? '🖼' : '📄';
+      const kb = Math.max(1, Math.round((m.sizeBytes || 0) / 1024));
+      return `<option value="${escapeHtml(m.id)}">${ico} ${escapeHtml(m.filename)} (${kb} KB)</option>`;
+    }).join('');
+    ['directMediaLibSelect', 'campMediaLibSelect'].forEach((id) => {
+      const sel = $(id);
+      if (sel) sel.innerHTML = opts;
+    });
+    const cadOpts = '<option value="">Sem mídia</option>' + mediaLibrary.map((m) => {
+      const ico = m.kind === 'audio' ? '🎤' : m.kind === 'image' ? '🖼' : '📄';
+      return `<option value="${escapeHtml(m.id)}">${ico} ${escapeHtml(m.filename)}</option>`;
+    }).join('');
+    ['cadMedia0', 'cadMedia1', 'cadMedia2'].forEach((id) => {
+      const sel = $(id);
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = cadOpts;
+      if (prev) sel.value = prev;
+    });
+  }
+
+  async function loadMediaLibrary() {
+    if (!getKey()) return;
+    try {
+      const r = await fetch('/v1/media', { headers: tokenHeaders(), credentials: 'same-origin' });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        mediaLibrary = data.items || [];
+        populateAllMediaSelects();
+        renderMediaAttachmentUI('direct');
+        renderMediaAttachmentUI('camp');
+      }
+    } catch {}
+  }
+
+  function renderMediaAttachmentUI(target) {
+    const isDirect = target === 'direct';
+    const mediaId = isDirect ? directMediaId : campMediaId;
+    const chip = $(isDirect ? 'directMediaChip' : 'campMediaChip');
+    if (!chip) return;
+    if (!mediaId) {
+      chip.style.display = 'none';
+      chip.innerHTML = '';
+      return;
+    }
+    const asset = mediaLibrary.find((m) => m.id === mediaId);
+    const ico = asset?.kind === 'audio' ? '🎤 Áudio PTT' : asset?.kind === 'image' ? '🖼 Imagem' : '📄 Arquivo';
+    const kb = asset ? Math.max(1, Math.round((asset.sizeBytes || 0) / 1024)) + ' KB' : '';
+    const audioPrev = asset?.kind === 'audio'
+      ? `<audio controls preload="none" src="/v1/media/${encodeURIComponent(mediaId)}/file"></audio>`
+      : '';
+    chip.style.display = 'flex';
+    chip.innerHTML = `
+      <span>${ico}: <strong>${escapeHtml(asset?.filename || mediaId)}</strong> ${kb ? `(${kb})` : ''}</span>
+      ${audioPrev}
+      <button class="link-btn is-danger" type="button" data-clear-media="${target}">Remover</button>
+    `;
+    chip.querySelector('[data-clear-media]')?.addEventListener('click', () => {
+      if (isDirect) directMediaId = '';
+      else campMediaId = '';
+      renderMediaAttachmentUI(target);
+    });
+  }
+
+  async function uploadMediaBase64(target, { kind, filename, mimetype, dataBase64, ptt = true }) {
+    const stEl = $(target === 'direct' ? 'directMediaStatus' : 'campMediaStatus');
+    setStatus(stEl, 'Enviando mídia para VPS...', 'warn');
+    try {
+      const r = await fetch('/v1/media/upload', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({ kind, filename, mimetype, dataBase64, ptt }),
+      });
+      const data = await r.json();
+      if (!r.ok || !data.ok || !data.media) {
+        setStatus(stEl, data.error || 'Falha ao subir arquivo.', 'err');
+        return;
+      }
+      mediaLibrary = [data.media, ...mediaLibrary.filter((m) => m.id !== data.media.id)];
+      populateAllMediaSelects();
+      if (target === 'direct') directMediaId = data.media.id;
+      else campMediaId = data.media.id;
+      renderMediaAttachmentUI(target);
+      setStatus(stEl, `Anexado: ${data.media.filename}`, 'ok');
+      showToast(`Mídia anexada (${data.media.kind}).`, 'ok');
+    } catch {
+      setStatus(stEl, 'Erro de rede ao subir mídia.', 'err');
+    }
+  }
+
+  function wireMediaDock(target) {
+    const isDirect = target === 'direct';
+    const toggleBtn = $(isDirect ? 'btnDirectMediaToggle' : 'btnCampMediaToggle');
+    const dock = $(isDirect ? 'directMediaDock' : 'campMediaDock');
+    const fileInp = $(isDirect ? 'directMediaFile' : 'campMediaFile');
+    const libSel = $(isDirect ? 'directMediaLibSelect' : 'campMediaLibSelect');
+    const recBtn = $(isDirect ? 'btnDirectRecPtt' : 'btnCampRecPtt');
+    const recTimer = $(isDirect ? 'directRecTimer' : 'campRecTimer');
+    const stEl = $(isDirect ? 'directMediaStatus' : 'campMediaStatus');
+
+    toggleBtn?.addEventListener('click', () => {
+      if (!dock) return;
+      const open = dock.style.display === 'none';
+      dock.style.display = open ? '' : 'none';
+      if (open && !mediaLibrary.length) loadMediaLibrary();
+    });
+
+    libSel?.addEventListener('change', () => {
+      const id = libSel.value;
+      if (!id) return;
+      if (isDirect) directMediaId = id;
+      else campMediaId = id;
+      renderMediaAttachmentUI(target);
+      libSel.value = '';
+    });
+
+    fileInp?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 12 * 1024 * 1024) {
+        setStatus(stEl, 'Arquivo acima de 12 MB.', 'err');
+        e.target.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const mime = file.type || 'application/octet-stream';
+        const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('audio/') ? 'audio' : 'document';
+        uploadMediaBase64(target, { kind, filename: file.name, mimetype: mime, dataBase64: String(reader.result || ''), ptt: kind === 'audio' });
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    });
+
+    let recorder = null;
+    let recStream = null;
+    let recChunks = [];
+    let recInterval = null;
+    let recSec = 0;
+
+    recBtn?.addEventListener('click', async () => {
+      if (recorder && recorder.state === 'recording') {
+        recorder.stop();
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        setStatus(stEl, 'Microfone indisponível neste navegador (use HTTPS ou suba um arquivo .ogg/.mp3).', 'err');
+        return;
+      }
+      try {
+        recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimeCandidates = ['audio/ogg; codecs=opus', 'audio/webm; codecs=opus', 'audio/webm'];
+        const chosenMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        recorder = chosenMime ? new MediaRecorder(recStream, { mimeType: chosenMime }) : new MediaRecorder(recStream);
+        recChunks = [];
+        recSec = 0;
+        recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
+        recorder.onstop = () => {
+          clearInterval(recInterval);
+          if (recTimer) recTimer.style.display = 'none';
+          recBtn.textContent = '● Gravar áudio PTT';
+          recStream?.getTracks().forEach((t) => t.stop());
+          const finalMime = chosenMime || recorder.mimeType || 'audio/ogg; codecs=opus';
+          const ext = finalMime.includes('ogg') ? '.ogg' : '.webm';
+          const blob = new Blob(recChunks, { type: finalMime });
+          if (blob.size < 200) {
+            setStatus(stEl, 'Gravação muito curta.', 'warn');
+            return;
+          }
+          const rd = new FileReader();
+          rd.onload = () => {
+            uploadMediaBase64(target, {
+              kind: 'audio',
+              filename: `audio-ptt-${Date.now().toString().slice(-5)}${ext}`,
+              mimetype: finalMime,
+              dataBase64: String(rd.result || ''),
+              ptt: true,
+            });
+          };
+          rd.readAsDataURL(blob);
+        };
+        recorder.start();
+        recBtn.textContent = '■ Parar gravação';
+        if (recTimer) { recTimer.style.display = ''; recTimer.textContent = '00:00'; }
+        setStatus(stEl, 'Gravando áudio PTT ao vivo...', 'warn');
+        recInterval = setInterval(() => {
+          recSec++;
+          const mm = String(Math.floor(recSec / 60)).padStart(2, '0');
+          const ss = String(recSec % 60).padStart(2, '0');
+          if (recTimer) recTimer.textContent = `${mm}:${ss}`;
+        }, 1000);
+      } catch {
+        setStatus(stEl, 'Permissão de microfone negada ou exige HTTPS. Você pode subir um áudio .ogg/.mp3.', 'err');
+      }
+    });
+  }
+  wireMediaDock('direct');
+  wireMediaDock('camp');
+
+  // ===== Schedule input helper =====
+  $('campScheduleAt')?.addEventListener('change', () => {
+    const hasVal = Boolean($('campScheduleAt').value);
+    if ($('btnClearSchedule')) $('btnClearSchedule').style.display = hasVal ? '' : 'none';
+    updateStartBtnLabel();
+  });
+  $('btnClearSchedule')?.addEventListener('click', () => {
+    if ($('campScheduleAt')) $('campScheduleAt').value = '';
+    if ($('btnClearSchedule')) $('btnClearSchedule').style.display = 'none';
+    updateStartBtnLabel();
+  });
+
+  // ===== Batch WhatsApp Number Validator =====
+  $('btnValidateWa')?.addEventListener('click', async () => {
+    const phones = ($('phones')?.value || '').trim();
+    if (!phones) { showToast('Cole números na lista antes de validar.', 'err'); return; }
+    const btn = $('btnValidateWa');
+    const prevTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Validando...';
+    setStatus(campStatus, 'Consultando números ativos no WhatsApp...', 'warn');
+    try {
+      const channelId = $('campChannelSelect')?.value || '';
+      const r = await fetch('/v1/whatsapp/validate', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({ phones, channelId: channelId === 'rotate' ? '' : channelId }),
+      });
+      const data = await r.json();
+      if (!r.ok || !data.ok) {
+        setStatus(campStatus, data.error || 'Falha ao validar números.', 'err');
+        return;
+      }
+      if (data.invalidCount > 0 && data.validCsv) {
+        $('phones').value = data.validCsv;
+        clearPreviewUI();
+        updateQueuePreview();
+        setStatus(campStatus, `Validação concluída: ${data.validCount} ativos mantidos · ${data.invalidCount} sem WhatsApp removidos.`, 'ok');
+        showToast(`${data.invalidCount} número(s) sem WhatsApp removidos!`, 'ok');
+      } else {
+        setStatus(campStatus, `Todos os ${data.validCount} números estão ativos no WhatsApp.`, 'ok');
+        showToast(`${data.validCount}/${data.total} números válidos no WhatsApp.`, 'ok');
+      }
+    } catch {
+      setStatus(campStatus, 'Erro de rede ao validar WhatsApp.', 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevTxt;
+    }
   });
 
   const BUILTIN_VAR_CHIPS = new Set(['primeiro_nome', 'nome', 'ocasiao', 'obs', 'saudacao', 'phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel']);
@@ -1828,11 +2088,12 @@
   function updateStartBtnLabel() {
     const btn = $('btnStart');
     if (!btn) return;
+    const isSched = Boolean($('campScheduleAt')?.value);
     if (previewState.items.length && !previewState.truncated && !previewState.stale) {
       const readyCount = previewState.items.filter((i) => !i.skippedRecent).length;
-      btn.textContent = `Iniciar fila (${readyCount} prontos)`;
+      btn.textContent = isSched ? `Agendar fila (${readyCount})` : `Iniciar fila (${readyCount} prontos)`;
     } else {
-      btn.textContent = 'Iniciar fila';
+      btn.textContent = isSched ? 'Agendar fila' : 'Iniciar fila';
     }
   }
 
@@ -2768,6 +3029,11 @@
     prog.style.width = pct + '%';
     progPct.textContent = pct + '%';
 
+    const btnPause = $('btnPause');
+    const btnResume = $('btnResume');
+    if (btnPause) btnPause.style.display = s.running ? '' : 'none';
+    if (btnResume) btnResume.style.display = (s.paused || s.scheduled) ? '' : 'none';
+
     if (s.running) {
       tabFilaDot.classList.add('show');
       const ivText = s.intervalMaxSec && s.intervalMaxSec > s.intervalSec
@@ -2782,13 +3048,21 @@
           (s.lastError ? ` — erro: ${s.lastError}` : ''),
         'warn'
       );
+    } else if (s.scheduled) {
+      tabFilaDot.classList.add('show');
+      setMetric('mQueue', `Agendada (${s.total})`, 'warn');
+      setStatus(campStatus, `Fila agendada para ${fmtTime(s.scheduledStartAt)} (${s.total} contatos). Clique em "Retomar" para iniciar agora.`, 'warn');
+    } else if (s.paused) {
+      tabFilaDot.classList.add('show');
+      setMetric('mQueue', `Pausada ${s.index}/${s.total}`, 'warn');
+      setStatus(campStatus, `Fila pausada em ${s.index}/${s.total} (OK ${s.sent}, Falha ${s.failed}). Clique em "Retomar" para continuar do ponto exato.`, 'warn');
     } else if (s.total > 0 && s.index >= s.total) {
       tabFilaDot.classList.remove('show');
       setMetric('mQueue', `Concluída ${s.sent}/${s.total}`, 'ok');
       setStatus(campStatus, `Fila concluída: ${s.sent} enviados, ${s.failed} falhas de ${s.total}.`, 'ok');
     } else if (s.total > 0 && s.index > 0) {
       tabFilaDot.classList.remove('show');
-      setMetric('mQueue', `Pausada ${s.index}/${s.total}`, 'warn');
+      setMetric('mQueue', `Parada ${s.index}/${s.total}`, 'warn');
       setStatus(campStatus, `Fila interrompida em ${s.index}/${s.total}.`, 'warn');
     } else {
       tabFilaDot.classList.remove('show');
@@ -2834,6 +3108,7 @@
   async function refreshAll() {
     await refreshHealth();
     await refreshWa();
+    await loadMediaLibrary();
     await loadAiConfig();
     await loadTemplates();
     await loadTrackingConfig();
@@ -2850,8 +3125,8 @@
       quickToken.focus();
       return;
     }
-    if (!phone || !message) {
-      setStatus(statusEl, 'Preencha número e mensagem.', 'err');
+    if (!phone || (!message && !directMediaId)) {
+      setStatus(statusEl, 'Preencha o número e uma mensagem ou mídia anexada.', 'err');
       return;
     }
     const btn = $('btnSend');
@@ -2860,7 +3135,7 @@
     liveDirectPending = {
       phone: normalizePhoneClient(phone) || phone,
       at: new Date().toISOString(),
-      message,
+      message: message || '[Mídia anexada]',
     };
     renderChecker();
     try {
@@ -2869,7 +3144,7 @@
         method: 'POST',
         headers: tokenHeaders(),
         credentials: 'same-origin',
-        body: JSON.stringify({ phone, message, channelId }),
+        body: JSON.stringify({ phone, message, mediaId: directMediaId || undefined, channelId }),
       });
       const data = await r.json();
       liveDirectPending = null;
@@ -2911,6 +3186,8 @@
     if (intervalMax !== undefined && (!Number.isFinite(intervalMax) || intervalMax <= interval)) {
       intervalMax = undefined;
     }
+    const schedRaw = $('campScheduleAt')?.value || '';
+    const scheduledStartAt = schedRaw ? new Date(schedRaw).toISOString() : '';
 
     const usePreviewItems = previewState.items.length > 0 && !previewState.truncated && !previewState.stale;
     const activePreviewItems = usePreviewItems ? previewState.items.filter((i) => !i.skippedRecent) : [];
@@ -2918,20 +3195,21 @@
       setStatus(campStatus, 'Todos os clientes da prévia estão pulados. Clique em "Incluir" em ao menos 1 ou desative a trava.', 'err');
       return;
     }
-    if (!usePreviewItems && (!phones || (!message && !Object.keys(occasionTemplates).length))) {
-      setStatus(campStatus, 'Informe a lista de clientes e a mensagem.', 'err');
+    if (!usePreviewItems && (!phones || (!message && !campMediaId && !Object.keys(occasionTemplates).length))) {
+      setStatus(campStatus, 'Informe a lista de clientes e a mensagem (ou anexe uma mídia).', 'err');
       return;
     }
 
     const channelId = $('campChannelSelect')?.value || '';
     const payload = usePreviewItems
-      ? { recipients: activePreviewItems, message, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions(), channelId }
-      : { phones, message, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions(), channelId };
+      ? { recipients: activePreviewItems, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions(), channelId }
+      : { phones, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions(), channelId };
 
     try {
       const r = await fetch('/v1/campaign/start', {
         method: 'POST',
         headers: tokenHeaders(),
+        credentials: 'same-origin',
         body: JSON.stringify(payload),
       });
       const data = await r.json();
@@ -2940,24 +3218,56 @@
         return;
       }
       lastCampProcessed = -1;
+      if ($('campScheduleAt')) $('campScheduleAt').value = '';
+      if ($('btnClearSchedule')) $('btnClearSchedule').style.display = 'none';
       renderCampaign(data);
       const skipNote = data.skippedRecentTotal ? ` (${data.skippedRecentTotal} já enviado(s) pulado(s))` : '';
       showToast(
-        usePreviewItems
-          ? `Fila iniciada com ${activePreviewItems.length} mensagens personalizadas.`
-          : `Fila iniciada${skipNote}.`,
+        data.scheduled
+          ? `Fila agendada para ${fmtTime(data.scheduledStartAt)}.`
+          : usePreviewItems
+            ? `Fila iniciada com ${activePreviewItems.length} mensagens personalizadas.`
+            : `Fila iniciada${skipNote}.`,
         'ok'
       );
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-      startCampaignPoll();
+      if (data.running) startCampaignPoll();
     } catch {
       setStatus(campStatus, 'Erro de conexão ao iniciar fila.', 'err');
     }
   });
 
+  $('btnPause')?.addEventListener('click', async () => {
+    try {
+      const r = await fetch('/v1/campaign/pause', { method: 'POST', headers: tokenHeaders(), credentials: 'same-origin' });
+      const data = await r.json();
+      renderCampaign(data);
+      showToast('Fila pausada. Você pode retomar do ponto exato.', 'ok');
+    } catch {
+      setStatus(campStatus, 'Erro ao pausar fila.', 'err');
+    }
+  });
+
+  $('btnResume')?.addEventListener('click', async () => {
+    try {
+      const r = await fetch('/v1/campaign/resume', { method: 'POST', headers: tokenHeaders(), credentials: 'same-origin' });
+      const data = await r.json();
+      if (!r.ok) {
+        setStatus(campStatus, data.error || 'Não foi possível retomar.', 'err');
+        return;
+      }
+      renderCampaign(data);
+      showToast('Fila retomada!', 'ok');
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      startCampaignPoll();
+    } catch {
+      setStatus(campStatus, 'Erro ao retomar fila.', 'err');
+    }
+  });
+
   $('btnStop').addEventListener('click', async () => {
     try {
-      const r = await fetch('/v1/campaign/stop', { method: 'POST', headers: tokenHeaders() });
+      const r = await fetch('/v1/campaign/stop', { method: 'POST', headers: tokenHeaders(), credentials: 'same-origin' });
       const data = await r.json();
       renderCampaign(data);
       showToast('Fila interrompida.');
@@ -3122,6 +3432,7 @@
     refreshHealth,
     refreshWa,
     loadLogs,
+    loadMediaLibrary,
     loadAiConfig,
     loadTemplates,
     loadTrackingConfig,
