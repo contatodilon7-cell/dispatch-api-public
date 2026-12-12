@@ -239,7 +239,7 @@
   let trackingState = {
     configured: false,
     source: 'none',
-    baseUrl: 'https://noctra.yubabahub.online',
+    baseUrl: '',
     tokenHint: '',
     offers: [],
   };
@@ -1804,7 +1804,7 @@
       if (!r.ok || !data.ok || !data.templates) return;
       const currentTyped = $('campMessage')?.value || '';
       occTemplates = { ...DEFAULT_OCC_TEMPLATES, ...data.templates };
-      if (!currentTyped.trim() && occTemplates[activeOccKey]) {
+      if (!currentTyped.trim() && data.savedAt && occTemplates[activeOccKey]) {
         $('campMessage').value = occTemplates[activeOccKey];
       }
       renderOccasionBar();
@@ -1861,11 +1861,13 @@
         trackingState.source === 'env' ? 'env Coolify' : 'não configurado';
     }
     if (hintEl) {
-      hintEl.textContent = trackingState.tokenHint ? `ativo: ${trackingState.tokenHint}` : 'salvo só na VPS';
+      hintEl.textContent = trackingState.tokenHint
+        ? `ativo: ${trackingState.tokenHint}`
+        : (trackingState.configured ? 'salvo na conta' : 'nada salvo');
     }
     if (delBtn) delBtn.style.display = trackingState.source === 'panel' ? '' : 'none';
-    if ($('trkBaseUrl') && trackingState.baseUrl && !$('trkBaseUrl').matches(':focus')) {
-      $('trkBaseUrl').value = trackingState.baseUrl;
+    if ($('trkBaseUrl') && !$('trkBaseUrl').matches(':focus')) {
+      $('trkBaseUrl').value = trackingState.baseUrl || '';
     }
   }
 
@@ -2737,7 +2739,7 @@
       }
       if (data.tracking) {
         trackingState.configured = !!data.tracking.configured;
-        if (data.tracking.baseUrl) trackingState.baseUrl = data.tracking.baseUrl;
+        trackingState.baseUrl = data.tracking.baseUrl || '';
         if (data.tracking.source) trackingState.source = data.tracking.source;
         renderTrackingStatusUI();
       }

@@ -8,7 +8,7 @@
   let maxChannelsCache = 1;
   let whConfigCache = null;
   let whPendingCsv = '';
-  let activePlatformGuide = 'kiwify';
+  let activePlatformGuide = '';
   let loginWithKeyMode = false;
   let secCategoryFilter = 'all';
   let secOverviewCache = null;
@@ -1086,7 +1086,9 @@
     bar.innerHTML = platforms.map((p) =>
       `<button class="occ-chip" type="button" data-wh-plat="${p.id}" aria-selected="${String(p.id === activePlatformGuide)}">${p.label}</button>`
     ).join('');
-    note.innerHTML = PLATFORM_GUIDES[activePlatformGuide] || PLATFORM_GUIDES.generic;
+    note.innerHTML = activePlatformGuide
+      ? (PLATFORM_GUIDES[activePlatformGuide] || PLATFORM_GUIDES.generic)
+      : 'Nenhuma plataforma escolhida. Escolha onde vai plugar. A URL acima recebe o lead.';
   }
 
   $('whPlatformBar')?.addEventListener('click', (e) => {
