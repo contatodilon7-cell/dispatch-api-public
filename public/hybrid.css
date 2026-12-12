@@ -1220,10 +1220,10 @@ body.auth-locked .auth-overlay { display: flex; }
 .tab-bar::-webkit-scrollbar { display: none; }
 .tab-btn {
   flex: 1 0 auto;
-  padding: 0 5px;
-  gap: 3px;
-  font-size: 0.67rem;
-  letter-spacing: 0.03em;
+  padding: 0 3px;
+  gap: 2px;
+  font-size: 0.625rem;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 .tab-btn .tab-ico { display: none; }
