@@ -527,7 +527,7 @@ app.post('/v1/messages', auth, async (req, res) => {
 const cfg0 = readConfig();
 const port = Number(process.env.PORT || cfg0.port || 8080);
 
-app.listen(port, async () => {
+const server = app.listen(port, async () => {
   console.log('');
   console.log('Dispatch API (API propria) no ar');
   console.log(`  Painel:  http://localhost:${port}/`);
@@ -546,3 +546,12 @@ app.listen(port, async () => {
     }
   }
 });
+
+function gracefulShutdown() {
+  stopCampaign();
+  wa.shutdown();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+process.on('SIGTERM', gracefulShutdown);
+process.on('SIGINT', gracefulShutdown);
