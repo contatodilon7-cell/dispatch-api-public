@@ -1,10 +1,11 @@
-// Canal WhatsApp proprio via Baileys 7 (QR + resolucao LID/JID)
+// Canal WhatsApp proprio via Baileys 7 (QR + resolucao LID/JID + handover anti-conflito Coolify)
 import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
   jidNormalizedUser,
 } from '@whiskeysockets/baileys';
+import crypto from 'crypto';
 import qrcode from 'qrcode';
 import fs from 'fs';
 import path from 'path';
@@ -15,6 +16,9 @@ const logger = pino({ level: 'silent' });
 export function createWhatsAppChannel({ authDir }) {
   if (!fs.existsSync(authDir)) fs.mkdirSync(authDir, { recursive: true });
 
+  const instanceId = crypto.randomUUID();
+  const ownerFile = path.join(path.dirname(authDir), 'wa-owner.json');
+
   const state = {
     sock: null,
     status: 'starting',
@@ -22,14 +26,124 @@ export function createWhatsAppChannel({ authDir }) {
     lastError: '',
     me: null,
     starting: null,
+    reconnectTimer: null,
+    conflictCount: 0,
+    yielded: false,
+    stopped: false,
+    claimedOnce: false,
   };
 
+  function readOwner() {
+    try {
+      if (!fs.existsSync(ownerFile)) return null;
+      return JSON.parse(fs.readFileSync(ownerFile, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  function isOwner() {
+    const cur = readOwner();
+    return !cur || !cur.ownerId || cur.ownerId === instanceId;
+  }
+
+  function claimOwnership() {
+    const prev = readOwner();
+    const hadOtherOwner = Boolean(prev && prev.ownerId && prev.ownerId !== instanceId);
+    try {
+      fs.writeFileSync(
+        ownerFile,
+        JSON.stringify({ ownerId: instanceId, pid: process.pid, at: Date.now() }),
+        'utf8'
+      );
+    } catch {}
+    return hadOtherOwner;
+  }
+
+  function clearAuthFiles() {
+    try {
+      if (!fs.existsSync(authDir)) return;
+      for (const f of fs.readdirSync(authDir)) {
+        fs.rmSync(path.join(authDir, f), { force: true, recursive: true });
+      }
+    } catch {}
+  }
+
+  function clearReconnectTimer() {
+    if (state.reconnectTimer) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
+    }
+  }
+
+  function closeSocketQuietly() {
+    const sock = state.sock;
+    state.sock = null;
+    state.me = null;
+    if (sock) {
+      try {
+        sock.ev.removeAllListeners();
+      } catch {}
+      try {
+        sock.end(new Error('handover'));
+      } catch {}
+    }
+  }
+
+  // Durante rolling update do Coolify, quando o novo container assumir wa-owner.json,
+  // o container antigo encerra o socket na hora (sem logout) para evitar 440 conflict.
+  const ownerWatcher = setInterval(() => {
+    if (state.stopped || state.yielded || !state.claimedOnce) return;
+    if (!isOwner()) {
+      state.yielded = true;
+      clearReconnectTimer();
+      closeSocketQuietly();
+      state.status = 'handover';
+      state.lastError = 'Sessao transferida para novo container';
+    }
+  }, 1500);
+  if (typeof ownerWatcher.unref === 'function') ownerWatcher.unref();
+
+  function scheduleReconnect(delayMs) {
+    if (state.stopped || state.yielded) return;
+    clearReconnectTimer();
+    state.reconnectTimer = setTimeout(() => {
+      state.reconnectTimer = null;
+      if (state.stopped || state.yielded || !isOwner()) return;
+      state.starting = null;
+      start().catch(() => {});
+    }, delayMs);
+  }
+
   async function start() {
+    if (state.stopped || state.yielded) return;
     if (state.starting) return state.starting;
+    clearReconnectTimer();
+
     state.starting = (async () => {
       try {
+        if (!state.claimedOnce) {
+          const hadOther = claimOwnership();
+          state.claimedOnce = true;
+          if (hadOther) {
+            state.status = 'starting';
+            state.lastError = '';
+            // aguarda o container antigo detectar wa-owner.json e fechar o socket antes de conectar
+            await new Promise((r) => setTimeout(r, 3200));
+            if (state.stopped || state.yielded || !isOwner()) {
+              state.starting = null;
+              return;
+            }
+          }
+        }
+
         const { state: authState, saveCreds } = await useMultiFileAuthState(authDir);
         const { version } = await fetchLatestBaileysVersion();
+        if (state.stopped || state.yielded || !isOwner()) {
+          state.starting = null;
+          return;
+        }
+
         const sock = makeWASocket({
           version,
           auth: authState,
@@ -40,39 +154,73 @@ export function createWhatsAppChannel({ authDir }) {
         });
         state.sock = sock;
 
-        sock.ev.on('creds.update', saveCreds);
+        sock.ev.on('creds.update', async () => {
+          if (state.stopped || state.yielded || !isOwner()) return;
+          try {
+            await saveCreds();
+          } catch {}
+        });
 
         sock.ev.on('connection.update', async (update) => {
+          if (state.sock !== sock || state.stopped || state.yielded) return;
           const { connection, lastDisconnect, qr } = update;
+
           if (qr) {
             state.status = 'qr';
+            state.lastError = '';
+            state.conflictCount = 0;
             state.qrDataUrl = await qrcode.toDataURL(qr);
           }
+
           if (connection === 'open') {
             state.status = 'ready';
             state.qrDataUrl = null;
             state.lastError = '';
+            state.conflictCount = 0;
             state.me = sock.user || null;
           }
+
           if (connection === 'connecting') {
             if (state.status !== 'ready') state.status = 'connecting';
           }
+
           if (connection === 'close') {
+            if (state.stopped || state.yielded || !isOwner()) {
+              state.sock = null;
+              state.me = null;
+              state.starting = null;
+              return;
+            }
+
             const code = lastDisconnect?.error?.output?.statusCode;
-            const loggedOut = code === DisconnectReason.loggedOut;
-            state.status = loggedOut ? 'logged_out' : 'error';
-            state.lastError = loggedOut
-              ? 'Sessao encerrada. Escaneie o QR de novo.'
-              : String(lastDisconnect?.error?.message || 'conexao fechada');
+            const rawMsg = String(lastDisconnect?.error?.message || 'conexao fechada');
+            const loggedOut = code === DisconnectReason.loggedOut || code === 401;
+            const isConflict =
+              code === DisconnectReason.connectionReplaced ||
+              code === 440 ||
+              /conflict|replaced/i.test(rawMsg);
+
             state.sock = null;
             state.me = null;
-            if (!loggedOut) {
-              setTimeout(() => {
-                state.starting = null;
-                start().catch(() => {});
-              }, 2500);
+
+            if (loggedOut) {
+              // Limpa credenciais expiradas e gera novo QR automaticamente
+              state.status = 'starting';
+              state.qrDataUrl = null;
+              state.conflictCount = 0;
+              state.lastError = 'Sessao expirada. Gerando novo QR...';
+              clearAuthFiles();
+              scheduleReconnect(1500);
+            } else if (isConflict) {
+              state.conflictCount += 1;
+              const backoffMs = Math.min(45000, 10000 + state.conflictCount * 8000);
+              state.status = 'error';
+              state.lastError = `Conflito de sessao (aguardando ${Math.round(backoffMs / 1000)}s para reconectar)`;
+              scheduleReconnect(backoffMs);
             } else {
-              state.starting = null;
+              state.status = 'error';
+              state.lastError = rawMsg;
+              scheduleReconnect(3500);
             }
           }
         });
@@ -80,18 +228,25 @@ export function createWhatsAppChannel({ authDir }) {
         state.status = 'error';
         state.lastError = err.message || String(err);
         state.starting = null;
+        if (!state.stopped && !state.yielded) {
+          scheduleReconnect(5000);
+        }
         throw err;
       }
     })();
+
     return state.starting;
   }
 
   async function ensureStarted() {
-    if (!state.sock && state.status !== 'starting') {
+    if (state.stopped || state.yielded) return;
+    if (!state.sock && !state.reconnectTimer && state.status !== 'starting') {
       state.starting = null;
       await start();
     } else if (state.starting) {
-      await state.starting;
+      try {
+        await state.starting;
+      } catch {}
     }
   }
 
@@ -111,14 +266,12 @@ export function createWhatsAppChannel({ authDir }) {
     const digits = String(phoneDigits || '').replace(/\D/g, '');
     if (!digits) throw new Error('telefone vazio');
 
-    // 1) consulta oficial no WhatsApp (resolve LID / jid certo)
     try {
       const checked = await sock.onWhatsApp(digits);
       const hit = Array.isArray(checked) ? checked.find((c) => c?.exists && c?.jid) : null;
       if (hit?.jid) return hit.jid;
-    } catch { }
+    } catch {}
 
-    // 2) fallback classico
     return `${digits}@s.whatsapp.net`;
   }
 
@@ -128,9 +281,10 @@ export function createWhatsAppChannel({ authDir }) {
       return {
         ok: false,
         status: 503,
-        response: state.status === 'qr'
-          ? 'WhatsApp aguardando QR. Escaneie no painel.'
-          : `WhatsApp nao pronto (${state.status}): ${state.lastError || ''}`.trim(),
+        response:
+          state.status === 'qr'
+            ? 'WhatsApp aguardando QR. Escaneie no painel.'
+            : `WhatsApp nao pronto (${state.status}): ${state.lastError || ''}`.trim(),
         provider: 'whatsapp',
       };
     }
@@ -140,7 +294,6 @@ export function createWhatsAppChannel({ authDir }) {
       const meNorm = state.me?.id ? jidNormalizedUser(state.me.id) : '';
       const toNorm = jidNormalizedUser(jid);
 
-      // aviso: enviar so para o proprio numero conectado costuma falhar / nao faz sentido no teste
       if (meNorm && toNorm && meNorm === toNorm) {
         return {
           ok: false,
@@ -160,7 +313,6 @@ export function createWhatsAppChannel({ authDir }) {
       };
     } catch (err) {
       const msg = err?.message || String(err);
-      // segunda tentativa com jid puro se LID quebrar
       if (/LID mapping|lid/i.test(msg)) {
         try {
           const digits = String(phoneDigits || '').replace(/\D/g, '');
@@ -191,21 +343,33 @@ export function createWhatsAppChannel({ authDir }) {
   }
 
   async function logout() {
-    try {
-      if (state.sock) await state.sock.logout();
-    } catch { }
+    clearReconnectTimer();
+    const sock = state.sock;
     state.sock = null;
-    state.status = 'logged_out';
+    try {
+      if (sock) await sock.logout();
+    } catch {}
+    try {
+      if (sock) sock.end();
+    } catch {}
+    state.status = 'starting';
     state.qrDataUrl = null;
     state.me = null;
+    state.lastError = '';
+    state.conflictCount = 0;
     state.starting = null;
-    try {
-      for (const f of fs.readdirSync(authDir)) {
-        fs.rmSync(path.join(authDir, f), { force: true, recursive: true });
-      }
-    } catch { }
+    state.yielded = false;
+    claimOwnership();
+    clearAuthFiles();
     await start();
   }
 
-  return { start, ensureStarted, getStatus, sendText, logout };
+  function shutdown() {
+    state.stopped = true;
+    clearInterval(ownerWatcher);
+    clearReconnectTimer();
+    closeSocketQuietly();
+  }
+
+  return { start, ensureStarted, getStatus, sendText, logout, shutdown };
 }
