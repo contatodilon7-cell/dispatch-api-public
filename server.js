@@ -1834,7 +1834,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.3.3',
+    version: '3.3.4',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -4068,7 +4068,7 @@ const financeInterval = setInterval(() => {
 if (typeof financeInterval.unref === 'function') financeInterval.unref();
 
 // ---- Split 50/50 & Audit Reconciliation API Endpoints ----
-app.get('/v1/split/summary', requireAuth, (req, res) => {
+app.get('/v1/split/summary', requireAuth, requireAdmin, (req, res) => {
   const wsId = req.ctx.workspace.id;
   const days = [0, 1, 7, 15, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
   const summary = store.getSplitSummary(wsId, { days, phoneMatchKeysFn: phoneMatchKeys });
@@ -4085,7 +4085,7 @@ app.get('/v1/split/summary', requireAuth, (req, res) => {
   });
 });
 
-app.post('/v1/split/config', requireAuth, (req, res) => {
+app.post('/v1/split/config', requireAuth, requireAdmin, (req, res) => {
   if (req.ctx.user.role !== 'admin') {
     return res.status(403).json({ ok: false, error: 'Apenas o Admin pode alterar regras de comissão, taxas ou travas de auditoria.' });
   }
@@ -4103,7 +4103,7 @@ app.post('/v1/split/config', requireAuth, (req, res) => {
   }
 });
 
-app.post('/v1/split/share/rotate', requireAuth, (req, res) => {
+app.post('/v1/split/share/rotate', requireAuth, requireAdmin, (req, res) => {
   if (req.ctx.user.role !== 'admin') {
     return res.status(403).json({ ok: false, error: 'Apenas o Admin pode girar o link de extrato.' });
   }
@@ -4117,7 +4117,7 @@ app.post('/v1/split/share/rotate', requireAuth, (req, res) => {
   });
 });
 
-app.post('/v1/split/reconcile/noctra', requireAuth, async (req, res) => {
+app.post('/v1/split/reconcile/noctra', requireAuth, requireAdmin, async (req, res) => {
   const wsId = req.ctx.workspace.id;
   const days = [0, 1, 7, 30, 90].includes(Number(req.body?.days)) ? Number(req.body.days) : 30;
   const projectId = String(req.body?.projectId || '').trim();
@@ -4131,7 +4131,7 @@ app.post('/v1/split/reconcile/noctra', requireAuth, async (req, res) => {
   return res.json({ ok: true, ...result, claimCheck: divRes });
 });
 
-app.post('/v1/split/links', requireAuth, (req, res) => {
+app.post('/v1/split/links', requireAuth, requireAdmin, (req, res) => {
   try {
     const ws = req.ctx.workspace;
     const targetUrl = String(req.body?.targetUrl || '').trim();
@@ -4153,7 +4153,7 @@ app.post('/v1/split/links', requireAuth, (req, res) => {
   }
 });
 
-app.post('/v1/split/manual', requireAuth, (req, res) => {
+app.post('/v1/split/manual', requireAuth, requireAdmin, (req, res) => {
   if (req.ctx.user.role !== 'admin') {
     return res.status(403).json({ ok: false, error: 'Apenas o Admin pode lançar ou ajustar registros financeiros.' });
   }
@@ -4199,7 +4199,7 @@ app.post('/v1/split/manual', requireAuth, (req, res) => {
   }
 });
 
-app.patch('/v1/split/ledger/:id', requireAuth, (req, res) => {
+app.patch('/v1/split/ledger/:id', requireAuth, requireAdmin, (req, res) => {
   if (req.ctx.user.role !== 'admin') {
     return res.status(403).json({ ok: false, error: 'Apenas o Admin pode alterar o status de vendas no livro-razão.' });
   }
@@ -4215,7 +4215,7 @@ app.patch('/v1/split/ledger/:id', requireAuth, (req, res) => {
   }
 });
 
-app.post('/v1/split/claims/check-now', requireAuth, async (req, res) => {
+app.post('/v1/split/claims/check-now', requireAuth, requireAdmin, async (req, res) => {
   const result = await evaluatePaymentClaimDivergences({
     workspaceId: req.ctx.workspace.id,
     forceImmediate: Boolean(req.body?.forceImmediate),
@@ -4223,7 +4223,7 @@ app.post('/v1/split/claims/check-now', requireAuth, async (req, res) => {
   return res.json({ ok: true, ...result });
 });
 
-app.post('/v1/split/claims/:id/resolve', requireAuth, (req, res) => {
+app.post('/v1/split/claims/:id/resolve', requireAuth, requireAdmin, (req, res) => {
   if (req.ctx.user.role !== 'admin') {
     return res.status(403).json({ ok: false, error: 'Apenas o Admin pode resolver alertas de divergência.' });
   }
@@ -4271,7 +4271,7 @@ app.post('/v1/split/claims/:id/resolve', requireAuth, (req, res) => {
   return res.json({ ok: true, claim: updated });
 });
 
-app.post('/v1/split/settlements', requireAuth, (req, res) => {
+app.post('/v1/split/settlements', requireAuth, requireAdmin, (req, res) => {
   if (req.ctx.user.role !== 'admin') {
     return res.status(403).json({ ok: false, error: 'Apenas o Admin pode fechar e liquidar repasses.' });
   }
@@ -4288,7 +4288,7 @@ app.post('/v1/split/settlements', requireAuth, (req, res) => {
   }
 });
 
-app.get('/v1/split/export', requireAuth, (req, res) => {
+app.get('/v1/split/export', requireAuth, requireAdmin, (req, res) => {
   const wsId = req.ctx.workspace.id;
   const days = [0, 1, 7, 15, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
   const summary = store.getSplitSummary(wsId, { days, phoneMatchKeysFn: phoneMatchKeys });

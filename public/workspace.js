@@ -78,6 +78,8 @@
     document.body.classList.remove('auth-loading');
     document.body.classList.add('auth-locked');
     if ($('btnAccountMenu')) $('btnAccountMenu').style.display = 'none';
+    if ($('tab-acerto')) $('tab-acerto').classList.add('is-hidden');
+    if ($('view-acerto')) $('view-acerto').classList.add('is-admin-hidden');
     if ($('tab-contas')) $('tab-contas').classList.add('is-hidden');
     if ($('view-contas')) $('view-contas').classList.add('is-admin-hidden');
     if ($('tab-seguranca')) $('tab-seguranca').classList.add('is-hidden');
@@ -126,6 +128,9 @@
       $('userRoleTag').className = 'user-role-tag' + (isAdmin && !meData.impersonating?.active ? '' : ' is-client');
     }
 
+    if ($('tab-acerto')) $('tab-acerto').classList.toggle('is-hidden', !isAdmin);
+    if ($('view-acerto')) $('view-acerto').classList.toggle('is-admin-hidden', !isAdmin);
+    if (!isAdmin && $('view-acerto')?.classList.contains('active')) core()?.switchTab?.('disparo');
     if ($('tab-contas')) $('tab-contas').classList.toggle('is-hidden', !isAdmin);
     if ($('view-contas')) $('view-contas').classList.toggle('is-admin-hidden', !isAdmin);
     if ($('tab-seguranca')) $('tab-seguranca').classList.toggle('is-hidden', !isAdmin);
@@ -136,7 +141,7 @@
     await core()?.refreshAll();
     await Promise.all([
       loadOverview(),
-      loadSplitSummary(),
+      isAdmin ? loadSplitSummary() : Promise.resolve(),
       window.DispatchVoice?.loadAll?.() || Promise.resolve(),
       loadReplies(),
       loadAuditLogs(),
@@ -2313,6 +2318,7 @@
   }
 
   async function loadSplitSummary() {
+    if (authState.user?.role !== 'admin') return;
     const { res, data } = await apiFetch(`/v1/split/summary?days=${splitDays}`);
     if (res.ok && data.ok) renderSplitSummary(data);
   }
