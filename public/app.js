@@ -1071,8 +1071,8 @@
           : `&gt; nenhum item em ${checkerFilter.toUpperCase()}_`;
       const emptySub =
         checkerFilter === 'all'
-          ? 'Envios diretos e fila aparecem aqui ao vivo com status OK, FAIL e PROC.'
-          : 'Clique em ALL acima para ver o fluxo completo.';
+          ? 'envios diretos e fila aparecem aqui ao vivo'
+          : 'toque em ALL acima para ver todos';
       checkerList.innerHTML = `<div class="chk-empty"><div class="chk-empty-line">${emptyMsg}</div><div class="chk-empty-sub">${emptySub}</div></div>`;
       return;
     }
