@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=11" />
-  <link rel="stylesheet" href="/hybrid.css?v=11" />
+  <link rel="stylesheet" href="/hybrid.css?v=12" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -517,6 +517,9 @@
         <button class="tab-btn" role="tab" id="tab-visao" aria-controls="view-visao" aria-selected="false" data-tab="visao" type="button">
           <span>Visão</span>
         </button>
+        <button class="tab-btn" role="tab" id="tab-acerto" aria-controls="view-acerto" aria-selected="false" data-tab="acerto" type="button">
+          <span>Acerto</span> <span class="tab-count is-alert" id="tabSplitCount" style="display:none">0</span>
+        </button>
         <button class="tab-btn" role="tab" id="tab-disparo" aria-controls="view-disparo" aria-selected="true" data-tab="disparo" type="button">
           <span class="tab-ico" data-sym="disparo" aria-hidden="true"></span>
           <span>Disparo</span>
@@ -632,6 +635,296 @@
             <summary>Auditoria de ações recentes (<span id="ovAuditCount">0</span>)</summary>
             <div id="ovAuditList" class="item-list" style="margin-top:8px"></div>
           </details>
+        </div>
+
+        <!-- VIEW: ACERTO 50/50 · SPLIT, RECONCILIAÇÃO NOCTRA & RATOEIRA FINANCEIRA -->
+        <div id="view-acerto" class="view" role="tabpanel" aria-labelledby="tab-acerto">
+          <div class="section-head">
+            <div class="section-title-wrap">
+              <h2>Acerto &amp; Split 50/50</h2>
+              <span id="splitRuleBadge" class="sec-shield-pill ok">50% / 50%</span>
+            </div>
+            <div class="occ-label-actions">
+              <div class="seg-group" role="group" aria-label="Período do acerto">
+                <button class="seg-btn" type="button" data-sp-days="7" aria-pressed="false">7d</button>
+                <button class="seg-btn" type="button" data-sp-days="30" aria-pressed="true">30d</button>
+                <button class="seg-btn" type="button" data-sp-days="90" aria-pressed="false">90d</button>
+                <button class="seg-btn" type="button" data-sp-days="0" aria-pressed="false">Tudo</button>
+              </div>
+              <button id="btnReloadSplit" class="link-btn" type="button">Atualizar</button>
+            </div>
+          </div>
+
+          <div class="sec-kpi-grid">
+            <div class="sec-kpi is-ok">
+              <span>Líquido Recuperado</span>
+              <strong id="spKpiNet">R$ 0,00</strong>
+              <small id="spKpiGrossMeta" class="kpi-sub">Bruto R$ 0 · 0 vendas</small>
+            </div>
+            <div class="sec-kpi is-ok">
+              <span id="spKpiOpLabel">Sua Parte (50%)</span>
+              <strong id="spKpiOpShare">R$ 0,00</strong>
+              <small id="spKpiPartMeta" class="kpi-sub">Parceiro: R$ 0,00</small>
+            </div>
+            <div class="sec-kpi is-warn">
+              <span>A Receber Agora</span>
+              <strong id="spKpiPending">R$ 0,00</strong>
+              <small id="spKpiSettledMeta" class="kpi-sub">Já repassado: R$ 0,00</small>
+            </div>
+            <div class="sec-kpi is-danger">
+              <span>Divergências / Cliques</span>
+              <strong id="spKpiDiv">0</strong>
+              <small id="spKpiClicksMeta" class="kpi-sub">0 cliques · 0 abertos</small>
+            </div>
+          </div>
+
+          <div id="spAlertBanner" class="sec-unread-bar" style="display:none">
+            <span id="spAlertText">0 divergência(s) de pagamento sem confirmação da gateway</span>
+            <button id="btnSpJumpTrap" class="btn btn-danger btn-sm" type="button">Ver ratoeira</button>
+          </div>
+
+          <div id="spSilenceBanner" class="split-warn-bar" style="display:none">
+            <span id="spSilenceText">Sentinela de silêncio acionada.</span>
+            <button id="btnSpSyncFromSilence" class="btn btn-secondary btn-sm" type="button">Consultar Noctra</button>
+          </div>
+
+          <div class="sec-subtabs" role="tablist" aria-label="Módulos de acerto 50/50">
+            <button class="sec-subtab" type="button" role="tab" data-sp-sub="paid" aria-selected="true">Pagos &amp; Caixa <span id="spPaidPill" class="mini-tag ok">0</span></button>
+            <button class="sec-subtab" type="button" role="tab" data-sp-sub="unpaid" aria-selected="false">Não Pagos <span id="spUnpaidPill" class="mini-tag warn">0</span></button>
+            <button class="sec-subtab" type="button" role="tab" data-sp-sub="trap" aria-selected="false">Ratoeira &amp; Cliques <span id="spTrapPill" class="mini-tag err">0</span></button>
+            <button class="sec-subtab" type="button" role="tab" data-sp-sub="rules" aria-selected="false">Regras &amp; Repasses</button>
+          </div>
+
+          <!-- SPLIT SUB 1: PAID & LEDGER -->
+          <div id="spPanePaid">
+            <div class="panel-box" style="margin-bottom:10px">
+              <div class="btn-row" style="justify-content:space-between;flex-wrap:wrap;gap:6px">
+                <div class="btn-row" style="gap:6px">
+                  <button id="btnSpSyncNoctra" class="btn btn-primary btn-sm" type="button">Sincronizar Noctra</button>
+                  <button id="btnSpOpenSettle" class="btn btn-secondary btn-sm" type="button">Fechar Repasse</button>
+                  <button id="btnSpCopyShare" class="btn btn-secondary btn-sm" type="button">Extrato p/ Sócio</button>
+                </div>
+                <div class="occ-label-actions">
+                  <button id="btnSpToggleManual" class="link-btn is-accent" type="button">+ Lançar manual</button>
+                  <button id="btnSpExportCsv" class="link-btn" type="button">CSV</button>
+                </div>
+              </div>
+              <div id="spSyncStatus" class="helper" style="margin:6px 0 0">Reconciliação automática: cruza vendas confirmadas do Noctra/gateways com disparos e cliques na janela.</div>
+
+              <div id="spManualBox" class="split-inline-form" style="display:none;margin-top:10px">
+                <div class="grid-3">
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="spManPhone">Telefone do cliente</label>
+                    <input id="spManPhone" class="mono" type="tel" placeholder="5511999991111" />
+                  </div>
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="spManName">Nome</label>
+                    <input id="spManName" type="text" placeholder="Lucas" />
+                  </div>
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="spManAmount">Valor pago</label>
+                    <input id="spManAmount" class="mono" type="text" placeholder="197.00" />
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="spManOffer">Oferta / Produto</label>
+                    <input id="spManOffer" type="text" placeholder="Ex.: Ayudar / Pix" />
+                  </div>
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="spManRef">Ref / Pedido (opcional)</label>
+                    <input id="spManRef" class="mono" type="text" placeholder="ORD-123" />
+                  </div>
+                </div>
+                <div class="btn-row">
+                  <button id="btnSpSaveManual" class="btn btn-primary btn-sm" type="button">Confirmar no Livro-Razão</button>
+                  <button id="btnSpCancelManual" class="btn btn-secondary btn-sm" type="button">Cancelar</button>
+                  <span id="spManualStatus" class="inline-status"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="sec-filter-row" style="margin-bottom:8px">
+              <div class="seg-group" role="group" aria-label="Filtrar livro-razão">
+                <button class="seg-btn" type="button" data-sp-filter="attributed" aria-pressed="true">Recuperados</button>
+                <button class="seg-btn" type="button" data-sp-filter="all" aria-pressed="false">Todos</button>
+                <button class="seg-btn" type="button" data-sp-filter="refunded" aria-pressed="false">Estornos</button>
+                <button class="seg-btn" type="button" data-sp-filter="settled" aria-pressed="false">Fechados</button>
+              </div>
+              <input id="spSearchInput" type="search" placeholder="Filtrar telefone, cliente ou ref..." aria-label="Filtrar vendas" />
+            </div>
+
+            <div id="spPaidList" class="item-list">
+              <div class="stage-feed-empty">Nenhuma venda confirmada no livro-razão neste período ainda.</div>
+            </div>
+          </div>
+
+          <!-- SPLIT SUB 2: OPEN / UNPAID RECOVERIES -->
+          <div id="spPaneUnpaid" style="display:none">
+            <div class="panel-box" style="margin-bottom:10px">
+              <div class="panel-box-head">
+                <strong>Leads disparados que ainda NÃO pagaram</strong>
+                <button id="btnSpUnpaidToQueue" class="btn btn-secondary btn-sm" type="button">Jogar na Fila (re-disparo)</button>
+              </div>
+              <p class="helper" style="margin:0">Mostra todos os leads abordados no período que ainda não tiveram pagamento confirmado na gateway/Noctra — destacando quem clicou no seu link ou respondeu no WhatsApp.</p>
+            </div>
+            <div id="spUnpaidList" class="item-list">
+              <div class="stage-feed-empty">Nenhum lead em aberto neste período.</div>
+            </div>
+          </div>
+
+          <!-- SPLIT SUB 3: FINANCIAL HONEYPOT (PAYMENT CLAIMS) & TRACKED LINKS -->
+          <div id="spPaneTrap" style="display:none">
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Ratoeira Financeira · Comprovantes &amp; Divergências</strong>
+                <button id="btnSpCheckClaims" class="btn btn-secondary btn-sm" type="button">Auditar pendências agora</button>
+              </div>
+              <p class="helper" style="margin-top:0">Quando um lead responde no seu WhatsApp dizendo <em>"paguei / fiz o pix / comprovante"</em> ou envia foto/PDF, o Dispatch espera a janela configurada e cruza com Noctra/gateway. Se não cair pago → acende <strong>ALERTA VERMELHO</strong>.</p>
+              <div class="wh-sim-row" style="margin-bottom:10px">
+                <input id="spSimClaimPhone" class="mono" type="tel" value="5511988880001" placeholder="Telefone" />
+                <input id="spSimClaimText" type="text" value="Já paguei o Pix, segue o comprovante!" placeholder="Mensagem do lead" />
+                <select id="spSimClaimMedia" style="max-width:118px">
+                  <option value="image">Foto/Print</option>
+                  <option value="document">PDF</option>
+                  <option value="">Só texto</option>
+                </select>
+                <button id="btnSpSimClaim" class="btn btn-danger btn-sm" type="button">Testar ratoeira</button>
+              </div>
+              <div id="spDivergenceList" class="item-list">
+                <div class="stage-feed-empty">Nenhuma divergência detectada. Tudo batendo limpo com a gateway.</div>
+              </div>
+            </div>
+
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Gerador de Link Rastreado (<code class="inline-code">/r/codigo</code>)</strong>
+                <span class="field-meta">prova de clique · IP + horário</span>
+              </div>
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spLinkUrl">URL de destino (checkout / Pix)</label>
+                  <input id="spLinkUrl" class="mono" type="url" placeholder="https://checkout-parceiro.com/pagar/123" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spLinkPhone">Telefone do lead (opcional)</label>
+                  <input id="spLinkPhone" class="mono" type="tel" placeholder="5511999991111" />
+                </div>
+              </div>
+              <div class="btn-row">
+                <button id="btnSpCreateLink" class="btn btn-primary btn-sm" type="button">Gerar link rastreado</button>
+                <span id="spLinkStatus" class="inline-status"></span>
+              </div>
+              <div id="spLinksList" class="item-list" style="margin-top:10px">
+                <div class="stage-feed-empty">Nenhum link rastreado gerado ainda. Quando "Auto-rastrear links" estiver ligado, toda URL enviada na recuperação vira <code class="inline-code">/r/codigo</code> sozinha.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SPLIT SUB 4: RULES, SHARE STATEMENT & SETTLEMENTS -->
+          <div id="spPaneRules" style="display:none">
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Extrato Somente-Leitura para o Sócio</strong>
+                <span class="mini-tag ok">IMUTÁVEL</span>
+              </div>
+              <p class="helper" style="margin-top:0">Compartilhe este link com seu parceiro para ambos verem os mesmos números (bruto, taxas, estornos, 50/50 e fechamentos) — ele não consegue editar nem apagar nada.</p>
+              <div class="wh-url-box">
+                <code id="spShareUrlDisplay" class="wh-url-code">Carregando...</code>
+                <button id="btnSpCopyShare2" class="btn btn-primary btn-sm" type="button">Copiar</button>
+                <a id="btnSpOpenShare" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener">Abrir</a>
+                <button id="btnSpRotateShare" class="btn btn-secondary btn-sm" type="button" title="Gerar novo link secreto">Girar</button>
+              </div>
+            </div>
+
+            <div id="spRulesAdminBox" class="panel-box">
+              <div class="panel-box-head"><strong>Regras do Acordo &amp; Auditoria (somente Admin altera)</strong></div>
+              <div class="grid-3">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spCfgPartner">Nome do Parceiro</label>
+                  <input id="spCfgPartner" type="text" value="Parceiro" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spCfgOpPct">Sua % (Operação)</label>
+                  <input id="spCfgOpPct" class="mono" type="number" min="0" max="100" step="0.5" value="50" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spCfgCurrency">Moeda</label>
+                  <select id="spCfgCurrency">
+                    <option value="BRL" selected>BRL (R$)</option>
+                    <option value="MXN">MXN ($)</option>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="grid-3">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spCfgFeePct">Taxa Gateway (%)</label>
+                  <input id="spCfgFeePct" class="mono" type="number" min="0" max="80" step="0.01" value="0" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spCfgFeeFixed">Taxa Fixa / venda</label>
+                  <input id="spCfgFeeFixed" class="mono" type="number" min="0" max="500" step="0.01" value="0" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spCfgAttrHours">Janela atribuição (h)</label>
+                  <input id="spCfgAttrHours" class="mono" type="number" min="1" max="720" value="72" />
+                </div>
+              </div>
+              <div class="grid-3">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spCfgDivMin">Alerta comprovante (min)</label>
+                  <input id="spCfgDivMin" class="mono" type="number" min="1" max="1440" value="30" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spCfgSilClicks">Sentinela silêncio (cliques)</label>
+                  <input id="spCfgSilClicks" class="mono" type="number" min="3" max="500" value="15" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="spCfgSilHours">Janela silêncio (h)</label>
+                  <input id="spCfgSilHours" class="mono" type="number" min="1" max="168" value="12" />
+                </div>
+              </div>
+
+              <div class="sec-rule-row">
+                <label class="toggle-wrap" for="spCfgAutoTrack">
+                  <input id="spCfgAutoTrack" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Auto-rastrear links (<code class="inline-code">/r/codigo</code>) nas mensagens de recuperação</span>
+                </label>
+              </div>
+              <div class="sec-rule-row">
+                <label class="toggle-wrap" for="spCfgAutoNoctra">
+                  <input id="spCfgAutoNoctra" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Auto-reconciliar pagos no Noctra a cada 5 min</span>
+                </label>
+              </div>
+              <div class="sec-rule-row">
+                <label class="toggle-wrap" for="spCfgShareEn">
+                  <input id="spCfgShareEn" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Link de extrato somente-leitura ativo (trava anti-apagamento ligada)</span>
+                </label>
+              </div>
+
+              <div class="btn-row" style="margin-top:10px">
+                <button id="btnSpSaveCfg" class="btn btn-primary btn-sm" type="button">Salvar regras 50/50</button>
+                <span id="spCfgStatus" class="inline-status"></span>
+              </div>
+            </div>
+
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Fechamentos &amp; Repasses Liquidados</strong>
+                <button id="btnSpCreateSettle2" class="btn btn-secondary btn-sm" type="button">+ Registrar fechamento</button>
+              </div>
+              <div id="spSettlementsList" class="item-list">
+                <div class="stage-feed-empty">Nenhum fechamento liquidado ainda. Quando acertar a semana com o parceiro, clique em "Fechar Repasse" para selar as vendas pagas.</div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- VIEW: DISPARO -->
@@ -1202,7 +1495,8 @@
                 <option value="kiwify_pix">Kiwify · Pix Pendente</option>
                 <option value="shopify_cart">Shopify · Carrinho Abandonado</option>
                 <option value="hotmart_expired">Hotmart · Pagamento Expirado</option>
-                <option value="kiwify_paid">Kiwify · Pago (cancela pendente)</option>
+                <option value="kiwify_paid">Kiwify · Pago (cancela pendente + credita 50/50)</option>
+                <option value="kiwify_refund">Kiwify · Estorno / Reembolso (desconta do caixa)</option>
               </select>
               <input id="whSimPhone" class="mono" type="tel" value="5511999991111" placeholder="Telefone teste" />
               <button id="btnSimWebhook" class="btn btn-secondary btn-sm" type="button">Testar agora</button>
@@ -2022,6 +2316,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=16" defer></script>
-  <script src="/workspace.js?v=3" defer></script>
+  <script src="/workspace.js?v=4" defer></script>
 </body>
 </html>

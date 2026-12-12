@@ -2177,3 +2177,47 @@ input[type="datetime-local"]:focus {
 }
 .chip-meter-fill.warn { background: var(--gold); }
 .chip-meter-fill.err { background: var(--err); }
+
+/* ===== v3.1 Split 50/50 & Financial Honeypot ===== */
+.split-warn-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border: 1px solid rgba(245, 200, 20, 0.45);
+  border-left: 3px solid var(--gold);
+  border-radius: var(--radius-sm);
+  background: rgba(245, 200, 20, 0.1);
+  color: var(--gold);
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+.split-inline-form {
+  padding: 10px;
+  border: 1px solid rgba(var(--accent-rgb), 0.28);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.36);
+}
+.split-money-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  color: var(--ink-2);
+}
+.split-money-strip strong { color: var(--ink); }
+.split-money-strip .is-op { color: var(--ok); font-weight: 700; }
+.split-proof-line {
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  color: var(--ink-3);
+}
+.item-row.is-warn-card {
+  border-color: rgba(245, 200, 20, 0.34);
+  background: rgba(245, 200, 20, 0.05);
+}

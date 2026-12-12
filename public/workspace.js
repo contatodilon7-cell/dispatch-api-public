@@ -14,6 +14,9 @@
   let secOverviewCache = null;
   let secPollTimer = null;
   let overviewDays = 7;
+  let splitDays = 30;
+  let splitFilter = 'attributed';
+  let splitCache = null;
 
   const PLATFORM_GUIDES = {
     kiwify: 'Na <strong>Kiwify</strong>: Apps → Webhooks → Criar Webhook → cole a URL acima e marque <code>pix_created</code>, <code>billet_created</code>, <code>cart_abandoned</code>, <code>order_approved</code> e <code>order_rejected</code>.',
@@ -132,6 +135,7 @@
     await core()?.refreshAll();
     await Promise.all([
       loadOverview(),
+      loadSplitSummary(),
       loadReplies(),
       loadAuditLogs(),
       loadBases(),
@@ -1184,7 +1188,7 @@
     if (res.ok && data.ok) {
       const canc = data.canceledPreviousRecoveries ? ` (${data.canceledPreviousRecoveries} recuperação pendente cancelada!)` : '';
       toast(`Evento simulado: ${data.event?.source} → ${data.event?.occasion}${canc}`, 'ok');
-      await loadWebhookEvents();
+      await Promise.all([loadWebhookEvents(), loadSplitSummary(), loadOverview()]);
     } else {
       toast(data.error || 'Erro ao simular evento.', 'err');
     }
@@ -1957,6 +1961,582 @@
       await loadSecurityOverviewAndEvents(true);
     } else {
       setSt($('secCfgStatus'), data.error || 'Erro no teste.', 'err');
+    }
+  });
+
+  // ===== ACERTO & SPLIT 50/50 · RECONCILIAÇÃO NOCTRA & RATOEIRA FINANCEIRA =====
+  function fmtMoneyCur(val, cur = 'BRL') {
+    const c = String(cur || splitCache?.config?.currency || 'BRL').toUpperCase();
+    const loc = c === 'MXN' ? 'es-MX' : c === 'USD' ? 'en-US' : 'pt-BR';
+    try {
+      return new Intl.NumberFormat(loc, { style: 'currency', currency: c }).format(Number(val || 0));
+    } catch {
+      return `${c} ${Number(val || 0).toFixed(2)}`;
+    }
+  }
+
+  function switchSplitSub(sub) {
+    document.querySelectorAll('[data-sp-sub]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.spSub === sub)));
+    if ($('spPanePaid')) $('spPanePaid').style.display = sub === 'paid' ? '' : 'none';
+    if ($('spPaneUnpaid')) $('spPaneUnpaid').style.display = sub === 'unpaid' ? '' : 'none';
+    if ($('spPaneTrap')) $('spPaneTrap').style.display = sub === 'trap' ? '' : 'none';
+    if ($('spPaneRules')) $('spPaneRules').style.display = sub === 'rules' ? '' : 'none';
+  }
+
+  function renderSplitPaidList() {
+    const box = $('spPaidList');
+    if (!box || !splitCache) return;
+    const isAdmin = Boolean(splitCache.isAdmin);
+    const q = ($('spSearchInput')?.value || '').trim().toLowerCase();
+    const cur = splitCache.config?.currency || 'BRL';
+
+    let items = (splitCache.paidItems || []).slice();
+    if (splitFilter === 'attributed') items = items.filter((i) => i.attributed && i.status !== 'refunded');
+    else if (splitFilter === 'refunded') items = items.filter((i) => i.status === 'refunded');
+    else if (splitFilter === 'settled') items = items.filter((i) => i.status === 'settled');
+
+    if (q) {
+      items = items.filter((i) =>
+        `${i.phone} ${i.customerName} ${i.offerName} ${i.orderRef} ${i.source} ${i.proofNote}`.toLowerCase().includes(q)
+      );
+    }
+
+    if (!items.length) {
+      box.innerHTML = '<div class="stage-feed-empty">Nenhuma venda neste filtro ainda. Use "Sincronizar Noctra", conecte seu webhook de checkout ou clique em "+ Lançar manual".</div>';
+      return;
+    }
+
+    const stTag = (st, attr) => {
+      if (st === 'refunded') return '<span class="mini-tag err">ESTORNADO</span>';
+      if (st === 'settled') return '<span class="mini-tag ok">FECHADO</span>';
+      if (st === 'disputed') return '<span class="mini-tag warn">DISPUTA</span>';
+      return attr ? '<span class="mini-tag ok">PAGO · ABERTO</span>' : '<span class="mini-tag">ORGÂNICO</span>';
+    };
+
+    box.innerHTML = items.map((it) => {
+      const c = it.currency || cur;
+      const canAct = isAdmin && it.status !== 'settled';
+      return `
+        <div class="item-row${it.status === 'refunded' ? ' is-danger' : it.status === 'disputed' ? ' is-warn-card' : ''}">
+          <div class="item-row-main">
+            <div class="item-row-title">
+              <span>${esc(it.customerName || 'Cliente')}</span>
+              <span class="mono" style="font-size:0.73rem;color:var(--ink-2)">+${esc(it.phone)}</span>
+              <span class="mini-tag">${esc(String(it.source || '').toUpperCase())}</span>
+              ${it.offerName ? `<span class="mini-tag">${esc(it.offerName)}</span>` : ''}
+              ${stTag(it.status, it.attributed)}
+            </div>
+            <div class="split-money-strip">
+              <span>Bruto <strong>${esc(fmtMoneyCur(it.grossAmount, c))}</strong></span>
+              ${it.feeAmount > 0 ? `<span>Taxa ${esc(fmtMoneyCur(it.feeAmount, c))}</span>` : ''}
+              <span>Líq. <strong>${esc(fmtMoneyCur(it.netAmount, c))}</strong></span>
+              <span class="is-op">Você (${it.operatorPct}%): ${esc(fmtMoneyCur(it.operatorShare, c))}</span>
+              <span>Parceiro: ${esc(fmtMoneyCur(it.partnerShare, c))}</span>
+            </div>
+            <div class="split-proof-line">
+              ${esc(fmtT(it.paidAt))}${it.orderRef ? ' · Ref ' + esc(it.orderRef) : ''} · ${esc(it.proofNote || 'Confirmado')}
+            </div>
+          </div>
+          ${canAct ? `
+          <div class="item-row-actions">
+            ${it.status !== 'refunded' ? `<button class="btn btn-danger btn-sm" type="button" data-sp-status="${esc(it.id)}" data-sp-next="refunded">Estornar</button>` : `<button class="btn btn-secondary btn-sm" type="button" data-sp-status="${esc(it.id)}" data-sp-next="confirmed">Restaurar</button>`}
+          </div>` : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderSplitSummary(data) {
+    splitCache = data;
+    const cfg = data.config || {};
+    const t = data.totals || {};
+    const cur = cfg.currency || 'BRL';
+
+    if ($('splitRuleBadge')) $('splitRuleBadge').textContent = `${cfg.operatorPct ?? 50}% / ${cfg.partnerPct ?? 50}% · ${cur}`;
+    if ($('spKpiNet')) $('spKpiNet').textContent = fmtMoneyCur(t.netConfirmed || 0, cur);
+    if ($('spKpiGrossMeta')) $('spKpiGrossMeta').textContent = `Bruto ${fmtMoneyCur(t.grossConfirmed || 0, cur)} · ${t.confirmedCount || 0} venda(s)${t.refundedCount ? ' · ' + t.refundedCount + ' est.' : ''}`;
+    if ($('spKpiOpLabel')) $('spKpiOpLabel').textContent = `Sua Parte (${cfg.operatorPct ?? 50}%)`;
+    if ($('spKpiOpShare')) $('spKpiOpShare').textContent = fmtMoneyCur(t.operatorConfirmed || 0, cur);
+    if ($('spKpiPartMeta')) $('spKpiPartMeta').textContent = `${cfg.partnerName || 'Parceiro'}: ${fmtMoneyCur(t.partnerConfirmed || 0, cur)}`;
+    if ($('spKpiPending')) $('spKpiPending').textContent = fmtMoneyCur(t.pendingPayoutOperator || 0, cur);
+    if ($('spKpiSettledMeta')) $('spKpiSettledMeta').textContent = `Já repassado: ${fmtMoneyCur(t.operatorSettled || 0, cur)} (${t.openPayoutCount || 0} abertas)`;
+    if ($('spKpiDiv')) $('spKpiDiv').textContent = String(t.openDivergencesCount || 0);
+    if ($('spKpiClicksMeta')) $('spKpiClicksMeta').textContent = `${t.trackedClicksTotal || 0} clique(s) · ${t.openRecoveriesCount || 0} não pago(s)`;
+
+    if ($('spPaidPill')) $('spPaidPill').textContent = String(t.confirmedCount || 0);
+    if ($('spUnpaidPill')) $('spUnpaidPill').textContent = String(t.openRecoveriesCount || 0);
+    if ($('spTrapPill')) $('spTrapPill').textContent = String(t.openDivergencesCount || 0);
+
+    const tabCnt = $('tabSplitCount');
+    if (tabCnt) {
+      const alerts = Number(t.openDivergencesCount || 0);
+      tabCnt.textContent = String(alerts);
+      tabCnt.style.display = alerts > 0 ? '' : 'none';
+    }
+
+    const alertBar = $('spAlertBanner');
+    if (alertBar) {
+      const alerts = Number(t.openDivergencesCount || 0);
+      alertBar.style.display = alerts > 0 ? '' : 'none';
+      if ($('spAlertText')) $('spAlertText').textContent = `⚠️ ${alerts} lead(s) afirmaram pagamento/comprovante no WA sem confirmação na gateway!`;
+    }
+
+    const silBar = $('spSilenceBanner');
+    if (silBar) {
+      const sil = data.silenceSentinel;
+      silBar.style.display = sil?.active ? 'flex' : 'none';
+      if ($('spSilenceText') && sil?.message) $('spSilenceText').textContent = sil.message;
+    }
+
+    if ($('spSyncStatus')) {
+      $('spSyncStatus').textContent = cfg.lastSyncStatus
+        ? `${cfg.lastSyncStatus}${cfg.lastSyncAt ? ' (' + fmtT(cfg.lastSyncAt) + ')' : ''}`
+        : (data.trackingConfigured
+            ? 'Noctra conectado: clique em "Sincronizar Noctra" para puxar vendas confirmadas (pos_venda) e cruzar automaticamente.'
+            : 'Conecte o Noctra na aba Fila ou configure o webhook da gateway na aba Automação para reconciliar automaticamente.');
+    }
+
+    // Share statement URL
+    if ($('spShareUrlDisplay')) $('spShareUrlDisplay').textContent = data.shareUrl || 'Link indisponível';
+    if ($('btnSpOpenShare') && data.shareUrl) $('btnSpOpenShare').href = data.shareUrl;
+
+    // Fill Rules form
+    if ($('spCfgPartner')) $('spCfgPartner').value = cfg.partnerName || 'Parceiro';
+    if ($('spCfgOpPct')) $('spCfgOpPct').value = String(cfg.operatorPct ?? 50);
+    if ($('spCfgCurrency')) $('spCfgCurrency').value = cfg.currency || 'BRL';
+    if ($('spCfgFeePct')) $('spCfgFeePct').value = String(cfg.gatewayFeePct ?? 0);
+    if ($('spCfgFeeFixed')) $('spCfgFeeFixed').value = String(cfg.gatewayFeeFixed ?? 0);
+    if ($('spCfgAttrHours')) $('spCfgAttrHours').value = String(cfg.attributionHours ?? 72);
+    if ($('spCfgDivMin')) $('spCfgDivMin').value = String(cfg.alertDivergenceMin ?? 30);
+    if ($('spCfgSilClicks')) $('spCfgSilClicks').value = String(cfg.alertSilenceClicks ?? 15);
+    if ($('spCfgSilHours')) $('spCfgSilHours').value = String(cfg.alertSilenceHours ?? 12);
+    if ($('spCfgAutoTrack')) $('spCfgAutoTrack').checked = Boolean(cfg.autoTrackLinks);
+    if ($('spCfgAutoNoctra')) $('spCfgAutoNoctra').checked = Boolean(cfg.autoReconcileNoctra);
+    if ($('spCfgShareEn')) $('spCfgShareEn').checked = Boolean(cfg.shareEnabled);
+
+    // Restrict admin-only controls for partner accounts
+    const isAdmin = Boolean(data.isAdmin);
+    if ($('btnSpSaveCfg')) $('btnSpSaveCfg').disabled = !isAdmin;
+    if ($('btnSpOpenSettle')) $('btnSpOpenSettle').style.display = isAdmin ? '' : 'none';
+    if ($('btnSpCreateSettle2')) $('btnSpCreateSettle2').style.display = isAdmin ? '' : 'none';
+    if ($('btnSpToggleManual')) $('btnSpToggleManual').style.display = isAdmin ? '' : 'none';
+    if ($('btnSpRotateShare')) $('btnSpRotateShare').style.display = isAdmin ? '' : 'none';
+
+    renderSplitPaidList();
+
+    // Render Unpaid Open Recoveries
+    const unpaidBox = $('spUnpaidList');
+    if (unpaidBox) {
+      const list = data.unpaidItems || [];
+      if (!list.length) {
+        unpaidBox.innerHTML = '<div class="stage-feed-empty">Nenhum lead disparado em aberto neste período.</div>';
+      } else {
+        unpaidBox.innerHTML = list.map((u) => `
+          <div class="item-row${u.claimStatus === 'divergence' ? ' is-danger' : u.clicks > 0 ? ' is-warn-card' : ''}">
+            <div class="item-row-main">
+              <div class="item-row-title">
+                <span>${esc(u.name || 'Sem nome')}</span>
+                <span class="mono" style="font-size:0.73rem;color:var(--ink-2)">+${esc(u.phone)}</span>
+                <span class="mini-tag">${esc(u.occasion || 'geral')}</span>
+                ${u.clicks > 0 ? `<span class="mini-tag ok">CLICOU ${u.clicks}x</span>` : '<span class="mini-tag">SEM CLIQUE</span>'}
+                ${u.claimStatus === 'divergence' ? '<span class="mini-tag err">DIVERGÊNCIA</span>' : u.claimStatus === 'pending' ? '<span class="mini-tag warn">DISSE PAGO</span>' : ''}
+              </div>
+              <div class="item-row-meta">
+                Enviado ${esc(fmtT(u.sentAt))}${u.lastClickAt ? ' · Último clique ' + esc(fmtT(u.lastClickAt)) : ''}${u.lastReplyText ? ' · Respondeu: "' + esc(u.lastReplyText.slice(0, 70)) + '"' : ''}
+              </div>
+            </div>
+          </div>`).join('');
+      }
+    }
+
+    // Render Divergences / Payment Claims
+    const divBox = $('spDivergenceList');
+    if (divBox) {
+      const claims = data.divergences || [];
+      if (!claims.length) {
+        divBox.innerHTML = '<div class="stage-feed-empty">Nenhuma alegação de pagamento ou divergência registrada ainda.</div>';
+      } else {
+        divBox.innerHTML = claims.map((c) => {
+          const isDiv = c.status === 'divergence';
+          const isPend = c.status === 'pending';
+          const tag = isDiv
+            ? '<span class="mini-tag err">⚠️ DIVERGÊNCIA</span>'
+            : isPend
+              ? '<span class="mini-tag warn">AGUARDANDO GATEWAY</span>'
+              : c.status === 'matched'
+                ? '<span class="mini-tag ok">CONFIRMADO</span>'
+                : '<span class="mini-tag">DISPENSADO</span>';
+          const canResolve = isAdmin && (isDiv || isPend);
+          return `
+            <div class="item-row${isDiv ? ' is-danger' : isPend ? ' is-warn-card' : ''}">
+              <div class="item-row-main">
+                <div class="item-row-title">
+                  <span>${esc(c.pushName || 'Lead')}</span>
+                  <span class="mono" style="font-size:0.73rem;color:var(--ink-2)">+${esc(c.phone)}</span>
+                  ${c.mediaType ? `<span class="mini-tag">${esc(c.mediaType.toUpperCase())}</span>` : ''}
+                  ${tag}
+                </div>
+                <div class="item-row-meta">
+                  "${esc((c.replyText || '').slice(0, 140))}" · ${esc(fmtT(c.claimedAt))}<br/>
+                  ${esc(c.resolutionNote || '')}
+                </div>
+              </div>
+              ${canResolve ? `
+              <div class="item-row-actions">
+                <button class="btn btn-primary btn-sm" type="button" data-sp-claim-confirm="${esc(c.id)}" data-sp-claim-phone="${esc(c.phone)}">Lançar no caixa</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-sp-claim-dismiss="${esc(c.id)}">Dispensar</button>
+              </div>` : ''}
+            </div>`;
+        }).join('');
+      }
+    }
+
+    // Render Tracked Links
+    const lnBox = $('spLinksList');
+    if (lnBox) {
+      const links = data.trackedLinks || [];
+      const base = data.baseUrl || location.origin;
+      if (!links.length) {
+        lnBox.innerHTML = '<div class="stage-feed-empty">Nenhum link rastreado gerado ainda.</div>';
+      } else {
+        lnBox.innerHTML = links.slice(0, 25).map((ln) => {
+          const shortUrl = `${base}/r/${ln.code}`;
+          return `
+            <div class="item-row">
+              <div class="item-row-main">
+                <div class="item-row-title">
+                  <span class="mono" style="color:var(--accent)">/r/${esc(ln.code)}</span>
+                  <span class="mini-tag ${ln.clicks > 0 ? 'ok' : ''}">${ln.clicks} clique(s)</span>
+                  ${ln.phone ? `<span class="mono" style="font-size:0.72rem;color:var(--ink-2)">+${esc(ln.phone)}</span>` : ''}
+                </div>
+                <div class="item-row-meta">
+                  → ${esc(ln.targetUrl.slice(0, 80))}${ln.lastClickedAt ? ' · Último clique ' + esc(fmtT(ln.lastClickedAt)) + (ln.lastClickIp ? ' (' + esc(ln.lastClickIp) + ')' : '') : ''}
+                </div>
+              </div>
+              <div class="item-row-actions">
+                <button class="btn btn-secondary btn-sm" type="button" data-sp-copy-link="${esc(shortUrl)}">Copiar</button>
+              </div>
+            </div>`;
+        }).join('');
+      }
+    }
+
+    // Render Settlements
+    const stBox = $('spSettlementsList');
+    if (stBox) {
+      const list = data.settlements || [];
+      if (!list.length) {
+        stBox.innerHTML = '<div class="stage-feed-empty">Nenhum fechamento liquidado ainda.</div>';
+      } else {
+        stBox.innerHTML = list.map((s) => `
+          <div class="item-row">
+            <div class="item-row-main">
+              <div class="item-row-title">
+                <span>${esc(s.label)}</span>
+                <span class="mini-tag ok">LIQUIDADO</span>
+                <span class="mini-tag">${s.entriesCount} venda(s)</span>
+              </div>
+              <div class="split-money-strip">
+                <span>Líquido <strong>${esc(fmtMoneyCur(s.netTotal, s.currency))}</strong></span>
+                <span class="is-op">Operação: ${esc(fmtMoneyCur(s.operatorTotal, s.currency))}</span>
+                <span>Parceiro: ${esc(fmtMoneyCur(s.partnerTotal, s.currency))}</span>
+              </div>
+              <div class="split-proof-line">${esc(fmtT(s.paidAt))}${s.receiptNote ? ' · ' + esc(s.receiptNote) : ''}</div>
+            </div>
+          </div>`).join('');
+      }
+    }
+  }
+
+  async function loadSplitSummary() {
+    const { res, data } = await apiFetch(`/v1/split/summary?days=${splitDays}`);
+    if (res.ok && data.ok) renderSplitSummary(data);
+  }
+
+  $('tab-acerto')?.addEventListener('click', () => loadSplitSummary());
+  $('btnReloadSplit')?.addEventListener('click', () => {
+    loadSplitSummary();
+    toast('Acerto 50/50 atualizado.', 'ok');
+  });
+
+  document.querySelectorAll('[data-sp-days]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      splitDays = Number(btn.dataset.spDays ?? 30);
+      document.querySelectorAll('[data-sp-days]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      loadSplitSummary();
+    });
+  });
+
+  document.querySelectorAll('[data-sp-sub]').forEach((btn) => {
+    btn.addEventListener('click', () => switchSplitSub(btn.dataset.spSub));
+  });
+
+  $('btnSpJumpTrap')?.addEventListener('click', () => switchSplitSub('trap'));
+
+  document.querySelectorAll('[data-sp-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      splitFilter = btn.dataset.spFilter || 'attributed';
+      document.querySelectorAll('[data-sp-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      renderSplitPaidList();
+    });
+  });
+
+  $('spSearchInput')?.addEventListener('input', () => renderSplitPaidList());
+
+  async function triggerNoctraSync() {
+    const btn = $('btnSpSyncNoctra');
+    if (btn) { btn.disabled = true; btn.textContent = 'Sincronizando...'; }
+    try {
+      const { res, data } = await apiFetch('/v1/split/reconcile/noctra', {
+        method: 'POST',
+        body: JSON.stringify({ days: splitDays || 30 }),
+      });
+      if (res.ok && data.ok) {
+        toast(data.message || 'Noctra sincronizado.', 'ok');
+        await Promise.all([loadSplitSummary(), loadOverview()]);
+      } else {
+        toast(data.error || 'Falha ao sincronizar com Noctra.', 'err');
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Sincronizar Noctra'; }
+    }
+  }
+  $('btnSpSyncNoctra')?.addEventListener('click', triggerNoctraSync);
+  $('btnSpSyncFromSilence')?.addEventListener('click', triggerNoctraSync);
+
+  async function runCreateSettlement() {
+    const t = splitCache?.totals || {};
+    const cur = splitCache?.config?.currency || 'BRL';
+    if (!t.openPayoutCount) {
+      toast('Não há vendas recuperadas em aberto para fechar agora.');
+      return;
+    }
+    const label = prompt(
+      `Fechar ${t.openPayoutCount} venda(s) em aberto (Sua parte: ${fmtMoneyCur(t.pendingPayoutOperator, cur)}).\nNome do fechamento:`,
+      `Fechamento #${String((t.settlementsCount || 0) + 1).padStart(2, '0')}`
+    );
+    if (label === null) return;
+    const receiptNote = prompt('Observação / comprovante Pix do repasse (opcional):', '') ?? '';
+    const { res, data } = await apiFetch('/v1/split/settlements', {
+      method: 'POST',
+      body: JSON.stringify({ label: label.trim(), receiptNote: receiptNote.trim() }),
+    });
+    if (res.ok && data.ok) {
+      toast(`Fechamento "${data.settlement?.label}" selado!`, 'ok');
+      await loadSplitSummary();
+    } else {
+      toast(data.error || 'Erro ao fechar repasse.', 'err');
+    }
+  }
+  $('btnSpOpenSettle')?.addEventListener('click', runCreateSettlement);
+  $('btnSpCreateSettle2')?.addEventListener('click', runCreateSettlement);
+
+  async function copyShareStatementUrl() {
+    const u = splitCache?.shareUrl || $('spShareUrlDisplay')?.textContent || '';
+    if (!u || !u.startsWith('http')) {
+      toast('Link do extrato ainda não carregado.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(u);
+      toast('Link de extrato somente-leitura copiado para mandar ao sócio.', 'ok');
+    } catch {
+      toast('Selecione e copie o link na aba Regras & Repasses.');
+    }
+  }
+  $('btnSpCopyShare')?.addEventListener('click', copyShareStatementUrl);
+  $('btnSpCopyShare2')?.addEventListener('click', copyShareStatementUrl);
+
+  $('btnSpRotateShare')?.addEventListener('click', async () => {
+    if (!confirm('Gerar novo link secreto de extrato? O link antigo enviado ao sócio deixará de abrir.')) return;
+    const { res, data } = await apiFetch('/v1/split/share/rotate', { method: 'POST', body: '{}' });
+    if (res.ok && data.ok) {
+      toast('Novo link de extrato gerado.', 'ok');
+      await loadSplitSummary();
+    }
+  });
+
+  $('btnSpExportCsv')?.addEventListener('click', () => {
+    window.location.href = `/v1/split/export?days=${splitDays}`;
+  });
+
+  $('btnSpToggleManual')?.addEventListener('click', () => {
+    const box = $('spManualBox');
+    if (box) box.style.display = box.style.display === 'none' ? '' : 'none';
+  });
+  $('btnSpCancelManual')?.addEventListener('click', () => {
+    if ($('spManualBox')) $('spManualBox').style.display = 'none';
+  });
+
+  $('btnSpSaveManual')?.addEventListener('click', async () => {
+    const phone = ($('spManPhone')?.value || '').trim();
+    const customerName = ($('spManName')?.value || '').trim();
+    const amount = ($('spManAmount')?.value || '').trim();
+    const offerName = ($('spManOffer')?.value || '').trim();
+    const orderRef = ($('spManRef')?.value || '').trim();
+    setSt($('spManualStatus'), 'Registrando...', 'warn');
+    const { res, data } = await apiFetch('/v1/split/manual', {
+      method: 'POST',
+      body: JSON.stringify({ phone, customerName, amount, offerName, orderRef }),
+    });
+    if (res.ok && data.ok) {
+      if ($('spManPhone')) $('spManPhone').value = '';
+      if ($('spManName')) $('spManName').value = '';
+      if ($('spManAmount')) $('spManAmount').value = '';
+      if ($('spManRef')) $('spManRef').value = '';
+      if ($('spManualBox')) $('spManualBox').style.display = 'none';
+      setSt($('spManualStatus'), '', '');
+      toast('Venda registrada no livro-razão 50/50.', 'ok');
+      await loadSplitSummary();
+    } else {
+      setSt($('spManualStatus'), data.error || 'Erro ao lançar venda.', 'err');
+    }
+  });
+
+  $('spPaidList')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-sp-status]');
+    if (!btn) return;
+    const next = btn.dataset.spNext;
+    if (next === 'refunded' && !confirm('Marcar esta venda como estornada/reembolsada e descontar do caixa?')) return;
+    const { res, data } = await apiFetch(`/v1/split/ledger/${encodeURIComponent(btn.dataset.spStatus)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: next }),
+    });
+    if (res.ok && data.ok) {
+      toast(next === 'refunded' ? 'Estorno contabilizado.' : 'Venda restaurada.', 'ok');
+      await loadSplitSummary();
+    } else {
+      toast(data.error || 'Erro ao atualizar registro.', 'err');
+    }
+  });
+
+  $('btnSpUnpaidToQueue')?.addEventListener('click', () => {
+    const list = splitCache?.unpaidItems || [];
+    if (!list.length) {
+      toast('Não há leads em aberto para jogar na fila.');
+      return;
+    }
+    const lines = ['numero;nome;ocasiao;obs', ...list.map((u) => `${u.phone};${u.name || ''};${u.occasion || 'pendente'};${u.clicks > 0 ? 'clicou_link' : 're_disparo'}`)];
+    core()?.loadCsvIntoQueue(lines.join('\n'), 'Não pagos (Acerto)');
+  });
+
+  $('btnSpCheckClaims')?.addEventListener('click', async () => {
+    const { res, data } = await apiFetch('/v1/split/claims/check-now', {
+      method: 'POST',
+      body: JSON.stringify({ forceImmediate: true }),
+    });
+    if (res.ok && data.ok) {
+      toast(`Auditoria concluída: ${data.checked || 0} checado(s) · ${data.divergences || 0} divergência(s) · ${data.matched || 0} batido(s).`, data.divergences > 0 ? 'err' : 'ok');
+      await loadSplitSummary();
+    }
+  });
+
+  $('btnSpSimClaim')?.addEventListener('click', async () => {
+    const phone = ($('spSimClaimPhone')?.value || '5511988880001').trim();
+    const text = ($('spSimClaimText')?.value || 'Já paguei o Pix, segue comprovante!').trim();
+    const mediaType = $('spSimClaimMedia')?.value || '';
+    const sim = await apiFetch('/v1/whatsapp/simulate-reply', {
+      method: 'POST',
+      body: JSON.stringify({ phone, text, mediaType, name: 'Lead Teste' }),
+    });
+    if (!sim.res.ok) {
+      toast(sim.data?.error || 'Falha ao simular comprovante.', 'err');
+      return;
+    }
+    await apiFetch('/v1/split/claims/check-now', {
+      method: 'POST',
+      body: JSON.stringify({ forceImmediate: true }),
+    });
+    toast('Ratoeira financeira testada: divergência capturada!', 'ok');
+    await Promise.all([loadSplitSummary(), loadReplies()]);
+  });
+
+  $('spDivergenceList')?.addEventListener('click', async (e) => {
+    const conf = e.target.closest('[data-sp-claim-confirm]');
+    if (conf) {
+      const amt = prompt(`Confirmar pagamento do lead +${conf.dataset.spClaimPhone} no livro-razão 50/50.\nDigite o valor pago (ex.: 197.00):`, '197.00');
+      if (!amt) return;
+      const { res, data } = await apiFetch(`/v1/split/claims/${encodeURIComponent(conf.dataset.spClaimConfirm)}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'confirm_sale', amount: amt }),
+      });
+      if (res.ok && data.ok) {
+        toast('Pagamento confirmado e lançado no caixa 50/50.', 'ok');
+        await loadSplitSummary();
+      } else {
+        toast(data.error || 'Erro ao confirmar.', 'err');
+      }
+      return;
+    }
+    const dism = e.target.closest('[data-sp-claim-dismiss]');
+    if (dism) {
+      const { res } = await apiFetch(`/v1/split/claims/${encodeURIComponent(dism.dataset.spClaimDismiss)}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'dismiss' }),
+      });
+      if (res.ok) {
+        toast('Alerta dispensado.');
+        await loadSplitSummary();
+      }
+    }
+  });
+
+  $('btnSpCreateLink')?.addEventListener('click', async () => {
+    const targetUrl = ($('spLinkUrl')?.value || '').trim();
+    const phone = ($('spLinkPhone')?.value || '').trim();
+    setSt($('spLinkStatus'), 'Gerando link...', 'warn');
+    const { res, data } = await apiFetch('/v1/split/links', {
+      method: 'POST',
+      body: JSON.stringify({ targetUrl, phone }),
+    });
+    if (res.ok && data.ok) {
+      if ($('spLinkUrl')) $('spLinkUrl').value = '';
+      try { await navigator.clipboard.writeText(data.shortUrl); } catch {}
+      setSt($('spLinkStatus'), `Gerado e copiado: ${data.shortUrl}`, 'ok');
+      toast('Link rastreado /r/ gerado e copiado.', 'ok');
+      await loadSplitSummary();
+    } else {
+      setSt($('spLinkStatus'), data.error || 'Erro ao gerar link.', 'err');
+    }
+  });
+
+  $('spLinksList')?.addEventListener('click', async (e) => {
+    const cp = e.target.closest('[data-sp-copy-link]');
+    if (!cp) return;
+    try {
+      await navigator.clipboard.writeText(cp.dataset.spCopyLink);
+      toast('Link rastreado copiado.', 'ok');
+    } catch {
+      toast('Copie manualmente.');
+    }
+  });
+
+  $('btnSpSaveCfg')?.addEventListener('click', async () => {
+    setSt($('spCfgStatus'), 'Salvando regras...', 'warn');
+    const payload = {
+      partnerName: ($('spCfgPartner')?.value || 'Parceiro').trim(),
+      operatorPct: Number($('spCfgOpPct')?.value ?? 50),
+      currency: $('spCfgCurrency')?.value || 'BRL',
+      gatewayFeePct: Number($('spCfgFeePct')?.value ?? 0),
+      gatewayFeeFixed: Number($('spCfgFeeFixed')?.value ?? 0),
+      attributionHours: Number($('spCfgAttrHours')?.value ?? 72),
+      alertDivergenceMin: Number($('spCfgDivMin')?.value ?? 30),
+      alertSilenceClicks: Number($('spCfgSilClicks')?.value ?? 15),
+      alertSilenceHours: Number($('spCfgSilHours')?.value ?? 12),
+      autoTrackLinks: Boolean($('spCfgAutoTrack')?.checked),
+      autoReconcileNoctra: Boolean($('spCfgAutoNoctra')?.checked),
+      shareEnabled: Boolean($('spCfgShareEn')?.checked),
+    };
+    const { res, data } = await apiFetch('/v1/split/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (res.ok && data.ok) {
+      setSt($('spCfgStatus'), 'Regras 50/50 salvas na VPS.', 'ok');
+      toast('Configuração do acerto atualizada.', 'ok');
+      await loadSplitSummary();
+    } else {
+      setSt($('spCfgStatus'), data.error || 'Erro ao salvar regras.', 'err');
     }
   });
 

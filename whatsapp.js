@@ -13,17 +13,36 @@ import pino from 'pino';
 
 const logger = pino({ level: 'silent' });
 
+function unwrapMessage(messageObj) {
+  let cur = messageObj;
+  for (let i = 0; i < 4 && cur && typeof cur === 'object'; i++) {
+    if (cur.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
+    else if (cur.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
+    else if (cur.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
+    else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
+    else break;
+  }
+  return cur && typeof cur === 'object' ? cur : {};
+}
+
+function detectIncomingMediaType(messageObj) {
+  const m = unwrapMessage(messageObj);
+  if (m.imageMessage) return 'image';
+  if (m.documentMessage) return 'document';
+  if (m.audioMessage) return 'audio';
+  if (m.videoMessage) return 'video';
+  return '';
+}
+
 function extractMessageText(messageObj) {
-  if (!messageObj || typeof messageObj !== 'object') return '';
-  if (typeof messageObj.conversation === 'string') return messageObj.conversation;
-  if (messageObj.extendedTextMessage?.text) return String(messageObj.extendedTextMessage.text);
-  if (messageObj.imageMessage?.caption) return String(messageObj.imageMessage.caption);
-  if (messageObj.videoMessage?.caption) return String(messageObj.videoMessage.caption);
-  if (messageObj.documentMessage?.caption) return String(messageObj.documentMessage.caption);
-  if (messageObj.buttonsResponseMessage?.selectedDisplayText) return String(messageObj.buttonsResponseMessage.selectedDisplayText);
-  if (messageObj.listResponseMessage?.title) return String(messageObj.listResponseMessage.title);
-  if (messageObj.ephemeralMessage?.message) return extractMessageText(messageObj.ephemeralMessage.message);
-  if (messageObj.viewOnceMessage?.message) return extractMessageText(messageObj.viewOnceMessage.message);
+  const m = unwrapMessage(messageObj);
+  if (typeof m.conversation === 'string') return m.conversation;
+  if (m.extendedTextMessage?.text) return String(m.extendedTextMessage.text);
+  if (m.imageMessage?.caption) return String(m.imageMessage.caption);
+  if (m.videoMessage?.caption) return String(m.videoMessage.caption);
+  if (m.documentMessage?.caption) return String(m.documentMessage.caption);
+  if (m.buttonsResponseMessage?.selectedDisplayText) return String(m.buttonsResponseMessage.selectedDisplayText);
+  if (m.listResponseMessage?.title) return String(m.listResponseMessage.title);
   return '';
 }
 
@@ -204,6 +223,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
               const phone = extractSenderDigits(msg);
               if (!phone) continue;
               const text = extractMessageText(msg.message).trim();
+              const mediaType = detectIncomingMediaType(msg.message);
               const at = msg.messageTimestamp
                 ? new Date(Number(msg.messageTimestamp) * 1000).toISOString()
                 : new Date().toISOString();
@@ -211,6 +231,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
                 phone,
                 jid: rjid,
                 text,
+                mediaType,
                 pushName: String(msg.pushName || '').trim(),
                 messageId: String(msg.key.id || ''),
                 at,

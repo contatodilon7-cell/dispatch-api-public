@@ -517,6 +517,44 @@ export function createSecurityEngine({ store, waManager }) {
     return { sent: true, results };
   }
 
+  async function sendCustomAlert({ title = 'ALERTA', body = '', throttleKey = '', cooldownMs = 5 * 60_000, force = false } = {}) {
+    const cfg = getConfig();
+    const now = Date.now();
+    if (!force && throttleKey && alertThrottle.has(throttleKey) && now - alertThrottle.get(throttleKey) < cooldownMs) {
+      return { sent: false, reason: 'throttled' };
+    }
+    if (throttleKey) alertThrottle.set(throttleKey, now);
+
+    const text = `🚨 *DISPATCH · ${title}*\n${body}`.trim();
+    const results = { whatsapp: null, webhook: null };
+
+    if (cfg.alertWhatsappPhone && waManager) {
+      try {
+        results.whatsapp = await waManager.sendText(ADMIN_WORKSPACE_ID, cfg.alertWhatsappPhone, text, '');
+      } catch (err) {
+        results.whatsapp = { ok: false, error: err?.message || String(err) };
+      }
+    }
+    if (cfg.alertWebhookUrl && /^https?:\/\//i.test(cfg.alertWebhookUrl)) {
+      try {
+        const isDiscord = /discord(app)?\.com\/api\/webhooks\//i.test(cfg.alertWebhookUrl);
+        const payload = isDiscord
+          ? { content: text.replace(/\*/g, '**') }
+          : { service: 'dispatch-finance-sentinel', title, summary: text };
+        const res = await fetch(cfg.alertWebhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(4000),
+        });
+        results.webhook = { ok: res.ok, status: res.status };
+      } catch (err) {
+        results.webhook = { ok: false, error: err?.message || String(err) };
+      }
+    }
+    return { sent: true, results };
+  }
+
   function recordEvent(req, details = {}) {
     const ip = details.ip || extractClientIp(req);
     const cached = store.getIpIntelCache(ip);
@@ -846,8 +884,8 @@ export function createSecurityEngine({ store, waManager }) {
       }
     }
 
-    // 2. Check Attack Payloads (skip media/message/decoy-telemetry bodies to avoid false positives)
-    const skipBodyRoutes = /^\/v1\/(messages|campaign\/|templates|bases|panel-config|ai\/|webhooks\/|admin\/master-ai|media\/|decoy\/telemetry)/i.test(p);
+    // 2. Check Attack Payloads (skip media/message/decoy-telemetry/split bodies to avoid false positives)
+    const skipBodyRoutes = /^\/v1\/(messages|campaign\/|templates|bases|panel-config|ai\/|webhooks\/|admin\/master-ai|media\/|decoy\/telemetry|split\/|whatsapp\/simulate-reply)/i.test(p);
     const probe = detectAttackPayload(req, { inspectBody: !skipBodyRoutes });
     if (probe) {
       const protectedIp = isProtectedIp(ip);
@@ -908,6 +946,7 @@ export function createSecurityEngine({ store, waManager }) {
     extractUaFamily,
     enrichIpAsync,
     sendExternalAlert,
+    sendCustomAlert,
     recordEvent,
     checkRateLimit,
     checkCanaryKey,

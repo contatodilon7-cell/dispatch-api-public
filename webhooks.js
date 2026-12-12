@@ -74,12 +74,20 @@ function detectSource(body, headers = {}, querySource = '') {
   return 'generic';
 }
 
+function isRefundOrChargeback(rawEvent = '', rawStatus = '') {
+  const combined = `${rawEvent} ${rawStatus}`.toLowerCase();
+  return /(refund|chargeback|reembols|estorn|disput|devolv|chargedback|reversed)/.test(combined);
+}
+
 function mapRawEventToOccasion(rawEvent = '', rawStatus = '') {
   const combined = `${rawEvent} ${rawStatus}`.toLowerCase();
+  if (isRefundOrChargeback(rawEvent, rawStatus)) {
+    return 'reembolso';
+  }
   if (/(approved|paid|complete|aprovad|pago|concluido|order_approved|sale_approved|orders\/paid|order\.paid)/.test(combined)) {
     return 'pos_venda';
   }
-  if (/(expired|refused|rejected|failed|cancel|chargeback|refund|falh|recusad|expirad|cancelad|vencid)/.test(combined)) {
+  if (/(expired|refused|rejected|failed|cancel|falh|recusad|expirad|cancelad|vencid)/.test(combined)) {
     return 'expirou';
   }
   if (/(pix|billet|boleto|waiting_payment|pending|processing|bank_slip|aguardando|pendente|gerado|created)/.test(combined)) {
@@ -224,9 +232,14 @@ export function parseUniversalWebhook({ body, headers = {}, querySource = '', no
   }
 
   const phone = rawPhone ? (normalizePhoneFn ? normalizePhoneFn(rawPhone, prefix) : rawPhone.replace(/\D/g, '')) : '';
+  const isRefund = isRefundOrChargeback(eventType, statusRaw) || normalizeKey(occasionOverride) === 'reembolso';
   const occasion = occasionOverride
     ? canonicalOccasionKey(occasionOverride) || normalizeKey(occasionOverride)
     : mapRawEventToOccasion(eventType, statusRaw);
+  const currency = firstNonEmpty(payload, [
+    'Commissions.currency', 'data.purchase.price.currency_code', 'data.purchase.price.currency_value',
+    'currency', 'presentment_currency', 'moeda',
+  ]).toUpperCase() || 'BRL';
 
   const vars = collectFlatVars(payload);
   if (name) vars.nome = name;
@@ -254,6 +267,9 @@ export function parseUniversalWebhook({ body, headers = {}, querySource = '', no
     source,
     eventType: eventType || statusRaw || occasion,
     occasion,
+    isRefund,
+    currency,
+    product,
     rawPhone,
     phone,
     name,
@@ -336,6 +352,20 @@ export function buildSimulatedWebhookPayload(preset = 'kiwify_pix', phone = '551
               payment: { type: 'PIX' },
             },
           },
+        },
+        headers: {},
+      };
+    case 'kiwify_refund':
+      return {
+        source: 'kiwify',
+        body: {
+          webhook_event_type: 'order_refunded',
+          order_status: 'refunded',
+          order_ref: 'KW-REF-' + Math.floor(10000 + Math.random() * 90000),
+          payment_method: 'pix',
+          Customer: { full_name: 'Lucas Ferreira', email: 'lucas@exemplo.com', mobile: cleanPhone },
+          Product: { product_name: 'Método Escala Express' },
+          Commissions: { charge_amount: 19700, currency: 'BRL' },
         },
         headers: {},
       };

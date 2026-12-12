@@ -1,4 +1,4 @@
-// language: Node 22+ ESM | dispatch-api v3.0 — Media/PTT, Multi-Step Cadences, Auto-Stop/Opt-Out, Interactive Decoys, Canary Tokens, Anti-Hijack, 2FA TOTP, ROI Overview, Impersonation & Backup
+// language: Node 22+ ESM | dispatch-api v3.1 — Split 50/50 Financial Ledger, Noctra Auto-Reconciler, Tracked Links (/r/), Payment Claim Trap, Media/PTT, Cadences, 2FA, Interactive Decoys & SaaS Admin
 import express from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -45,6 +45,13 @@ import {
   generateTotpSecret,
   verifyTotpCode,
 } from './totp.js';
+import {
+  detectPaymentClaim,
+  formatCurrency,
+  formatSplitLedgerCsv,
+  renderPublicStatementHtml,
+  wrapMessageUrls,
+} from './split-engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
@@ -93,13 +100,35 @@ function matchesOptOutKeyword(text, keywordsCsv) {
   return false;
 }
 
-function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '', text = '', at }) {
+function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '', text = '', mediaType = '', at }) {
   try {
     const ws = store.getWorkspaceById(workspaceId);
-    if (!ws) return { actionTaken: 'ignored', canceled: 0 };
+    if (!ws) return { actionTaken: 'ignored', canceled: 0, paymentClaim: false };
     const cleanPhone = normalizePhone(phone, ws.phonePrefix || '55') || String(phone || '').replace(/\D/g, '');
-    if (!cleanPhone) return { actionTaken: 'ignored', canceled: 0 };
+    if (!cleanPhone) return { actionTaken: 'ignored', canceled: 0, paymentClaim: false };
     const keys = phoneMatchKeys(cleanPhone);
+
+    // Check Financial Honeypot (payment claim or receipt image/PDF from a recovered lead)
+    const splitCfg = store.getSplitConfig(ws.id);
+    const recentSend = store.findRecentSendForAttribution(ws.id, keys, splitCfg.attributionHours || 72);
+    const claimCheck = splitCfg.enabled
+      ? detectPaymentClaim({ text, mediaType, hasRecentSend: Boolean(recentSend) })
+      : { isClaim: false, reason: '' };
+    let claimRecord = null;
+    if (claimCheck.isClaim) {
+      const existingPaid = store.findConfirmedLedgerForPhone(ws.id, keys, splitCfg.attributionHours || 72);
+      claimRecord = store.createPaymentClaim(ws.id, {
+        phone: cleanPhone,
+        pushName,
+        replyText: text || (mediaType ? `[${mediaType} enviado no WhatsApp]` : ''),
+        mediaType: mediaType || 'text',
+        sendLogId: recentSend?.id || 0,
+        claimedAt: at || new Date().toISOString(),
+        status: existingPaid ? 'matched' : 'pending',
+        matchedLedgerId: existingPaid?.id || '',
+        resolutionNote: existingPaid ? 'Já constava pago no livro-razão' : claimCheck.reason,
+      });
+    }
 
     if (ws.autoOptoutEnabled && text && matchesOptOutKeyword(text, ws.autoOptoutKeywords)) {
       store.addBlacklistPhones(ws.id, [cleanPhone], `Auto opt-out via WhatsApp: "${String(text).slice(0, 60)}"`);
@@ -112,11 +141,13 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
         channelId: channel?.id || '',
         phone: cleanPhone,
         pushName,
-        text,
+        text: text || (mediaType ? `[${mediaType}]` : ''),
+        mediaType,
+        paymentClaim: Boolean(claimCheck.isClaim),
         actionTaken: 'auto_optout',
         createdAt: at,
       });
-      return { actionTaken: 'auto_optout', canceled: canceledWh + canceledCamp };
+      return { actionTaken: 'auto_optout', canceled: canceledWh + canceledCamp, paymentClaim: Boolean(claimCheck.isClaim), claim: claimRecord };
     }
 
     let canceledWh = 0;
@@ -126,19 +157,23 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
         error: 'Lead respondeu no WhatsApp (Auto-Stop)',
       });
     }
-    const actionTaken = canceledWh > 0 ? 'stopped_cadence' : 'replied';
+    const actionTaken = claimCheck.isClaim
+      ? (claimRecord?.status === 'matched' ? 'payment_confirmed' : 'payment_claim')
+      : (canceledWh > 0 ? 'stopped_cadence' : 'replied');
     store.insertIncomingReply(ws.id, {
       channelId: channel?.id || '',
       phone: cleanPhone,
       pushName,
-      text,
+      text: text || (mediaType ? `[${mediaType}]` : ''),
+      mediaType,
+      paymentClaim: Boolean(claimCheck.isClaim),
       actionTaken,
       createdAt: at,
     });
-    return { actionTaken, canceled: canceledWh };
+    return { actionTaken, canceled: canceledWh, paymentClaim: Boolean(claimCheck.isClaim), claim: claimRecord };
   } catch (err) {
     console.error('[reply-listener]', err?.message || err);
-    return { actionTaken: 'error', canceled: 0 };
+    return { actionTaken: 'error', canceled: 0, paymentClaim: false };
   }
 }
 
@@ -148,6 +183,105 @@ const waManager = createWhatsAppManager({
   onIncomingMessage: handleIncomingWhatsAppReply,
 });
 const sec = createSecurityEngine({ store, waManager });
+
+// ---- Public Base URL Cache & Tracked Link Auto-Wrapper ----
+let cachedPublicBaseUrl = String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+if (!cachedPublicBaseUrl) {
+  cachedPublicBaseUrl = String(store.platformGet('public_base_url')?.value?.url || '').trim().replace(/\/+$/, '');
+}
+
+function capturePublicBaseUrl(req) {
+  if (process.env.PUBLIC_BASE_URL) return;
+  const host = req?.get?.('host');
+  if (!host) return;
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const origin = `${proto}://${host}`.replace(/\/+$/, '');
+  if (origin && origin !== cachedPublicBaseUrl) {
+    cachedPublicBaseUrl = origin;
+    try { store.platformSet('public_base_url', { url: origin }); } catch {}
+  }
+}
+
+function resolvePublicBaseUrl(req = null) {
+  if (process.env.PUBLIC_BASE_URL) return String(process.env.PUBLIC_BASE_URL).trim().replace(/\/+$/, '');
+  if (req?.get?.('host')) {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+    return `${proto}://${req.get('host')}`.replace(/\/+$/, '');
+  }
+  return cachedPublicBaseUrl;
+}
+
+function maybeWrapRecoveryLinks(workspaceId, { text = '', phone = '', name = '', orderRef = '', offerName = '', req = null } = {}) {
+  const splitCfg = store.getSplitConfig(workspaceId);
+  if (!splitCfg.enabled || !splitCfg.autoTrackLinks || !text) return { text, linksCreated: [] };
+  const baseUrl = resolvePublicBaseUrl(req);
+  if (!baseUrl) return { text, linksCreated: [] };
+  return wrapMessageUrls({ text, workspaceId, phone, name, orderRef, offerName, baseUrl, store });
+}
+
+function buildAttributionProof({ sendLog, click, source = '', paidAt = '' }) {
+  const parts = [];
+  const paidMs = paidAt ? Date.parse(paidAt) : Date.now();
+  if (sendLog) {
+    const deltaMin = sendLog.at && Number.isFinite(paidMs) ? Math.max(0, Math.round((paidMs - Date.parse(sendLog.at)) / 60_000)) : null;
+    const deltaTxt = deltaMin !== null ? (deltaMin < 60 ? ` (${deltaMin}min antes)` : ` (${(deltaMin / 60).toFixed(1)}h antes)`) : '';
+    parts.push(`Disparo WA #${sendLog.id}${deltaTxt}`);
+  }
+  if (click) {
+    parts.push(`Clique /r/${click.code} (${click.clicks}x)`);
+  }
+  if (!parts.length) return `Venda sem disparo prévio na janela (${source || 'origem'})`;
+  return `${parts.join(' + ')} → Pago via ${source || 'gateway'}`;
+}
+
+function recordPaidConversionIntoLedger(workspaceId, {
+  dedupKey,
+  source = 'webhook',
+  offerName = '',
+  phone = '',
+  customerName = '',
+  orderRef = '',
+  currency = '',
+  grossAmount = 0,
+  rawAmount = '',
+  paidAt = '',
+  status = 'confirmed',
+  forceAttributed = null,
+}) {
+  const cfg = store.getSplitConfig(workspaceId);
+  const cleanPhone = String(phone || '').replace(/\D/g, '');
+  const keys = phoneMatchKeys(cleanPhone);
+  const paidIso = paidAt || new Date().toISOString();
+  const prevSend = store.findRecentSendForAttribution(workspaceId, keys, cfg.attributionHours || 72, paidIso);
+  const prevClick = store.findRecentClickForAttribution(workspaceId, keys, cfg.attributionHours || 72, paidIso);
+  const attributed = forceAttributed !== null ? Boolean(forceAttributed) : Boolean(prevSend || prevClick);
+  const proofNote = buildAttributionProof({ sendLog: prevSend, click: prevClick, source, paidAt: paidIso });
+
+  const res = store.upsertLedgerEntry(workspaceId, {
+    dedupKey,
+    source,
+    offerName,
+    phone: cleanPhone,
+    customerName,
+    orderRef,
+    currency: currency || cfg.currency || 'BRL',
+    grossAmount: Number(grossAmount || 0),
+    status,
+    attributed,
+    attributedSendLogId: prevSend?.id || 0,
+    attributedSendAt: prevSend?.at || '',
+    attributedClickId: prevClick?.code || '',
+    attributedClickAt: prevClick?.lastClickedAt || '',
+    paidAt: paidIso,
+    proofNote,
+    rawAmount,
+  });
+
+  if (status === 'confirmed' && res?.entry?.id) {
+    store.matchPendingClaimsForPhone(workspaceId, keys, res.entry.id);
+  }
+  return { ...res, prevSend, prevClick, attributed };
+}
 
 function audit(req, action, target = '', detail = '') {
   try {
@@ -839,6 +973,16 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
 
   const message = resolved.message;
   const phone = item.valid ? item.phone : null;
+  const wrappedCamp = phone && message
+    ? maybeWrapRecoveryLinks(workspaceId, {
+        text: message,
+        phone,
+        name: item.name,
+        orderRef: item.obs || item.vars?.referencia || item.vars?.pedido || '',
+        offerName: item.vars?.oferta || item.vars?.produto || '',
+      })
+    : { text: message, linksCreated: [] };
+  const outboundMessage = wrappedCamp.text;
   let sentDelta = 0;
   let failedDelta = 0;
   let lastOk = false;
@@ -882,7 +1026,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
     });
   } else {
     try {
-      const result = await dispatchForWorkspace(workspaceId, phone, { text: message, mediaId: camp.mediaId }, cfg, camp.channelId);
+      const result = await dispatchForWorkspace(workspaceId, phone, { text: outboundMessage, mediaId: camp.mediaId }, cfg, camp.channelId);
       lastOk = Boolean(result.ok);
       lastAt = new Date().toISOString();
       lastError = result.ok ? '' : String(result.response || '');
@@ -892,7 +1036,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
         status: result.ok ? 'ok' : 'failed',
         at: lastAt,
         baseMessage: resolved.baseMessage,
-        message: message || `[${result.mediaKind || 'mídia'}]`,
+        message: outboundMessage || `[${result.mediaKind || 'mídia'}]`,
         source: resolved.source,
         error: lastError,
         aiError: resolved.aiError,
@@ -903,7 +1047,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
         phone,
         name: item.name,
         occasion: item.occasion,
-        message: message || `[${result.mediaKind || 'mídia'}]`,
+        message: outboundMessage || `[${result.mediaKind || 'mídia'}]`,
         source: resolved.source,
         ok: lastOk,
         status: result.status,
@@ -1107,13 +1251,24 @@ async function processDueWebhookEvents() {
         continue;
       }
 
-      const result = await dispatchForWorkspace(ws.id, ev.phone, { text: finalMessage, mediaId: ev.mediaId || '' }, cfg, '');
+      const wrappedWh = finalMessage
+        ? maybeWrapRecoveryLinks(ws.id, {
+            text: finalMessage,
+            phone: ev.phone,
+            name: ev.name,
+            orderRef: ev.orderRef,
+            offerName: ev.vars?.oferta || ev.vars?.produto || '',
+          })
+        : { text: finalMessage, linksCreated: [] };
+      const outboundWhMsg = wrappedWh.text;
+
+      const result = await dispatchForWorkspace(ws.id, ev.phone, { text: outboundWhMsg, mediaId: ev.mediaId || '' }, cfg, '');
       const sentAt = new Date().toISOString();
       if (result.ok) {
         store.updateWebhookEvent(ev.id, {
           status: 'sent',
           sentAt,
-          sentMessage: finalMessage || `[${result.mediaKind || 'mídia'}]`,
+          sentMessage: outboundWhMsg || `[${result.mediaKind || 'mídia'}]`,
           error: '',
           attempts: ev.attempts + 1,
         });
@@ -1123,7 +1278,7 @@ async function processDueWebhookEvents() {
           phone: ev.phone,
           name: ev.name,
           occasion: ev.occasion,
-          message: finalMessage || `[${result.mediaKind || 'mídia'}]`,
+          message: outboundWhMsg || `[${result.mediaKind || 'mídia'}]`,
           source,
           ok: true,
           status: result.status,
@@ -1265,6 +1420,7 @@ function requireAuth(req, res, next) {
   if (!ctx) {
     return res.status(401).json({ ok: false, error: 'Faça login para acessar o painel.' });
   }
+  capturePublicBaseUrl(req);
   req.ctx = ctx;
   return next();
 }
@@ -1317,6 +1473,38 @@ app.use(sec.honeypotAndSensorMiddleware);
 
 app.get('/robots.txt', (_req, res) => {
   res.type('text/plain').send('User-agent: *\nDisallow: /\n');
+});
+
+// ---- Public Tracked Recovery Redirect (/r/:code) ----
+app.get('/r/:code', (req, res) => {
+  const code = String(req.params.code || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
+  if (!code) return res.status(404).type('text/plain').send('Not Found');
+  const link = store.recordTrackedLinkClick(code, {
+    ip: extractClientIp(req),
+    userAgent: String(req.headers['user-agent'] || ''),
+  });
+  if (!link || !/^https?:\/\//i.test(link.targetUrl)) {
+    return res.status(404).type('text/plain').send('Link indisponível.');
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  return res.redirect(302, link.targetUrl);
+});
+
+// ---- Public Read-Only Audit Statement (/extrato/:shareToken) ----
+app.get('/extrato/:shareToken', (req, res) => {
+  const cfg = store.getSplitConfigByShareToken(req.params.shareToken);
+  if (!cfg) {
+    return res.status(404).type('text/plain').send('Extrato indisponível ou link revogado.');
+  }
+  const ws = store.getWorkspaceById(cfg.workspaceId);
+  if (!ws) return res.status(404).type('text/plain').send('Extrato indisponível.');
+  const days = [0, 1, 7, 15, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const summary = store.getSplitSummary(ws.id, { days, phoneMatchKeysFn: phoneMatchKeys });
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(200).type('text/html; charset=utf-8').send(
+    renderPublicStatementHtml({ workspaceName: ws.name, summary })
+  );
 });
 
 // Interactive Decoy Panel telemetry script & beacon endpoint (strict CSP safe, no inline script)
@@ -1431,7 +1619,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.0.0',
+    version: '3.1.0',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2032,8 +2220,11 @@ app.post('/v1/whatsapp/simulate-reply', requireAuth, (req, res) => {
   const cfg = readConfig();
   const rawPhone = String(req.body?.phone || '').trim();
   const text = String(req.body?.text || '').trim();
-  if (!rawPhone || !text) {
-    return res.status(400).json({ ok: false, error: 'Informe telefone e texto da resposta simulada.' });
+  const mediaType = ['image', 'document', 'audio', 'video'].includes(String(req.body?.mediaType || '').toLowerCase())
+    ? String(req.body.mediaType).toLowerCase()
+    : '';
+  if (!rawPhone || (!text && !mediaType)) {
+    return res.status(400).json({ ok: false, error: 'Informe telefone e texto ou mídia da resposta simulada.' });
   }
   const phone = normalizePhone(rawPhone, ws.phonePrefix || cfg.phoneCountryPrefix);
   const outcome = handleIncomingWhatsAppReply({
@@ -2042,6 +2233,7 @@ app.post('/v1/whatsapp/simulate-reply', requireAuth, (req, res) => {
     phone,
     pushName: String(req.body?.name || 'Simulado'),
     text,
+    mediaType,
     at: new Date().toISOString(),
   });
   return res.json({ ok: true, phone, ...outcome });
@@ -2122,11 +2314,17 @@ app.get('/v1/logs', requireAuth, (req, res) => {
 });
 
 app.delete('/v1/logs', requireAuth, (req, res) => {
+  if (req.ctx.user.role !== 'admin' && store.getSplitConfig(req.ctx.workspace.id).enabled) {
+    return res.status(403).json({ ok: false, error: 'Histórico protegido pela auditoria financeira 50/50. Apenas o Admin pode limpar logs.' });
+  }
   store.clearSendLogs(req.ctx.workspace.id);
   return res.json({ ok: true, cleared: true });
 });
 
 app.post('/v1/logs/clear', requireAuth, (req, res) => {
+  if (req.ctx.user.role !== 'admin' && store.getSplitConfig(req.ctx.workspace.id).enabled) {
+    return res.status(403).json({ ok: false, error: 'Histórico protegido pela auditoria financeira 50/50. Apenas o Admin pode limpar logs.' });
+  }
   store.clearSendLogs(req.ctx.workspace.id);
   return res.json({ ok: true, cleared: true });
 });
@@ -2497,16 +2695,42 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
   let canceledCount = 0;
   let attributedRevenue = 0;
   let attributedSendLogId = 0;
-  if (parsed.occasion === 'pos_venda') {
+  let ledgerEntry = null;
+  let refundedEntry = null;
+  if (parsed.isRefund) {
+    const keys = phoneMatchKeys(parsed.phone);
+    refundedEntry = store.markLedgerRefunded(ws.id, {
+      orderRef: parsed.orderRef,
+      phoneKeys: keys,
+      note: `Estorno/Reembolso via ${parsed.source} (${parsed.eventType || 'refund'})`,
+    });
+  } else if (parsed.occasion === 'pos_venda') {
     const keys = phoneMatchKeys(parsed.phone);
     canceledCount = store.cancelPendingRecoveriesForPhone(ws.id, keys, {
       status: 'canceled_paid',
       error: 'Pagamento aprovado antes do disparo',
     });
-    const prevSend = store.findRecentSendForAttribution(ws.id, keys, 72);
-    if (prevSend) {
-      attributedSendLogId = Number(prevSend.id || 0);
-      attributedRevenue = store.parseCurrencyNumber(parsed.amount);
+    const grossVal = store.parseCurrencyNumber(parsed.amount);
+    const dedupKey = parsed.orderRef
+      ? `wh:${parsed.source}:${parsed.orderRef}`
+      : `wh:${parsed.source}:${parsed.phone}:${grossVal.toFixed(2)}:${new Date().toISOString().slice(0, 13)}`;
+    const ledRes = recordPaidConversionIntoLedger(ws.id, {
+      dedupKey,
+      source: parsed.source,
+      offerName: parsed.product || parsed.vars?.oferta || '',
+      phone: parsed.phone,
+      customerName: parsed.name,
+      orderRef: parsed.orderRef,
+      currency: parsed.currency,
+      grossAmount: grossVal,
+      rawAmount: parsed.amount,
+      paidAt: new Date().toISOString(),
+      status: 'confirmed',
+    });
+    ledgerEntry = ledRes.entry;
+    if (ledRes.attributed) {
+      attributedSendLogId = Number(ledRes.prevSend?.id || 0);
+      attributedRevenue = grossVal;
     }
   }
 
@@ -2599,6 +2823,8 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
     event: saved,
     canceledPreviousRecoveries: canceledCount,
     attributedRevenue,
+    ledgerEntry,
+    refundedEntry,
   };
 }
 
@@ -2657,6 +2883,9 @@ app.post('/v1/webhooks/events/:id/cancel', requireAuth, (req, res) => {
 });
 
 app.delete('/v1/webhooks/events', requireAuth, (req, res) => {
+  if (req.ctx.user.role !== 'admin' && store.getSplitConfig(req.ctx.workspace.id).enabled) {
+    return res.status(403).json({ ok: false, error: 'Eventos de checkout protegidos pela auditoria financeira 50/50. Apenas o Admin pode limpar.' });
+  }
   store.clearWebhookEvents(req.ctx.workspace.id);
   return res.json({ ok: true, cleared: true });
 });
@@ -2962,12 +3191,16 @@ app.post('/v1/messages', requireAuth, async (req, res) => {
   }
 
   try {
-    const result = await dispatchForWorkspace(ws.id, phone, { text: message, mediaId }, cfg, channelId);
+    const wrappedDirect = message && req.body?.trackLinks !== false
+      ? maybeWrapRecoveryLinks(ws.id, { text: message, phone, req })
+      : { text: message, linksCreated: [] };
+    const outboundDirect = wrappedDirect.text;
+    const result = await dispatchForWorkspace(ws.id, phone, { text: outboundDirect, mediaId }, cfg, channelId);
     store.appendSendLog(ws.id, {
       channelId: result.channelId || channelId,
       at: new Date().toISOString(),
       phone,
-      message: message || `[${result.mediaKind || 'mídia'}]`,
+      message: outboundDirect || `[${result.mediaKind || 'mídia'}]`,
       ok: Boolean(result.ok),
       status: result.status,
       response: result.response,
@@ -2976,7 +3209,15 @@ app.post('/v1/messages', requireAuth, async (req, res) => {
       mediaKind: result.mediaKind || '',
     });
     if (result.ok) {
-      return res.json({ ok: true, phone, provider: result.provider, channelId: result.channelId, mediaKind: result.mediaKind || '', providerStatus: result.status });
+      return res.json({
+        ok: true,
+        phone,
+        provider: result.provider,
+        channelId: result.channelId,
+        mediaKind: result.mediaKind || '',
+        trackedLinks: wrappedDirect.linksCreated.map((l) => l.code),
+        providerStatus: result.status,
+      });
     }
     return res.status(result.status === 429 ? 429 : 502).json({
       ok: false,
@@ -2988,6 +3229,479 @@ app.post('/v1/messages', requireAuth, async (req, res) => {
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || String(err) });
   }
+});
+
+// ---- Split 50/50 Active Reconciler (Noctra) + Financial Sentinel (Divergence & Silence Trap) ----
+async function reconcileWorkspaceWithNoctra(workspaceId, { days = 30, projectId = '', environment = 'LIVE', silent = false } = {}) {
+  const ws = store.getWorkspaceById(workspaceId);
+  if (!ws) return { ok: false, skipped: true, error: 'Conta não encontrada.' };
+  const trk = resolveWorkspaceTracking(workspaceId);
+  if (!trk.configured) {
+    return { ok: false, skipped: true, error: 'Tracking / Noctra não configurado nesta conta.' };
+  }
+  const splitCfg = store.getSplitConfig(workspaceId);
+  const effectiveProjectId = projectId || splitCfg.noctraProjectId || '';
+  const validDays = [0, 1, 7, 30, 90].includes(Number(days)) ? Number(days) : 30;
+
+  try {
+    const data = await fetchTrackingEndpoint(workspaceId, {
+      days: validDays,
+      environment: ['LIVE', 'TEST', 'ALL'].includes(String(environment || 'LIVE').toUpperCase()) ? String(environment).toUpperCase() : 'LIVE',
+      projectId: effectiveProjectId,
+      occasion: 'pos_venda',
+      excludePaid: 'false',
+      limit: 500,
+    });
+    const leads = Array.isArray(data.leads) ? data.leads : [];
+    let syncedNew = 0;
+    let updatedCount = 0;
+    let attributedCount = 0;
+    let organicCount = 0;
+    let skippedNoAmount = 0;
+
+    for (const lead of leads) {
+      const phone = normalizePhone(lead.phone, ws.phonePrefix || '55');
+      if (!phone) continue;
+      const vars = lead.vars && typeof lead.vars === 'object' ? lead.vars : {};
+      const orderRef = String(vars.pedido || vars.referencia || '').trim();
+      const rawPaid = String(vars.valor_pedido || '').trim();
+      const gross = store.parseCurrencyNumber(rawPaid);
+      const currency = String(vars.moeda || splitCfg.currency || 'BRL').toUpperCase();
+      const offerName = String(vars.oferta || '').trim();
+      const paidAt = lead.activityAt || new Date().toISOString();
+      const statusRaw = String(vars.status_pagamento || 'PAID').toUpperCase();
+
+      if (statusRaw === 'REFUNDED' || statusRaw === 'CHARGEBACK') {
+        store.markLedgerRefunded(workspaceId, {
+          orderRef,
+          phoneKeys: phoneMatchKeys(phone),
+          note: `Estorno confirmado via Noctra (${statusRaw})`,
+        });
+        continue;
+      }
+      if (gross <= 0) {
+        skippedNoAmount++;
+        continue;
+      }
+
+      const dedupKey = orderRef
+        ? `noctra:${orderRef}`
+        : `noctra:${phone}:${gross.toFixed(2)}:${String(paidAt).slice(0, 16)}`;
+
+      const rec = recordPaidConversionIntoLedger(workspaceId, {
+        dedupKey,
+        source: 'noctra',
+        offerName,
+        phone,
+        customerName: String(lead.name || vars.nome || '').trim(),
+        orderRef,
+        currency,
+        grossAmount: gross,
+        rawAmount: rawPaid,
+        paidAt,
+        status: 'confirmed',
+      });
+
+      store.cancelPendingRecoveriesForPhone(workspaceId, phoneMatchKeys(phone), {
+        status: 'canceled_paid',
+        error: 'Pagamento confirmado via reconciliação Noctra',
+      });
+
+      if (rec.inserted) syncedNew++;
+      else updatedCount++;
+      if (rec.attributed) attributedCount++;
+      else organicCount++;
+    }
+
+    const msg = `Noctra OK: ${leads.length} pago(s) lido(s) · ${syncedNew} novo(s) · ${attributedCount} atribuído(s) · ${organicCount} orgânico(s)`;
+    store.updateSplitSyncStatus(workspaceId, msg);
+    return {
+      ok: true,
+      totalRead: leads.length,
+      syncedNew,
+      updatedCount,
+      attributedCount,
+      organicCount,
+      skippedNoAmount,
+      offers: data.offers || [],
+      message: msg,
+    };
+  } catch (err) {
+    const errMsg = err?.message || String(err);
+    store.updateSplitSyncStatus(workspaceId, `Erro Noctra: ${errMsg}`);
+    if ((err?.status === 401 || err?.status === 403) && !silent) {
+      sec.recordEvent(null, {
+        category: 'tamper',
+        severity: 'high',
+        ruleId: 'NOCTRA_SYNC_AUTH_FAILED',
+        score: 88,
+        ip: '127.0.0.1',
+        workspaceId,
+        payloadSnippet: `Falha de autenticação na reconciliação Noctra (${ws.name}): ${errMsg}`,
+        actionTaken: 'alerted',
+      });
+      sec.sendCustomAlert({
+        title: 'ALERTA FINANCEIRO · TOKEN NOCTRA REVOGADO',
+        body: `• Conta: *${ws.name}*\n• Erro: ${errMsg}\n• Ação: verifique se o token de sincronização foi alterado/cortado pelo parceiro.`,
+        throttleKey: `noctra_auth:${workspaceId}`,
+        cooldownMs: 30 * 60_000,
+      }).catch(() => {});
+    }
+    return { ok: false, error: errMsg, status: err?.status || 502 };
+  }
+}
+
+async function evaluatePaymentClaimDivergences({ workspaceId = '', forceImmediate = false } = {}) {
+  const candidates = forceImmediate && workspaceId
+    ? store.listPaymentClaims(workspaceId, 60).filter((c) => c.status === 'pending')
+    : store.listDuePendingClaims(Date.now()).filter((c) => !workspaceId || c.workspaceId === workspaceId);
+
+  if (!candidates.length) return { checked: 0, matched: 0, divergences: 0 };
+
+  // Reconcile Noctra first for affected workspaces so we never false-alarm a paid sale
+  const affectedWsIds = [...new Set(candidates.map((c) => c.workspaceId))];
+  for (const wsId of affectedWsIds) {
+    const cfg = store.getSplitConfig(wsId);
+    if (cfg.autoReconcileNoctra) {
+      await reconcileWorkspaceWithNoctra(wsId, { days: 7, silent: true }).catch(() => {});
+    }
+  }
+
+  let matched = 0;
+  let divergences = 0;
+  const nowIso = new Date().toISOString();
+
+  for (const clm of candidates) {
+    const cfg = store.getSplitConfig(clm.workspaceId);
+    const keys = phoneMatchKeys(clm.phone);
+    const paid = store.findConfirmedLedgerForPhone(clm.workspaceId, keys, cfg.attributionHours || 72);
+    if (paid) {
+      store.updatePaymentClaim(clm.workspaceId, clm.id, {
+        status: 'matched',
+        matchedLedgerId: paid.id,
+        resolutionNote: `Confirmado automaticamente (${paid.source} · ${formatCurrency(paid.grossAmount, paid.currency)})`,
+      });
+      matched++;
+      continue;
+    }
+
+    const updated = store.updatePaymentClaim(clm.workspaceId, clm.id, {
+      status: 'divergence',
+      alertedAt: nowIso,
+      resolutionNote: `ALERTA: lead enviou "${(clm.replyText || clm.mediaType || 'comprovante').slice(0, 80)}" e gateway/Noctra NÃO confirmou pagamento após ${cfg.alertDivergenceMin}min.`,
+    });
+    divergences++;
+
+    const ws = store.getWorkspaceById(clm.workspaceId);
+    sec.recordEvent(null, {
+      category: 'tamper',
+      severity: 'high',
+      ruleId: 'FINANCE_PAYMENT_DIVERGENCE',
+      score: 92,
+      ip: '127.0.0.1',
+      workspaceId: clm.workspaceId,
+      payloadSnippet: `Lead +${clm.phone} (${clm.pushName || 'sem nome'}) mandou "${(clm.replyText || clm.mediaType).slice(0, 120)}" na conta ${ws?.name || clm.workspaceId}, mas gateway/Noctra não reportou pagamento.`,
+      actionTaken: 'divergence_flagged',
+    });
+    sec.sendCustomAlert({
+      title: 'RATOEIRA FINANCEIRA · DIVERGÊNCIA DE PAGAMENTO',
+      body: [
+        `• Conta: *${ws?.name || clm.workspaceId}* (${cfg.partnerName})`,
+        `• Lead: *${clm.pushName || 'Cliente'}* (\`+${clm.phone}\`)`,
+        `• Prova no WA: "${(clm.replyText || '[' + (clm.mediaType || 'comprovante') + ']').slice(0, 140)}"`,
+        `• Situação: Gateway/Noctra *NÃO reportou pagamento* na janela de conferência.`,
+        `• Abra a aba *Acerto → Ratoeira & Cliques* para conferir.`,
+      ].join('\n'),
+      throttleKey: `div:${clm.workspaceId}:${clm.phone}`,
+      cooldownMs: 60 * 60_000,
+    }).catch(() => {});
+  }
+
+  return { checked: candidates.length, matched, divergences };
+}
+
+let financeSentinelBusy = false;
+let financeTickCount = 0;
+async function runFinancialSentinelTick() {
+  if (financeSentinelBusy) return;
+  financeSentinelBusy = true;
+  financeTickCount++;
+  try {
+    // 1. Every minute: evaluate pending WhatsApp payment claims past grace window
+    await evaluatePaymentClaimDivergences();
+
+    // 2. Every 5 minutes: auto-reconcile Noctra for active workspaces
+    if (financeTickCount % 5 === 0) {
+      const wsIds = store.listActiveWorkspacesForAutoReconcile();
+      for (const wsId of wsIds) {
+        if (resolveWorkspaceTracking(wsId).configured) {
+          await reconcileWorkspaceWithNoctra(wsId, { days: 7, silent: true }).catch(() => {});
+        }
+      }
+    }
+
+    // 3. Every 10 minutes: Silence Sentinel (clicks/sends with 0 paid conversions)
+    if (financeTickCount % 10 === 0) {
+      const wsIds = store.listActiveWorkspacesForAutoReconcile();
+      for (const wsId of wsIds) {
+        const sum = store.getSplitSummary(wsId, { days: 7, phoneMatchKeysFn: phoneMatchKeys });
+        if (sum.silenceSentinel?.active) {
+          const ws = store.getWorkspaceById(wsId);
+          sec.sendCustomAlert({
+            title: 'SENTINELA DE SILÊNCIO · POSSÍVEL WEBHOOK DESLIGADO',
+            body: [
+              `• Conta: *${ws?.name || wsId}* (${sum.config.partnerName})`,
+              `• ${sum.silenceSentinel.message}`,
+              `• Verifique se o webhook de venda aprovada da gateway continua ativo.`,
+            ].join('\n'),
+            throttleKey: `silence:${wsId}`,
+            cooldownMs: 6 * 3600_000,
+          }).catch(() => {});
+        }
+      }
+    }
+  } catch (err) {
+    console.error('[finance-sentinel]', err?.message || err);
+  } finally {
+    financeSentinelBusy = false;
+  }
+}
+
+const financeInterval = setInterval(() => {
+  runFinancialSentinelTick().catch(() => {});
+}, 60_000);
+if (typeof financeInterval.unref === 'function') financeInterval.unref();
+
+// ---- Split 50/50 & Audit Reconciliation API Endpoints ----
+app.get('/v1/split/summary', requireAuth, (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  const days = [0, 1, 7, 15, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const summary = store.getSplitSummary(wsId, { days, phoneMatchKeysFn: phoneMatchKeys });
+  const baseUrl = resolvePublicBaseUrl(req);
+  const shareUrl = baseUrl && summary.config.shareToken ? `${baseUrl}/extrato/${summary.config.shareToken}` : '';
+  const tracking = getWorkspaceTrackingPublicStatus(wsId);
+  return res.json({
+    ok: true,
+    ...summary,
+    shareUrl,
+    baseUrl,
+    trackingConfigured: tracking.configured,
+    isAdmin: req.ctx.user.role === 'admin',
+  });
+});
+
+app.post('/v1/split/config', requireAuth, (req, res) => {
+  if (req.ctx.user.role !== 'admin') {
+    return res.status(403).json({ ok: false, error: 'Apenas o Admin pode alterar regras de comissão, taxas ou travas de auditoria.' });
+  }
+  try {
+    const updated = store.updateSplitConfig(req.ctx.workspace.id, req.body || {});
+    audit(req, 'SPLIT_CONFIG_SAVED', req.ctx.workspace.name, `Split ${updated.operatorPct}/${updated.partnerPct} · Taxa ${updated.gatewayFeePct}% + ${updated.gatewayFeeFixed} · Janela ${updated.attributionHours}h`);
+    const baseUrl = resolvePublicBaseUrl(req);
+    return res.json({
+      ok: true,
+      config: updated,
+      shareUrl: baseUrl ? `${baseUrl}/extrato/${updated.shareToken}` : '',
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/split/share/rotate', requireAuth, (req, res) => {
+  if (req.ctx.user.role !== 'admin') {
+    return res.status(403).json({ ok: false, error: 'Apenas o Admin pode girar o link de extrato.' });
+  }
+  const updated = store.rotateSplitShareToken(req.ctx.workspace.id);
+  const baseUrl = resolvePublicBaseUrl(req);
+  audit(req, 'SPLIT_SHARE_ROTATED', req.ctx.workspace.name, 'Link público somente-leitura do extrato regenerado');
+  return res.json({
+    ok: true,
+    config: updated,
+    shareUrl: baseUrl ? `${baseUrl}/extrato/${updated.shareToken}` : '',
+  });
+});
+
+app.post('/v1/split/reconcile/noctra', requireAuth, async (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  const days = [0, 1, 7, 30, 90].includes(Number(req.body?.days)) ? Number(req.body.days) : 30;
+  const projectId = String(req.body?.projectId || '').trim();
+  const environment = String(req.body?.environment || 'LIVE').toUpperCase();
+  const result = await reconcileWorkspaceWithNoctra(wsId, { days, projectId, environment });
+  if (!result.ok) {
+    return res.status(result.skipped ? 400 : (result.status || 502)).json({ ok: false, error: result.error });
+  }
+  const divRes = await evaluatePaymentClaimDivergences({ workspaceId: wsId, forceImmediate: false });
+  audit(req, 'SPLIT_NOCTRA_SYNC', req.ctx.workspace.name, result.message);
+  return res.json({ ok: true, ...result, claimCheck: divRes });
+});
+
+app.post('/v1/split/links', requireAuth, (req, res) => {
+  try {
+    const ws = req.ctx.workspace;
+    const targetUrl = String(req.body?.targetUrl || '').trim();
+    const rawPhone = String(req.body?.phone || '').trim();
+    const phone = rawPhone ? (normalizePhone(rawPhone, ws.phonePrefix || '55') || rawPhone.replace(/\D/g, '')) : '';
+    const link = store.createTrackedLink(ws.id, {
+      phone,
+      leadName: String(req.body?.leadName || '').trim(),
+      orderRef: String(req.body?.orderRef || '').trim(),
+      offerName: String(req.body?.offerName || '').trim(),
+      targetUrl,
+    });
+    const baseUrl = resolvePublicBaseUrl(req);
+    const shortUrl = `${baseUrl}/r/${link.code}`;
+    audit(req, 'TRACKED_LINK_CREATED', link.code, `${phone || 'geral'} → ${targetUrl.slice(0, 80)}`);
+    return res.status(201).json({ ok: true, link, shortUrl });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/split/manual', requireAuth, (req, res) => {
+  if (req.ctx.user.role !== 'admin') {
+    return res.status(403).json({ ok: false, error: 'Apenas o Admin pode lançar ou ajustar registros financeiros.' });
+  }
+  try {
+    const ws = req.ctx.workspace;
+    const cfg = store.getSplitConfig(ws.id);
+    const rawPhone = String(req.body?.phone || '').trim();
+    const phone = rawPhone ? (normalizePhone(rawPhone, ws.phonePrefix || '55') || rawPhone.replace(/\D/g, '')) : '';
+    const grossAmount = store.parseCurrencyNumber(req.body?.amount ?? req.body?.grossAmount ?? 0);
+    if (!phone || grossAmount <= 0) {
+      return res.status(400).json({ ok: false, error: 'Informe telefone e valor pago maior que zero.' });
+    }
+    const orderRef = String(req.body?.orderRef || '').trim();
+    const offerName = String(req.body?.offerName || '').trim();
+    const customerName = String(req.body?.customerName || '').trim();
+    const currency = String(req.body?.currency || cfg.currency || 'BRL').toUpperCase();
+    const note = String(req.body?.proofNote || 'Lançado/confirmado manualmente pelo Admin').trim();
+    const dedupKey = orderRef
+      ? `manual:${orderRef}`
+      : `manual:${phone}:${Date.now()}`;
+
+    const resLed = recordPaidConversionIntoLedger(ws.id, {
+      dedupKey,
+      source: 'manual',
+      offerName,
+      phone,
+      customerName,
+      orderRef,
+      currency,
+      grossAmount,
+      rawAmount: formatCurrency(grossAmount, currency),
+      paidAt: new Date().toISOString(),
+      status: 'confirmed',
+      forceAttributed: req.body?.attributed !== false,
+    });
+    if (note && resLed.entry?.id) {
+      store.updateLedgerEntryStatus(ws.id, resLed.entry.id, { status: 'confirmed', proofNote: note });
+    }
+    audit(req, 'SPLIT_MANUAL_ENTRY', `+${phone}`, `${formatCurrency(grossAmount, currency)} (${offerName || 'sem oferta'})`);
+    return res.status(201).json({ ok: true, entry: resLed.entry });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.patch('/v1/split/ledger/:id', requireAuth, (req, res) => {
+  if (req.ctx.user.role !== 'admin') {
+    return res.status(403).json({ ok: false, error: 'Apenas o Admin pode alterar o status de vendas no livro-razão.' });
+  }
+  try {
+    const updated = store.updateLedgerEntryStatus(req.ctx.workspace.id, req.params.id, {
+      status: req.body?.status,
+      proofNote: req.body?.proofNote,
+    });
+    audit(req, 'SPLIT_LEDGER_UPDATED', updated.id, `status=${updated.status}`);
+    return res.json({ ok: true, entry: updated });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/split/claims/check-now', requireAuth, async (req, res) => {
+  const result = await evaluatePaymentClaimDivergences({
+    workspaceId: req.ctx.workspace.id,
+    forceImmediate: Boolean(req.body?.forceImmediate),
+  });
+  return res.json({ ok: true, ...result });
+});
+
+app.post('/v1/split/claims/:id/resolve', requireAuth, (req, res) => {
+  if (req.ctx.user.role !== 'admin') {
+    return res.status(403).json({ ok: false, error: 'Apenas o Admin pode resolver alertas de divergência.' });
+  }
+  const wsId = req.ctx.workspace.id;
+  const action = String(req.body?.action || 'dismiss').toLowerCase();
+  const claims = store.listPaymentClaims(wsId, 150);
+  const claim = claims.find((c) => c.id === req.params.id);
+  if (!claim) return res.status(404).json({ ok: false, error: 'Alerta de comprovante não encontrado.' });
+
+  if (action === 'confirm_sale') {
+    const grossAmount = store.parseCurrencyNumber(req.body?.amount ?? 0);
+    if (grossAmount <= 0) {
+      return res.status(400).json({ ok: false, error: 'Informe o valor pago do comprovante para lançar no caixa.' });
+    }
+    const cfg = store.getSplitConfig(wsId);
+    const currency = String(req.body?.currency || cfg.currency || 'BRL').toUpperCase();
+    const resLed = recordPaidConversionIntoLedger(wsId, {
+      dedupKey: `claim:${claim.id}`,
+      source: 'comprovante_wa',
+      offerName: String(req.body?.offerName || '').trim(),
+      phone: claim.phone,
+      customerName: claim.pushName || 'Cliente',
+      orderRef: String(req.body?.orderRef || claim.id).trim(),
+      currency,
+      grossAmount,
+      rawAmount: formatCurrency(grossAmount, currency),
+      paidAt: claim.claimedAt || new Date().toISOString(),
+      status: 'confirmed',
+      forceAttributed: true,
+    });
+    const updatedClaim = store.updatePaymentClaim(wsId, claim.id, {
+      status: 'matched',
+      matchedLedgerId: resLed.entry?.id || '',
+      resolutionNote: `Confirmado pelo Admin via comprovante WA (${formatCurrency(grossAmount, currency)})`,
+    });
+    audit(req, 'SPLIT_CLAIM_CONFIRMED', `+${claim.phone}`, `Lançado no caixa: ${formatCurrency(grossAmount, currency)}`);
+    return res.json({ ok: true, claim: updatedClaim, entry: resLed.entry });
+  }
+
+  const updated = store.updatePaymentClaim(wsId, claim.id, {
+    status: 'dismissed',
+    resolutionNote: String(req.body?.note || 'Dispensado pelo Admin (falso positivo)').slice(0, 220),
+  });
+  audit(req, 'SPLIT_CLAIM_DISMISSED', `+${claim.phone}`, updated.resolutionNote);
+  return res.json({ ok: true, claim: updated });
+});
+
+app.post('/v1/split/settlements', requireAuth, (req, res) => {
+  if (req.ctx.user.role !== 'admin') {
+    return res.status(403).json({ ok: false, error: 'Apenas o Admin pode fechar e liquidar repasses.' });
+  }
+  try {
+    const stl = store.createSplitSettlement(req.ctx.workspace.id, {
+      label: req.body?.label || '',
+      receiptNote: req.body?.receiptNote || '',
+      createdBy: req.ctx.user.email || 'admin',
+    });
+    audit(req, 'SPLIT_SETTLEMENT_CREATED', stl.label, `${stl.entriesCount} venda(s) · Líquido ${formatCurrency(stl.netTotal, stl.currency)} · Operação ${formatCurrency(stl.operatorTotal, stl.currency)}`);
+    return res.status(201).json({ ok: true, settlement: stl });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.get('/v1/split/export', requireAuth, (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  const days = [0, 1, 7, 15, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+  const summary = store.getSplitSummary(wsId, { days, phoneMatchKeysFn: phoneMatchKeys });
+  const stamp = new Date().toISOString().slice(0, 10);
+  audit(req, 'SPLIT_EXPORT_CSV', req.ctx.workspace.name, `days=${days}, rows=${summary.paidItems.length}`);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="acerto-dispatch-${stamp}.csv"`);
+  return res.send('\uFEFF' + formatSplitLedgerCsv(summary));
 });
 
 // ---- Workspace Overview / ROI Analytics & Audit Log ----
@@ -3410,7 +4124,7 @@ const port = Number(process.env.PORT || legacyCfg0.port || 8080);
 
 const server = app.listen(port, async () => {
   console.log('');
-  console.log('Dispatch API v3.0 (Media/PTT + Cadences + Auto-Stop + Interactive Decoys + Canary + Anti-Hijack + 2FA + ROI Overview + SaaS Admin) no ar');
+  console.log('Dispatch API v3.1 (Split 50/50 + Noctra Auto-Reconciler + Tracked Links /r/ + Payment Claim Trap + Media/PTT + Cadences + 2FA + SaaS Admin) no ar');
   console.log(`  Painel:  http://localhost:${port}/`);
   console.log(`  Health:  http://localhost:${port}/health`);
   console.log(`  DB:      ${store.dbPath}`);
@@ -3430,6 +4144,7 @@ const server = app.listen(port, async () => {
 
 function gracefulShutdown() {
   clearInterval(webhookInterval);
+  clearInterval(financeInterval);
   sec.shutdown();
   for (const runner of activeRunners.values()) {
     runner.stop = true;

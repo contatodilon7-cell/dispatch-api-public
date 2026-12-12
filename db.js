@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { DEFAULT_SPLIT_CONFIG, calculateSplitAmounts, roundMoney } from './split-engine.js';
 
 export const ADMIN_WORKSPACE_ID = 'ws_admin';
 export const ADMIN_CHANNEL_ID = 'ch_admin_main';
@@ -379,6 +380,120 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     CREATE INDEX IF NOT EXISTS idx_replies_ws ON incoming_replies(workspace_id, id DESC);
     CREATE INDEX IF NOT EXISTS idx_audit_ws ON audit_logs(workspace_id, id DESC);
     CREATE INDEX IF NOT EXISTS idx_audit_all ON audit_logs(id DESC);
+
+    CREATE TABLE IF NOT EXISTS split_configs (
+      workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      partner_name TEXT NOT NULL DEFAULT 'Parceiro',
+      operator_pct REAL NOT NULL DEFAULT 50,
+      partner_pct REAL NOT NULL DEFAULT 50,
+      gateway_fee_pct REAL NOT NULL DEFAULT 0,
+      gateway_fee_fixed REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'BRL',
+      attribution_hours INTEGER NOT NULL DEFAULT 72,
+      auto_track_links INTEGER NOT NULL DEFAULT 1,
+      auto_reconcile_noctra INTEGER NOT NULL DEFAULT 1,
+      noctra_project_id TEXT NOT NULL DEFAULT '',
+      alert_divergence_min INTEGER NOT NULL DEFAULT 30,
+      alert_silence_clicks INTEGER NOT NULL DEFAULT 15,
+      alert_silence_hours INTEGER NOT NULL DEFAULT 12,
+      share_token TEXT UNIQUE NOT NULL,
+      share_enabled INTEGER NOT NULL DEFAULT 1,
+      last_sync_at TEXT NOT NULL DEFAULT '',
+      last_sync_status TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS financial_ledger (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      dedup_key TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'webhook',
+      offer_name TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL,
+      customer_name TEXT NOT NULL DEFAULT '',
+      order_ref TEXT NOT NULL DEFAULT '',
+      currency TEXT NOT NULL DEFAULT 'BRL',
+      gross_amount REAL NOT NULL DEFAULT 0,
+      fee_amount REAL NOT NULL DEFAULT 0,
+      net_amount REAL NOT NULL DEFAULT 0,
+      operator_pct REAL NOT NULL DEFAULT 50,
+      operator_share REAL NOT NULL DEFAULT 0,
+      partner_share REAL NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'confirmed',
+      attributed INTEGER NOT NULL DEFAULT 1,
+      attributed_send_log_id INTEGER NOT NULL DEFAULT 0,
+      attributed_send_at TEXT NOT NULL DEFAULT '',
+      attributed_click_id TEXT NOT NULL DEFAULT '',
+      attributed_click_at TEXT NOT NULL DEFAULT '',
+      paid_at TEXT NOT NULL,
+      settlement_id TEXT NOT NULL DEFAULT '',
+      proof_note TEXT NOT NULL DEFAULT '',
+      raw_amount TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(workspace_id, dedup_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS split_settlements (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'BRL',
+      entries_count INTEGER NOT NULL DEFAULT 0,
+      gross_total REAL NOT NULL DEFAULT 0,
+      fee_total REAL NOT NULL DEFAULT 0,
+      net_total REAL NOT NULL DEFAULT 0,
+      operator_total REAL NOT NULL DEFAULT 0,
+      partner_total REAL NOT NULL DEFAULT 0,
+      receipt_note TEXT NOT NULL DEFAULT '',
+      paid_at TEXT NOT NULL,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tracked_links (
+      code TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      phone TEXT NOT NULL DEFAULT '',
+      lead_name TEXT NOT NULL DEFAULT '',
+      order_ref TEXT NOT NULL DEFAULT '',
+      offer_name TEXT NOT NULL DEFAULT '',
+      target_url TEXT NOT NULL,
+      send_log_id INTEGER NOT NULL DEFAULT 0,
+      clicks INTEGER NOT NULL DEFAULT 0,
+      first_clicked_at TEXT NOT NULL DEFAULT '',
+      last_clicked_at TEXT NOT NULL DEFAULT '',
+      last_click_ip TEXT NOT NULL DEFAULT '',
+      last_click_ua TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_claims (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      phone TEXT NOT NULL,
+      push_name TEXT NOT NULL DEFAULT '',
+      reply_text TEXT NOT NULL DEFAULT '',
+      media_type TEXT NOT NULL DEFAULT '',
+      send_log_id INTEGER NOT NULL DEFAULT 0,
+      claimed_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      matched_ledger_id TEXT NOT NULL DEFAULT '',
+      alerted_at TEXT NOT NULL DEFAULT '',
+      resolution_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ledger_ws_paid ON financial_ledger(workspace_id, paid_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ledger_ws_phone ON financial_ledger(workspace_id, phone);
+    CREATE INDEX IF NOT EXISTS idx_ledger_ws_status ON financial_ledger(workspace_id, status, settlement_id);
+    CREATE INDEX IF NOT EXISTS idx_settle_ws ON split_settlements(workspace_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_links_ws ON tracked_links(workspace_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_links_ws_phone ON tracked_links(workspace_id, phone);
+    CREATE INDEX IF NOT EXISTS idx_claims_ws ON payment_claims(workspace_id, claimed_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_claims_status ON payment_claims(status, claimed_at);
   `);
 
   // Safe schema migrations for existing SQLite databases (preserves live sessions & data)
@@ -432,6 +547,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     addColIfMissing('webhook_events', 'attributed_send_log_id', 'attributed_send_log_id INTEGER NOT NULL DEFAULT 0');
 
     addColIfMissing('send_logs', 'media_kind', "media_kind TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('incoming_replies', 'media_type', "media_type TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('incoming_replies', 'payment_claim', 'payment_claim INTEGER NOT NULL DEFAULT 0');
   }
 
   function kvGet(workspaceId, key) {
@@ -2041,12 +2158,15 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return canceled;
   }
 
-  function findRecentSendForAttribution(workspaceId, phoneKeys = [], hours = 72) {
+  function findRecentSendForAttribution(workspaceId, phoneKeys = [], hours = 72, beforeIso = '') {
     if (!phoneKeys.length) return null;
-    const cutoff = new Date(Date.now() - hours * 3600_000).toISOString();
+    const refMs = beforeIso ? Date.parse(beforeIso) : Date.now();
+    const anchorMs = Number.isFinite(refMs) ? refMs : Date.now();
+    const cutoff = new Date(anchorMs - hours * 3600_000).toISOString();
+    const upperBound = new Date(anchorMs + 5 * 60_000).toISOString();
     const rows = db
-      .prepare('SELECT id, phone, at, occasion, mode FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ? ORDER BY id DESC LIMIT 300')
-      .all(workspaceId, cutoff);
+      .prepare('SELECT id, phone, at, occasion, mode, name FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ? AND at <= ? ORDER BY id DESC LIMIT 500')
+      .all(workspaceId, cutoff, upperBound);
     const set = new Set(phoneKeys);
     for (const r of rows) {
       const d = String(r.phone || '').replace(/\D/g, '');
@@ -2512,17 +2632,19 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   }
 
   // ---- Incoming Replies ----
-  function insertIncomingReply(workspaceId, { channelId = '', phone, pushName = '', text = '', actionTaken = 'logged', createdAt }) {
+  function insertIncomingReply(workspaceId, { channelId = '', phone, pushName = '', text = '', mediaType = '', paymentClaim = false, actionTaken = 'logged', createdAt }) {
     const at = createdAt || new Date().toISOString();
     const res = db.prepare(`
-      INSERT INTO incoming_replies (workspace_id, channel_id, phone, push_name, text, action_taken, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO incoming_replies (workspace_id, channel_id, phone, push_name, text, media_type, payment_claim, action_taken, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       workspaceId,
       String(channelId || ''),
       String(phone || '').replace(/\D/g, ''),
       String(pushName || '').slice(0, 80),
       String(text || '').slice(0, 800),
+      String(mediaType || '').slice(0, 24),
+      paymentClaim ? 1 : 0,
       String(actionTaken || 'logged').slice(0, 64),
       at
     );
@@ -2539,6 +2661,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         phone: r.phone,
         pushName: r.push_name,
         text: r.text,
+        mediaType: r.media_type || '',
+        paymentClaim: Boolean(r.payment_claim),
         actionTaken: r.action_taken,
         createdAt: r.created_at,
       }));
@@ -2774,6 +2898,830 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return destFilePath;
   }
 
+  // ---- Split 50/50 Config, Financial Ledger, Tracked Links, Payment Claims & Settlements ----
+  function mapSplitConfigRow(r) {
+    return {
+      workspaceId: r.workspace_id,
+      enabled: Boolean(r.enabled),
+      partnerName: r.partner_name || 'Parceiro',
+      operatorPct: Number(r.operator_pct ?? 50),
+      partnerPct: Number(r.partner_pct ?? 50),
+      gatewayFeePct: Number(r.gateway_fee_pct || 0),
+      gatewayFeeFixed: Number(r.gateway_fee_fixed || 0),
+      currency: r.currency || 'BRL',
+      attributionHours: Number(r.attribution_hours || 72),
+      autoTrackLinks: Boolean(r.auto_track_links),
+      autoReconcileNoctra: Boolean(r.auto_reconcile_noctra),
+      noctraProjectId: r.noctra_project_id || '',
+      alertDivergenceMin: Number(r.alert_divergence_min || 30),
+      alertSilenceClicks: Number(r.alert_silence_clicks || 15),
+      alertSilenceHours: Number(r.alert_silence_hours || 12),
+      shareToken: r.share_token,
+      shareEnabled: Boolean(r.share_enabled),
+      lastSyncAt: r.last_sync_at || '',
+      lastSyncStatus: r.last_sync_status || '',
+      updatedAt: r.updated_at || '',
+    };
+  }
+
+  function getSplitConfig(workspaceId) {
+    let row = db.prepare('SELECT * FROM split_configs WHERE workspace_id = ?').get(workspaceId);
+    if (!row) {
+      const now = new Date().toISOString();
+      const shareToken = randomToken('ext_', 16);
+      db.prepare(`
+        INSERT INTO split_configs (
+          workspace_id, enabled, partner_name, operator_pct, partner_pct,
+          gateway_fee_pct, gateway_fee_fixed, currency, attribution_hours,
+          auto_track_links, auto_reconcile_noctra, noctra_project_id,
+          alert_divergence_min, alert_silence_clicks, alert_silence_hours,
+          share_token, share_enabled, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)
+      `).run(
+        workspaceId,
+        DEFAULT_SPLIT_CONFIG.enabled ? 1 : 0,
+        DEFAULT_SPLIT_CONFIG.partnerName,
+        DEFAULT_SPLIT_CONFIG.operatorPct,
+        DEFAULT_SPLIT_CONFIG.partnerPct,
+        DEFAULT_SPLIT_CONFIG.gatewayFeePct,
+        DEFAULT_SPLIT_CONFIG.gatewayFeeFixed,
+        DEFAULT_SPLIT_CONFIG.currency,
+        DEFAULT_SPLIT_CONFIG.attributionHours,
+        DEFAULT_SPLIT_CONFIG.autoTrackLinks ? 1 : 0,
+        DEFAULT_SPLIT_CONFIG.autoReconcileNoctra ? 1 : 0,
+        DEFAULT_SPLIT_CONFIG.alertDivergenceMin,
+        DEFAULT_SPLIT_CONFIG.alertSilenceClicks,
+        DEFAULT_SPLIT_CONFIG.alertSilenceHours,
+        shareToken,
+        DEFAULT_SPLIT_CONFIG.shareEnabled ? 1 : 0,
+        now
+      );
+      row = db.prepare('SELECT * FROM split_configs WHERE workspace_id = ?').get(workspaceId);
+    }
+    return mapSplitConfigRow(row);
+  }
+
+  function getSplitConfigByShareToken(shareToken) {
+    const clean = String(shareToken || '').trim();
+    if (!clean) return null;
+    const row = db.prepare('SELECT * FROM split_configs WHERE share_token = ? AND share_enabled = 1').get(clean);
+    return row ? mapSplitConfigRow(row) : null;
+  }
+
+  function updateSplitConfig(workspaceId, patch = {}) {
+    const cur = getSplitConfig(workspaceId);
+    const now = new Date().toISOString();
+    const enabled = patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : (cur.enabled ? 1 : 0);
+    const partnerName = patch.partnerName !== undefined
+      ? (String(patch.partnerName || '').trim().slice(0, 60) || 'Parceiro')
+      : cur.partnerName;
+    const opPct = patch.operatorPct !== undefined
+      ? Math.max(0, Math.min(100, roundMoney(Number(patch.operatorPct))))
+      : cur.operatorPct;
+    const partPct = roundMoney(100 - opPct);
+    const feePct = patch.gatewayFeePct !== undefined
+      ? Math.max(0, Math.min(80, roundMoney(Number(patch.gatewayFeePct) || 0)))
+      : cur.gatewayFeePct;
+    const feeFixed = patch.gatewayFeeFixed !== undefined
+      ? Math.max(0, Math.min(500, roundMoney(Number(patch.gatewayFeeFixed) || 0)))
+      : cur.gatewayFeeFixed;
+    const currency = patch.currency !== undefined && ['BRL', 'MXN', 'USD', 'EUR'].includes(String(patch.currency).toUpperCase())
+      ? String(patch.currency).toUpperCase()
+      : cur.currency;
+    const attributionHours = patch.attributionHours !== undefined
+      ? Math.max(1, Math.min(720, Math.round(Number(patch.attributionHours) || 72)))
+      : cur.attributionHours;
+    const autoTrackLinks = patch.autoTrackLinks !== undefined ? (patch.autoTrackLinks ? 1 : 0) : (cur.autoTrackLinks ? 1 : 0);
+    const autoReconcileNoctra = patch.autoReconcileNoctra !== undefined ? (patch.autoReconcileNoctra ? 1 : 0) : (cur.autoReconcileNoctra ? 1 : 0);
+    const noctraProjectId = patch.noctraProjectId !== undefined
+      ? String(patch.noctraProjectId || '').trim().slice(0, 100)
+      : cur.noctraProjectId;
+    const alertDivergenceMin = patch.alertDivergenceMin !== undefined
+      ? Math.max(1, Math.min(1440, Math.round(Number(patch.alertDivergenceMin) || 30)))
+      : cur.alertDivergenceMin;
+    const alertSilenceClicks = patch.alertSilenceClicks !== undefined
+      ? Math.max(3, Math.min(500, Math.round(Number(patch.alertSilenceClicks) || 15)))
+      : cur.alertSilenceClicks;
+    const alertSilenceHours = patch.alertSilenceHours !== undefined
+      ? Math.max(1, Math.min(168, Math.round(Number(patch.alertSilenceHours) || 12)))
+      : cur.alertSilenceHours;
+    const shareEnabled = patch.shareEnabled !== undefined ? (patch.shareEnabled ? 1 : 0) : (cur.shareEnabled ? 1 : 0);
+
+    db.prepare(`
+      UPDATE split_configs
+      SET enabled = ?, partner_name = ?, operator_pct = ?, partner_pct = ?,
+          gateway_fee_pct = ?, gateway_fee_fixed = ?, currency = ?, attribution_hours = ?,
+          auto_track_links = ?, auto_reconcile_noctra = ?, noctra_project_id = ?,
+          alert_divergence_min = ?, alert_silence_clicks = ?, alert_silence_hours = ?,
+          share_enabled = ?, updated_at = ?
+      WHERE workspace_id = ?
+    `).run(
+      enabled, partnerName, opPct, partPct, feePct, feeFixed, currency, attributionHours,
+      autoTrackLinks, autoReconcileNoctra, noctraProjectId,
+      alertDivergenceMin, alertSilenceClicks, alertSilenceHours,
+      shareEnabled, now, workspaceId
+    );
+    return getSplitConfig(workspaceId);
+  }
+
+  function updateSplitSyncStatus(workspaceId, statusText = '') {
+    getSplitConfig(workspaceId);
+    const now = new Date().toISOString();
+    db.prepare('UPDATE split_configs SET last_sync_at = ?, last_sync_status = ? WHERE workspace_id = ?')
+      .run(now, String(statusText || '').slice(0, 220), workspaceId);
+  }
+
+  function rotateSplitShareToken(workspaceId) {
+    getSplitConfig(workspaceId);
+    const nextTok = randomToken('ext_', 16);
+    const now = new Date().toISOString();
+    db.prepare('UPDATE split_configs SET share_token = ?, updated_at = ? WHERE workspace_id = ?')
+      .run(nextTok, now, workspaceId);
+    return getSplitConfig(workspaceId);
+  }
+
+  function listActiveWorkspacesForAutoReconcile() {
+    return db.prepare(`
+      SELECT w.id FROM workspaces w
+      LEFT JOIN split_configs sc ON sc.workspace_id = w.id
+      WHERE w.status = 'active'
+        AND COALESCE(sc.enabled, 1) = 1
+        AND COALESCE(sc.auto_reconcile_noctra, 1) = 1
+    `).all().map((r) => r.id);
+  }
+
+  // ---- Tracked Recovery Links (/r/:code) ----
+  function mapTrackedLinkRow(r) {
+    return {
+      code: r.code,
+      workspaceId: r.workspace_id,
+      phone: r.phone,
+      leadName: r.lead_name,
+      orderRef: r.order_ref,
+      offerName: r.offer_name,
+      targetUrl: r.target_url,
+      sendLogId: Number(r.send_log_id || 0),
+      clicks: Number(r.clicks || 0),
+      firstClickedAt: r.first_clicked_at || '',
+      lastClickedAt: r.last_clicked_at || '',
+      lastClickIp: r.last_click_ip || '',
+      lastClickUa: r.last_click_ua || '',
+      createdAt: r.created_at,
+    };
+  }
+
+  function createTrackedLink(workspaceId, { phone = '', leadName = '', orderRef = '', offerName = '', targetUrl, sendLogId = 0 }) {
+    const cleanUrl = String(targetUrl || '').trim();
+    if (!/^https?:\/\//i.test(cleanUrl)) throw new Error('Informe uma URL de destino válida (http:// ou https://).');
+    const code = crypto.randomBytes(5).toString('base64url').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || crypto.randomBytes(4).toString('hex');
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO tracked_links (code, workspace_id, phone, lead_name, order_ref, offer_name, target_url, send_log_id, clicks, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+    `).run(
+      code,
+      workspaceId,
+      String(phone || '').replace(/\D/g, ''),
+      String(leadName || '').slice(0, 100),
+      String(orderRef || '').slice(0, 80),
+      String(offerName || '').slice(0, 80),
+      cleanUrl.slice(0, 1500),
+      Number(sendLogId || 0),
+      now
+    );
+    return getTrackedLinkByCode(code);
+  }
+
+  function getTrackedLinkByCode(code) {
+    const clean = String(code || '').trim();
+    if (!clean) return null;
+    const r = db.prepare('SELECT * FROM tracked_links WHERE code = ?').get(clean);
+    return r ? mapTrackedLinkRow(r) : null;
+  }
+
+  function recordTrackedLinkClick(code, { ip = '', userAgent = '' } = {}) {
+    const cur = getTrackedLinkByCode(code);
+    if (!cur) return null;
+    const now = new Date().toISOString();
+    db.prepare(`
+      UPDATE tracked_links
+      SET clicks = clicks + 1,
+          first_clicked_at = CASE WHEN first_clicked_at = '' THEN ? ELSE first_clicked_at END,
+          last_clicked_at = ?,
+          last_click_ip = ?,
+          last_click_ua = ?
+      WHERE code = ?
+    `).run(now, now, String(ip || '').slice(0, 64), String(userAgent || '').slice(0, 260), cur.code);
+    return getTrackedLinkByCode(cur.code);
+  }
+
+  function listTrackedLinks(workspaceId, limit = 60) {
+    return db
+      .prepare('SELECT * FROM tracked_links WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?')
+      .all(workspaceId, Math.min(150, Math.max(10, Number(limit) || 60)))
+      .map(mapTrackedLinkRow);
+  }
+
+  function findRecentClickForAttribution(workspaceId, phoneKeys = [], hours = 72, beforeIso = '') {
+    if (!phoneKeys.length) return null;
+    const refMs = beforeIso ? Date.parse(beforeIso) : Date.now();
+    const anchorMs = Number.isFinite(refMs) ? refMs : Date.now();
+    const cutoff = new Date(anchorMs - hours * 3600_000).toISOString();
+    const upperBound = new Date(anchorMs + 5 * 60_000).toISOString();
+    const rows = db
+      .prepare(`
+        SELECT * FROM tracked_links
+        WHERE workspace_id = ? AND clicks > 0 AND last_clicked_at >= ? AND first_clicked_at <= ?
+        ORDER BY last_clicked_at DESC
+        LIMIT 300
+      `)
+      .all(workspaceId, cutoff, upperBound);
+    const set = new Set(phoneKeys);
+    for (const r of rows) {
+      const d = String(r.phone || '').replace(/\D/g, '');
+      if (set.has(d)) return mapTrackedLinkRow(r);
+    }
+    return null;
+  }
+
+  // ---- Append-Only Financial Ledger ----
+  function mapLedgerRow(r) {
+    return {
+      id: r.id,
+      workspaceId: r.workspace_id,
+      dedupKey: r.dedup_key,
+      source: r.source,
+      offerName: r.offer_name,
+      phone: r.phone,
+      customerName: r.customer_name,
+      orderRef: r.order_ref,
+      currency: r.currency,
+      grossAmount: Number(r.gross_amount || 0),
+      feeAmount: Number(r.fee_amount || 0),
+      netAmount: Number(r.net_amount || 0),
+      operatorPct: Number(r.operator_pct ?? 50),
+      operatorShare: Number(r.operator_share || 0),
+      partnerShare: Number(r.partner_share || 0),
+      status: r.status,
+      attributed: Boolean(r.attributed),
+      attributedSendLogId: Number(r.attributed_send_log_id || 0),
+      attributedSendAt: r.attributed_send_at || '',
+      attributedClickId: r.attributed_click_id || '',
+      attributedClickAt: r.attributed_click_at || '',
+      paidAt: r.paid_at,
+      settlementId: r.settlement_id || '',
+      proofNote: r.proof_note || '',
+      rawAmount: r.raw_amount || '',
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  function upsertLedgerEntry(workspaceId, entry) {
+    const cfg = getSplitConfig(workspaceId);
+    const now = new Date().toISOString();
+    const dedupKey = String(entry.dedupKey || '').trim().slice(0, 160);
+    if (!dedupKey) throw new Error('dedupKey obrigatório no livro-razão.');
+
+    const existing = db.prepare('SELECT * FROM financial_ledger WHERE workspace_id = ? AND dedup_key = ?').get(workspaceId, dedupKey);
+    const calc = calculateSplitAmounts(entry.grossAmount, {
+      operatorPct: entry.operatorPct ?? cfg.operatorPct,
+      gatewayFeePct: entry.gatewayFeePct ?? cfg.gatewayFeePct,
+      gatewayFeeFixed: entry.gatewayFeeFixed ?? cfg.gatewayFeeFixed,
+    });
+    const desiredStatus = ['confirmed', 'refunded', 'disputed', 'settled'].includes(entry.status) ? entry.status : 'confirmed';
+
+    if (existing) {
+      // Protect settled entries from silent mutation, allow confirmed -> refunded transition
+      if (existing.status === 'settled') {
+        if (desiredStatus === 'refunded') {
+          db.prepare("UPDATE financial_ledger SET status = 'refunded', proof_note = ?, updated_at = ? WHERE id = ?")
+            .run(`${existing.proof_note} · ESTORNO pós-fechamento`.slice(0, 320), now, existing.id);
+        }
+        return { entry: mapLedgerRow(db.prepare('SELECT * FROM financial_ledger WHERE id = ?').get(existing.id)), inserted: false };
+      }
+      const nextStatus = existing.status === 'refunded' ? 'refunded' : desiredStatus;
+      const nextAttr = existing.attributed || (entry.attributed ? 1 : 0);
+      db.prepare(`
+        UPDATE financial_ledger
+        SET offer_name = CASE WHEN ? != '' THEN ? ELSE offer_name END,
+            customer_name = CASE WHEN ? != '' THEN ? ELSE customer_name END,
+            order_ref = CASE WHEN ? != '' THEN ? ELSE order_ref END,
+            status = ?,
+            attributed = ?,
+            attributed_send_log_id = CASE WHEN attributed_send_log_id = 0 THEN ? ELSE attributed_send_log_id END,
+            attributed_send_at = CASE WHEN attributed_send_at = '' THEN ? ELSE attributed_send_at END,
+            attributed_click_id = CASE WHEN attributed_click_id = '' THEN ? ELSE attributed_click_id END,
+            attributed_click_at = CASE WHEN attributed_click_at = '' THEN ? ELSE attributed_click_at END,
+            proof_note = CASE WHEN proof_note = '' THEN ? ELSE proof_note END,
+            updated_at = ?
+        WHERE id = ?
+      `).run(
+        String(entry.offerName || '').slice(0, 80), String(entry.offerName || '').slice(0, 80),
+        String(entry.customerName || '').slice(0, 100), String(entry.customerName || '').slice(0, 100),
+        String(entry.orderRef || '').slice(0, 80), String(entry.orderRef || '').slice(0, 80),
+        nextStatus,
+        nextAttr ? 1 : 0,
+        Number(entry.attributedSendLogId || 0),
+        String(entry.attributedSendAt || ''),
+        String(entry.attributedClickId || ''),
+        String(entry.attributedClickAt || ''),
+        String(entry.proofNote || '').slice(0, 320),
+        now,
+        existing.id
+      );
+      return { entry: mapLedgerRow(db.prepare('SELECT * FROM financial_ledger WHERE id = ?').get(existing.id)), inserted: false };
+    }
+
+    const id = 'led_' + crypto.randomBytes(6).toString('hex');
+    db.prepare(`
+      INSERT INTO financial_ledger (
+        id, workspace_id, dedup_key, source, offer_name, phone, customer_name, order_ref,
+        currency, gross_amount, fee_amount, net_amount, operator_pct, operator_share, partner_share,
+        status, attributed, attributed_send_log_id, attributed_send_at, attributed_click_id, attributed_click_at,
+        paid_at, settlement_id, proof_note, raw_amount, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
+    `).run(
+      id,
+      workspaceId,
+      dedupKey,
+      String(entry.source || 'webhook').slice(0, 32),
+      String(entry.offerName || '').slice(0, 80),
+      String(entry.phone || '').replace(/\D/g, ''),
+      String(entry.customerName || '').slice(0, 100),
+      String(entry.orderRef || '').slice(0, 80),
+      String(entry.currency || cfg.currency || 'BRL').toUpperCase().slice(0, 8),
+      calc.gross,
+      calc.fee,
+      calc.net,
+      calc.operatorPct,
+      calc.operatorShare,
+      calc.partnerShare,
+      desiredStatus,
+      entry.attributed ? 1 : 0,
+      Number(entry.attributedSendLogId || 0),
+      String(entry.attributedSendAt || ''),
+      String(entry.attributedClickId || ''),
+      String(entry.attributedClickAt || ''),
+      String(entry.paidAt || now),
+      String(entry.proofNote || '').slice(0, 320),
+      String(entry.rawAmount || '').slice(0, 48),
+      now,
+      now
+    );
+    return { entry: mapLedgerRow(db.prepare('SELECT * FROM financial_ledger WHERE id = ?').get(id)), inserted: true };
+  }
+
+  function markLedgerRefunded(workspaceId, { orderRef = '', phoneKeys = [], note = 'Estorno / Reembolso recebido' } = {}) {
+    const now = new Date().toISOString();
+    const cleanRef = String(orderRef || '').trim();
+    if (cleanRef) {
+      const hit = db.prepare("SELECT * FROM financial_ledger WHERE workspace_id = ? AND order_ref = ? AND status != 'refunded' ORDER BY created_at DESC LIMIT 1")
+        .get(workspaceId, cleanRef);
+      if (hit) {
+        db.prepare("UPDATE financial_ledger SET status = 'refunded', proof_note = ?, updated_at = ? WHERE id = ?")
+          .run(`${hit.proof_note ? hit.proof_note + ' · ' : ''}${note}`.slice(0, 320), now, hit.id);
+        return mapLedgerRow(db.prepare('SELECT * FROM financial_ledger WHERE id = ?').get(hit.id));
+      }
+    }
+    if (phoneKeys.length) {
+      const set = new Set(phoneKeys);
+      const rows = db.prepare("SELECT * FROM financial_ledger WHERE workspace_id = ? AND status IN ('confirmed', 'settled') ORDER BY paid_at DESC LIMIT 120")
+        .all(workspaceId);
+      for (const r of rows) {
+        if (set.has(String(r.phone || '').replace(/\D/g, ''))) {
+          db.prepare("UPDATE financial_ledger SET status = 'refunded', proof_note = ?, updated_at = ? WHERE id = ?")
+            .run(`${r.proof_note ? r.proof_note + ' · ' : ''}${note}`.slice(0, 320), now, r.id);
+          return mapLedgerRow(db.prepare('SELECT * FROM financial_ledger WHERE id = ?').get(r.id));
+        }
+      }
+    }
+    return null;
+  }
+
+  function updateLedgerEntryStatus(workspaceId, id, { status, proofNote }) {
+    const cur = db.prepare('SELECT * FROM financial_ledger WHERE workspace_id = ? AND id = ?').get(workspaceId, id);
+    if (!cur) throw new Error('Registro financeiro não encontrado.');
+    const valid = ['confirmed', 'refunded', 'disputed'].includes(status) ? status : cur.status;
+    const nextNote = proofNote !== undefined ? String(proofNote || '').slice(0, 320) : cur.proof_note;
+    db.prepare('UPDATE financial_ledger SET status = ?, proof_note = ?, updated_at = ? WHERE id = ?')
+      .run(valid, nextNote, new Date().toISOString(), cur.id);
+    return mapLedgerRow(db.prepare('SELECT * FROM financial_ledger WHERE id = ?').get(cur.id));
+  }
+
+  function findConfirmedLedgerForPhone(workspaceId, phoneKeys = [], hours = 72) {
+    if (!phoneKeys.length) return null;
+    const cutoff = new Date(Date.now() - hours * 3600_000).toISOString();
+    const rows = db.prepare("SELECT * FROM financial_ledger WHERE workspace_id = ? AND status IN ('confirmed', 'settled') AND paid_at >= ? ORDER BY paid_at DESC LIMIT 300")
+      .all(workspaceId, cutoff);
+    const set = new Set(phoneKeys);
+    for (const r of rows) {
+      if (set.has(String(r.phone || '').replace(/\D/g, ''))) return mapLedgerRow(r);
+    }
+    return null;
+  }
+
+  // ---- Settlements (Fechamentos / Repasses) ----
+  function mapSettlementRow(r) {
+    return {
+      id: r.id,
+      workspaceId: r.workspace_id,
+      label: r.label,
+      currency: r.currency,
+      entriesCount: Number(r.entries_count || 0),
+      grossTotal: Number(r.gross_total || 0),
+      feeTotal: Number(r.fee_total || 0),
+      netTotal: Number(r.net_total || 0),
+      operatorTotal: Number(r.operator_total || 0),
+      partnerTotal: Number(r.partner_total || 0),
+      receiptNote: r.receipt_note || '',
+      paidAt: r.paid_at,
+      createdBy: r.created_by || '',
+      createdAt: r.created_at,
+    };
+  }
+
+  function createSplitSettlement(workspaceId, { label = '', receiptNote = '', createdBy = '' } = {}) {
+    const cfg = getSplitConfig(workspaceId);
+    const openRows = db.prepare(`
+      SELECT * FROM financial_ledger
+      WHERE workspace_id = ? AND status = 'confirmed' AND attributed = 1 AND settlement_id = ''
+      ORDER BY paid_at ASC
+    `).all(workspaceId);
+
+    if (!openRows.length) {
+      throw new Error('Não há vendas recuperadas confirmadas em aberto para fechar neste momento.');
+    }
+
+    const existingCount = Number(db.prepare('SELECT COUNT(*) AS n FROM split_settlements WHERE workspace_id = ?').get(workspaceId)?.n || 0);
+    const now = new Date().toISOString();
+    const id = 'stl_' + crypto.randomBytes(6).toString('hex');
+    const finalLabel = String(label || '').trim().slice(0, 80) || `Fechamento #${String(existingCount + 1).padStart(2, '0')} · ${todayKeyBr()}`;
+
+    let grossTotal = 0;
+    let feeTotal = 0;
+    let netTotal = 0;
+    let operatorTotal = 0;
+    let partnerTotal = 0;
+    for (const r of openRows) {
+      grossTotal += Number(r.gross_amount || 0);
+      feeTotal += Number(r.fee_amount || 0);
+      netTotal += Number(r.net_amount || 0);
+      operatorTotal += Number(r.operator_share || 0);
+      partnerTotal += Number(r.partner_share || 0);
+    }
+
+    db.prepare(`
+      INSERT INTO split_settlements (
+        id, workspace_id, label, currency, entries_count,
+        gross_total, fee_total, net_total, operator_total, partner_total,
+        receipt_note, paid_at, created_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      workspaceId,
+      finalLabel,
+      cfg.currency || 'BRL',
+      openRows.length,
+      roundMoney(grossTotal),
+      roundMoney(feeTotal),
+      roundMoney(netTotal),
+      roundMoney(operatorTotal),
+      roundMoney(partnerTotal),
+      String(receiptNote || '').slice(0, 260),
+      now,
+      String(createdBy || '').slice(0, 120),
+      now
+    );
+
+    const upd = db.prepare("UPDATE financial_ledger SET status = 'settled', settlement_id = ?, updated_at = ? WHERE id = ?");
+    for (const r of openRows) {
+      upd.run(id, now, r.id);
+    }
+
+    return mapSettlementRow(db.prepare('SELECT * FROM split_settlements WHERE id = ?').get(id));
+  }
+
+  function listSplitSettlements(workspaceId, limit = 40) {
+    return db
+      .prepare('SELECT * FROM split_settlements WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?')
+      .all(workspaceId, Math.min(100, Math.max(5, Number(limit) || 40)))
+      .map(mapSettlementRow);
+  }
+
+  // ---- Payment Claims / Financial Divergence Trap ----
+  function mapClaimRow(r) {
+    return {
+      id: r.id,
+      workspaceId: r.workspace_id,
+      phone: r.phone,
+      pushName: r.push_name,
+      replyText: r.reply_text,
+      mediaType: r.media_type,
+      sendLogId: Number(r.send_log_id || 0),
+      claimedAt: r.claimed_at,
+      status: r.status,
+      matchedLedgerId: r.matched_ledger_id || '',
+      alertedAt: r.alerted_at || '',
+      resolutionNote: r.resolution_note || '',
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  function createPaymentClaim(workspaceId, { phone, pushName = '', replyText = '', mediaType = '', sendLogId = 0, claimedAt, status = 'pending', matchedLedgerId = '', resolutionNote = '' }) {
+    const cleanPhone = String(phone || '').replace(/\D/g, '');
+    const now = new Date().toISOString();
+    // Avoid duplicate open claims for the same phone within 2 hours
+    const cutoff = new Date(Date.now() - 2 * 3600_000).toISOString();
+    const recent = db.prepare("SELECT * FROM payment_claims WHERE workspace_id = ? AND phone = ? AND status IN ('pending', 'divergence') AND claimed_at >= ? ORDER BY claimed_at DESC LIMIT 1")
+      .get(workspaceId, cleanPhone, cutoff);
+    if (recent) {
+      db.prepare('UPDATE payment_claims SET reply_text = ?, media_type = CASE WHEN ? != \'\' THEN ? ELSE media_type END, updated_at = ? WHERE id = ?')
+        .run(String(replyText || recent.reply_text).slice(0, 600), String(mediaType || ''), String(mediaType || ''), now, recent.id);
+      return mapClaimRow(db.prepare('SELECT * FROM payment_claims WHERE id = ?').get(recent.id));
+    }
+
+    const id = 'clm_' + crypto.randomBytes(6).toString('hex');
+    db.prepare(`
+      INSERT INTO payment_claims (
+        id, workspace_id, phone, push_name, reply_text, media_type, send_log_id,
+        claimed_at, status, matched_ledger_id, alerted_at, resolution_note, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)
+    `).run(
+      id,
+      workspaceId,
+      cleanPhone,
+      String(pushName || '').slice(0, 80),
+      String(replyText || '').slice(0, 600),
+      String(mediaType || '').slice(0, 24),
+      Number(sendLogId || 0),
+      String(claimedAt || now),
+      ['pending', 'matched', 'divergence', 'dismissed'].includes(status) ? status : 'pending',
+      String(matchedLedgerId || ''),
+      String(resolutionNote || '').slice(0, 260),
+      now,
+      now
+    );
+    return mapClaimRow(db.prepare('SELECT * FROM payment_claims WHERE id = ?').get(id));
+  }
+
+  function listPaymentClaims(workspaceId, limit = 60) {
+    return db
+      .prepare('SELECT * FROM payment_claims WHERE workspace_id = ? ORDER BY claimed_at DESC LIMIT ?')
+      .all(workspaceId, Math.min(150, Math.max(10, Number(limit) || 60)))
+      .map(mapClaimRow);
+  }
+
+  function listDuePendingClaims(nowMs = Date.now()) {
+    const rows = db.prepare(`
+      SELECT pc.*, COALESCE(sc.alert_divergence_min, 30) AS wait_min
+      FROM payment_claims pc
+      LEFT JOIN split_configs sc ON sc.workspace_id = pc.workspace_id
+      WHERE pc.status = 'pending'
+      ORDER BY pc.claimed_at ASC
+      LIMIT 100
+    `).all();
+    return rows.filter((r) => {
+      const ts = Date.parse(r.claimed_at || 0);
+      return Number.isFinite(ts) && nowMs - ts >= Math.max(1, Number(r.wait_min || 30)) * 60_000;
+    }).map(mapClaimRow);
+  }
+
+  function updatePaymentClaim(workspaceId, id, patch = {}) {
+    const cur = db.prepare('SELECT * FROM payment_claims WHERE workspace_id = ? AND id = ?').get(workspaceId, id);
+    if (!cur) return null;
+    const now = new Date().toISOString();
+    const nextStatus = patch.status !== undefined ? String(patch.status) : cur.status;
+    const nextLedger = patch.matchedLedgerId !== undefined ? String(patch.matchedLedgerId) : cur.matched_ledger_id;
+    const nextAlerted = patch.alertedAt !== undefined ? String(patch.alertedAt) : cur.alerted_at;
+    const nextNote = patch.resolutionNote !== undefined ? String(patch.resolutionNote).slice(0, 260) : cur.resolution_note;
+    db.prepare(`
+      UPDATE payment_claims
+      SET status = ?, matched_ledger_id = ?, alerted_at = ?, resolution_note = ?, updated_at = ?
+      WHERE id = ?
+    `).run(nextStatus, nextLedger, nextAlerted, nextNote, now, cur.id);
+    return mapClaimRow(db.prepare('SELECT * FROM payment_claims WHERE id = ?').get(cur.id));
+  }
+
+  function matchPendingClaimsForPhone(workspaceId, phoneKeys = [], ledgerId = '') {
+    if (!phoneKeys.length) return 0;
+    const rows = db.prepare("SELECT * FROM payment_claims WHERE workspace_id = ? AND status IN ('pending', 'divergence') ORDER BY claimed_at DESC LIMIT 100")
+      .all(workspaceId);
+    const set = new Set(phoneKeys);
+    const now = new Date().toISOString();
+    const upd = db.prepare("UPDATE payment_claims SET status = 'matched', matched_ledger_id = ?, resolution_note = 'Confirmado pela gateway / Noctra', updated_at = ? WHERE id = ?");
+    let matched = 0;
+    for (const r of rows) {
+      if (set.has(String(r.phone || '').replace(/\D/g, ''))) {
+        upd.run(String(ledgerId || ''), now, r.id);
+        matched++;
+      }
+    }
+    return matched;
+  }
+
+  // ---- Complete Split 50/50 Summary (Paid vs Unpaid vs Divergences vs Settlements) ----
+  function getSplitSummary(workspaceId, { days = 30, phoneMatchKeysFn } = {}) {
+    const cfg = getSplitConfig(workspaceId);
+    const nDays = [0, 1, 7, 15, 30, 90].includes(Number(days)) ? Number(days) : 30;
+    const sinceIso = nDays > 0 ? new Date(Date.now() - nDays * 86400_000).toISOString() : '1970-01-01T00:00:00.000Z';
+
+    const ledgerRows = db
+      .prepare('SELECT * FROM financial_ledger WHERE workspace_id = ? AND paid_at >= ? ORDER BY paid_at DESC LIMIT 500')
+      .all(workspaceId, sinceIso)
+      .map(mapLedgerRow);
+
+    // All-time open payout balance (never drops off when switching period filter!)
+    const openBalanceRow = db.prepare(`
+      SELECT COUNT(*) AS cnt,
+             COALESCE(SUM(gross_amount), 0) AS gross,
+             COALESCE(SUM(net_amount), 0) AS net,
+             COALESCE(SUM(operator_share), 0) AS op_share,
+             COALESCE(SUM(partner_share), 0) AS part_share
+      FROM financial_ledger
+      WHERE workspace_id = ? AND status = 'confirmed' AND attributed = 1 AND settlement_id = ''
+    `).get(workspaceId);
+
+    const settledAllRow = db.prepare(`
+      SELECT COUNT(*) AS cnt, COALESCE(SUM(operator_total), 0) AS op_settled
+      FROM split_settlements
+      WHERE workspace_id = ?
+    `).get(workspaceId);
+
+    let confirmedCount = 0;
+    let grossConfirmed = 0;
+    let feeConfirmed = 0;
+    let netConfirmed = 0;
+    let operatorConfirmed = 0;
+    let partnerConfirmed = 0;
+    let refundedCount = 0;
+    let grossRefunded = 0;
+    let unattributedCount = 0;
+    let grossUnattributed = 0;
+
+    const paidPhoneKeySet = new Set();
+    for (const it of ledgerRows) {
+      const pKeys = phoneMatchKeysFn ? phoneMatchKeysFn(it.phone) : [String(it.phone || '').replace(/\D/g, '')];
+      if (it.status === 'confirmed' || it.status === 'settled') {
+        for (const k of pKeys) if (k) paidPhoneKeySet.add(k);
+      }
+      if (it.status === 'refunded') {
+        refundedCount++;
+        grossRefunded += it.grossAmount;
+        continue;
+      }
+      if (!it.attributed) {
+        unattributedCount++;
+        grossUnattributed += it.grossAmount;
+        continue;
+      }
+      if (it.status === 'confirmed' || it.status === 'settled') {
+        confirmedCount++;
+        grossConfirmed += it.grossAmount;
+        feeConfirmed += it.feeAmount;
+        netConfirmed += it.netAmount;
+        operatorConfirmed += it.operatorShare;
+        partnerConfirmed += it.partnerShare;
+      }
+    }
+
+    // Tracked links + clicks in period
+    const links = db
+      .prepare('SELECT * FROM tracked_links WHERE workspace_id = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 120')
+      .all(workspaceId, sinceIso)
+      .map(mapTrackedLinkRow);
+    let trackedClicksTotal = 0;
+    const clicksByPhone = new Map();
+    for (const ln of links) {
+      trackedClicksTotal += ln.clicks;
+      if (ln.phone && ln.clicks > 0) {
+        const pKeys = phoneMatchKeysFn ? phoneMatchKeysFn(ln.phone) : [ln.phone];
+        for (const k of pKeys) {
+          const prev = clicksByPhone.get(k) || { clicks: 0, lastClickAt: '' };
+          prev.clicks += ln.clicks;
+          if (!prev.lastClickAt || ln.lastClickedAt > prev.lastClickAt) prev.lastClickAt = ln.lastClickedAt;
+          clicksByPhone.set(k, prev);
+        }
+      }
+    }
+
+    // Replies + payment claims in period
+    const claims = listPaymentClaims(workspaceId, 80);
+    const openDivergencesCount = claims.filter((c) => c.status === 'divergence').length;
+    const pendingClaimsCount = claims.filter((c) => c.status === 'pending').length;
+    const claimByPhone = new Map();
+    for (const c of claims) {
+      if (c.status === 'divergence' || c.status === 'pending') {
+        const pKeys = phoneMatchKeysFn ? phoneMatchKeysFn(c.phone) : [c.phone];
+        for (const k of pKeys) if (k && !claimByPhone.has(k)) claimByPhone.set(k, c);
+      }
+    }
+
+    const recentReplies = db
+      .prepare('SELECT phone, text, media_type, created_at FROM incoming_replies WHERE workspace_id = ? AND created_at >= ? ORDER BY id DESC LIMIT 300')
+      .all(workspaceId, sinceIso);
+    const replyByPhone = new Map();
+    for (const r of recentReplies) {
+      const pKeys = phoneMatchKeysFn ? phoneMatchKeysFn(r.phone) : [r.phone];
+      for (const k of pKeys) {
+        if (k && !replyByPhone.has(k)) {
+          replyByPhone.set(k, { text: r.text || (r.media_type ? `[${r.media_type}]` : ''), at: r.created_at });
+        }
+      }
+    }
+
+    // Open unpaid recoveries: unique phones that received ok=1 send in period and have NOT paid yet
+    const sentRows = db
+      .prepare('SELECT id, phone, name, occasion, mode, at FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ? ORDER BY id DESC LIMIT 600')
+      .all(workspaceId, sinceIso);
+    const seenUnpaid = new Set();
+    const unpaidItems = [];
+    for (const s of sentRows) {
+      const digits = String(s.phone || '').replace(/\D/g, '');
+      if (!digits) continue;
+      const pKeys = phoneMatchKeysFn ? phoneMatchKeysFn(digits) : [digits];
+      if (pKeys.some((k) => seenUnpaid.has(k))) continue;
+      for (const k of pKeys) seenUnpaid.add(k);
+      if (pKeys.some((k) => paidPhoneKeySet.has(k))) continue;
+
+      let clickInfo = null;
+      let replyInfo = null;
+      let claimInfo = null;
+      for (const k of pKeys) {
+        if (!clickInfo && clicksByPhone.has(k)) clickInfo = clicksByPhone.get(k);
+        if (!replyInfo && replyByPhone.has(k)) replyInfo = replyByPhone.get(k);
+        if (!claimInfo && claimByPhone.has(k)) claimInfo = claimByPhone.get(k);
+      }
+      unpaidItems.push({
+        sendLogId: s.id,
+        phone: digits,
+        name: s.name || '',
+        occasion: s.occasion || 'geral',
+        mode: s.mode || 'manual',
+        sentAt: s.at,
+        clicks: clickInfo?.clicks || 0,
+        lastClickAt: clickInfo?.lastClickAt || '',
+        lastReplyText: replyInfo?.text || '',
+        lastReplyAt: replyInfo?.at || '',
+        claimStatus: claimInfo?.status || '',
+      });
+      if (unpaidItems.length >= 150) break;
+    }
+
+    // Silence Sentinel calculation (detect possible disabled partner webhook)
+    const silSince = new Date(Date.now() - cfg.alertSilenceHours * 3600_000).toISOString();
+    const clicksInSil = Number(db.prepare('SELECT COALESCE(SUM(clicks), 0) AS n FROM tracked_links WHERE workspace_id = ? AND last_clicked_at >= ?').get(workspaceId, silSince)?.n || 0);
+    const sendsInSil = Number(db.prepare('SELECT COUNT(*) AS n FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ?').get(workspaceId, silSince)?.n || 0);
+    const paidInSil = Number(db.prepare("SELECT COUNT(*) AS n FROM financial_ledger WHERE workspace_id = ? AND status IN ('confirmed','settled') AND paid_at >= ?").get(workspaceId, silSince)?.n || 0);
+    const silenceActive = cfg.enabled && paidInSil === 0 && (clicksInSil >= cfg.alertSilenceClicks || sendsInSil >= cfg.alertSilenceClicks * 2);
+
+    const settlements = listSplitSettlements(workspaceId, 40);
+
+    return {
+      days: nDays,
+      config: cfg,
+      totals: {
+        confirmedCount,
+        grossConfirmed: roundMoney(grossConfirmed),
+        feeConfirmed: roundMoney(feeConfirmed),
+        netConfirmed: roundMoney(netConfirmed),
+        operatorConfirmed: roundMoney(operatorConfirmed),
+        partnerConfirmed: roundMoney(partnerConfirmed),
+        refundedCount,
+        grossRefunded: roundMoney(grossRefunded),
+        unattributedCount,
+        grossUnattributed: roundMoney(grossUnattributed),
+        openPayoutCount: Number(openBalanceRow?.cnt || 0),
+        pendingPayoutOperator: roundMoney(openBalanceRow?.op_share || 0),
+        pendingPayoutNet: roundMoney(openBalanceRow?.net || 0),
+        settlementsCount: Number(settledAllRow?.cnt || 0),
+        operatorSettled: roundMoney(settledAllRow?.op_settled || 0),
+        openRecoveriesCount: unpaidItems.length,
+        trackedLinksCount: links.length,
+        trackedClicksTotal,
+        openDivergencesCount,
+        pendingClaimsCount,
+      },
+      silenceSentinel: {
+        active: silenceActive,
+        hours: cfg.alertSilenceHours,
+        thresholdClicks: cfg.alertSilenceClicks,
+        clicksInWindow: clicksInSil,
+        sendsInWindow: sendsInSil,
+        paidInWindow: paidInSil,
+        message: silenceActive
+          ? `Alerta de silêncio: ${clicksInSil} clique(s) e ${sendsInSil} disparo(s) nas últimas ${cfg.alertSilenceHours}h com 0 pagamentos reportados pela gateway/Noctra.`
+          : '',
+      },
+      paidItems: ledgerRows,
+      unpaidItems,
+      divergences: claims,
+      settlements,
+      trackedLinks: links.slice(0, 60),
+    };
+  }
+
   return {
     db,
     dbPath,
@@ -2892,5 +3840,28 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getWorkspaceOverview,
     getForensicDossier,
     createConsistentBackup,
+    getSplitConfig,
+    getSplitConfigByShareToken,
+    updateSplitConfig,
+    updateSplitSyncStatus,
+    rotateSplitShareToken,
+    listActiveWorkspacesForAutoReconcile,
+    createTrackedLink,
+    getTrackedLinkByCode,
+    recordTrackedLinkClick,
+    listTrackedLinks,
+    findRecentClickForAttribution,
+    upsertLedgerEntry,
+    markLedgerRefunded,
+    updateLedgerEntryStatus,
+    findConfirmedLedgerForPhone,
+    createSplitSettlement,
+    listSplitSettlements,
+    createPaymentClaim,
+    listPaymentClaims,
+    listDuePendingClaims,
+    updatePaymentClaim,
+    matchPendingClaimsForPhone,
+    getSplitSummary,
   };
 }
