@@ -3,151 +3,388 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Dispatch API — Painel</title>
+  <title>Dispatch — Painel</title>
+  <meta name="theme-color" content="#09090b" />
   <style>
     :root {
-      --bg: #0f1419; --card: #1a2332; --line: #2a3548;
-      --text: #e8eef7; --muted: #8b9bb4; --accent: #3d8bfd;
-      --ok: #3dd68c; --err: #ff6b6b; --warn: #f0c14a;
+      --bg: #09090b;
+      --bg-elev: #0c0c0f;
+      --surface: #121217;
+      --surface-2: #18181f;
+      --line: #27272a;
+      --line-soft: #1f1f24;
+      --text: #fafafa;
+      --muted: #a1a1aa;
+      --faint: #71717a;
+      --accent: #34d399;
+      --accent-dim: rgba(52, 211, 153, 0.12);
+      --accent-border: rgba(52, 211, 153, 0.35);
+      --blue: #60a5fa;
+      --blue-dim: rgba(96, 165, 250, 0.12);
+      --ok: #34d399;
+      --err: #f87171;
+      --warn: #fbbf24;
+      --radius: 14px;
+      --shadow: 0 0 0 1px rgba(255,255,255,0.03), 0 18px 40px -24px rgba(0,0,0,0.7);
+      --font: "Segoe UI", ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
     }
     * { box-sizing: border-box; }
+    html { color-scheme: dark; }
     body {
       margin: 0;
-      font-family: "Segoe UI", system-ui, sans-serif;
-      background: radial-gradient(1200px 600px at 10% -10%, #1b2a44, var(--bg));
-      color: var(--text); min-height: 100vh;
+      font-family: var(--font);
+      background:
+        radial-gradient(900px 420px at 12% -8%, rgba(52, 211, 153, 0.09), transparent 55%),
+        radial-gradient(700px 380px at 92% 8%, rgba(96, 165, 250, 0.06), transparent 50%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
     }
-    .wrap { max-width: 760px; margin: 0 auto; padding: 28px 16px 48px; }
-    h1 { font-size: 1.35rem; margin: 0 0 4px; font-weight: 650; }
-    h2 { font-size: 1rem; margin: 0 0 12px; }
-    .sub { color: var(--muted); font-size: 0.92rem; margin-bottom: 16px; }
-    .banner {
-      border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;
-      font-size: 0.92rem; border: 1px solid var(--line);
+    a { color: var(--accent); }
+
+    .topbar {
+      position: sticky; top: 0; z-index: 40;
+      backdrop-filter: blur(14px);
+      background: rgba(9, 9, 11, 0.78);
+      border-bottom: 1px solid var(--line-soft);
     }
-    .banner.ok { background: rgba(61,214,140,.12); border-color: rgba(61,214,140,.35); color: var(--ok); }
-    .banner.warn { background: rgba(240,193,74,.12); border-color: rgba(240,193,74,.35); color: var(--warn); }
-    .banner.err { background: rgba(255,107,107,.12); border-color: rgba(255,107,107,.35); color: var(--err); }
+    .topbar-inner {
+      max-width: 980px; margin: 0 auto;
+      padding: 14px 18px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .mark {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: linear-gradient(145deg, #34d399, #059669);
+      display: grid; place-items: center;
+      box-shadow: 0 0 24px rgba(52, 211, 153, 0.25);
+      flex-shrink: 0;
+    }
+    .mark svg { width: 18px; height: 18px; color: #052e1c; }
+    .brand h1 {
+      margin: 0; font-size: 0.98rem; font-weight: 650; letter-spacing: -0.02em;
+    }
+    .brand .sub {
+      margin: 2px 0 0; color: var(--faint); font-size: 0.75rem;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .live {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 7px 12px; border-radius: 999px;
+      border: 1px solid var(--line); background: var(--surface);
+      font-size: 0.75rem; color: var(--muted); font-weight: 550;
+    }
+    .live .dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--faint); box-shadow: 0 0 0 3px rgba(113,113,122,0.15);
+    }
+    .live.ok .dot { background: var(--ok); box-shadow: 0 0 0 3px rgba(52,211,153,0.18); }
+    .live.warn .dot { background: var(--warn); box-shadow: 0 0 0 3px rgba(251,191,36,0.18); }
+    .live.err .dot { background: var(--err); box-shadow: 0 0 0 3px rgba(248,113,113,0.18); }
+
+    .wrap { max-width: 980px; margin: 0 auto; padding: 22px 18px 56px; }
+
+    #banner {
+      border-radius: var(--radius);
+      padding: 13px 16px;
+      margin-bottom: 16px;
+      font-size: 0.9rem;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      display: flex; align-items: flex-start; gap: 10px;
+    }
+    #banner::before {
+      content: "";
+      width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex-shrink: 0;
+      background: currentColor;
+    }
+    #banner.ok { background: var(--accent-dim); border-color: var(--accent-border); color: var(--ok); }
+    #banner.warn { background: rgba(251,191,36,.08); border-color: rgba(251,191,36,.28); color: var(--warn); }
+    #banner.err { background: rgba(248,113,113,.08); border-color: rgba(248,113,113,.28); color: var(--err); }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .span-2 { grid-column: 1 / -1; }
+    @media (max-width: 820px) {
+      .layout { grid-template-columns: 1fr; }
+      .span-2 { grid-column: auto; }
+    }
+
     .card {
-      background: var(--card); border: 1px solid var(--line);
-      border-radius: 14px; padding: 18px; margin-bottom: 16px;
+      background: linear-gradient(180deg, var(--surface-2), var(--surface));
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+      transition: border-color .2s ease, transform .15s ease;
     }
-    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }
+    .card:hover { border-color: #3f3f46; }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 14px;
+    }
+    .card-head h2 {
+      margin: 0; font-size: 0.92rem; font-weight: 650;
+      letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px;
+    }
+    .step {
+      display: inline-grid; place-items: center;
+      width: 22px; height: 22px; border-radius: 7px;
+      font-size: 0.72rem; font-weight: 700;
+      background: var(--accent-dim); color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+    .step.blue { background: var(--blue-dim); color: var(--blue); border-color: rgba(96,165,250,.3); }
+    .step.mute { background: rgba(161,161,170,.1); color: var(--muted); border-color: var(--line); }
+
+    label {
+      display: block; font-size: 0.75rem; color: var(--muted);
+      margin-bottom: 6px; font-weight: 550; letter-spacing: 0.01em;
+    }
     input, textarea, select {
-      width: 100%; background: #101820; border: 1px solid var(--line);
-      color: var(--text); border-radius: 10px; padding: 12px 14px;
-      font: inherit; margin-bottom: 14px;
+      width: 100%;
+      background: var(--bg-elev);
+      border: 1px solid var(--line);
+      color: var(--text);
+      border-radius: 11px;
+      padding: 11px 13px;
+      font: inherit;
+      margin-bottom: 12px;
+      outline: none;
+      transition: border-color .15s ease, box-shadow .15s ease;
     }
-    textarea { min-height: 100px; resize: vertical; }
+    input:focus, textarea:focus, select:focus {
+      border-color: rgba(52, 211, 153, 0.55);
+      box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.12);
+    }
+    input::placeholder, textarea::placeholder { color: #52525b; }
+    textarea { min-height: 96px; resize: vertical; }
+    select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 18px) calc(50% - 2px), calc(100% - 12px) calc(50% - 2px); background-size: 6px 6px, 6px 6px; background-repeat: no-repeat; padding-right: 34px; }
+
+    .hint {
+      font-size: 0.78rem; color: var(--faint);
+      margin: -4px 0 12px; line-height: 1.4;
+    }
+
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     @media (max-width: 560px) { .grid2 { grid-template-columns: 1fr; } }
+
     button {
-      background: var(--accent); color: #fff; border: 0; border-radius: 10px;
-      padding: 12px 18px; font: inherit; font-weight: 600; cursor: pointer;
+      appearance: none;
+      background: var(--accent);
+      color: #052e1c;
+      border: 0;
+      border-radius: 11px;
+      padding: 11px 16px;
+      font: inherit;
+      font-weight: 650;
+      font-size: 0.88rem;
+      cursor: pointer;
+      transition: transform .12s ease, filter .12s ease, background .12s ease, opacity .12s ease;
     }
-    button.secondary { background: transparent; border: 1px solid var(--line); color: var(--text); }
-    button.danger { background: var(--err); }
-    button:disabled { opacity: 0.55; cursor: wait; }
-    #status, #campStatus, #waLine { font-size: 0.9rem; min-height: 1.2em; }
-    .ok { color: var(--ok); } .err { color: var(--err); } .warn { color: var(--warn); }
+    button:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    button:active { transform: translateY(1px); filter: brightness(0.96); }
+    button.secondary {
+      background: transparent;
+      border: 1px solid var(--line);
+      color: var(--text);
+    }
+    button.secondary:hover { background: rgba(255,255,255,0.03); border-color: #3f3f46; filter: none; }
+    button.danger {
+      background: rgba(248,113,113,0.12);
+      color: #fecaca;
+      border: 1px solid rgba(248,113,113,0.28);
+    }
+    button.danger:hover { background: rgba(248,113,113,0.2); filter: none; }
+    button:disabled { opacity: 0.5; cursor: wait; transform: none; }
+
+    #status, #campStatus, #waLine {
+      font-size: 0.86rem; min-height: 1.2em; color: var(--muted);
+    }
+    .ok { color: var(--ok) !important; }
+    .err { color: var(--err) !important; }
+    .warn { color: var(--warn) !important; }
+
     .bar {
-      height: 8px; background: #101820; border-radius: 99px; overflow: hidden; margin: 8px 0 12px;
+      height: 6px; background: var(--bg-elev); border-radius: 99px;
+      overflow: hidden; margin: 10px 0 12px; border: 1px solid var(--line-soft);
     }
-    .bar > i { display: block; height: 100%; background: var(--accent); width: 0%; transition: width .3s; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-    th { color: var(--muted); font-weight: 500; }
-    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
-    .pill.ok { background: rgba(61,214,140,.15); color: var(--ok); }
-    .pill.err { background: rgba(255,107,107,.15); color: var(--err); }
-    .msg { max-width: 260px; white-space: pre-wrap; word-break: break-word; color: var(--muted); }
-    .hint { font-size: 0.8rem; color: var(--muted); margin-top: -8px; margin-bottom: 12px; }
-    #qrBox { text-align: center; display: none; margin-top: 10px; }
-    #qrBox img { width: 240px; height: 240px; background: #fff; border-radius: 12px; padding: 10px; }
+    .bar > i {
+      display: block; height: 100%; width: 0%;
+      background: linear-gradient(90deg, #059669, var(--accent));
+      transition: width .35s ease;
+      border-radius: 99px;
+    }
+
+    .qr-well {
+      margin-top: 12px;
+      padding: 16px;
+      border-radius: 12px;
+      border: 1px dashed rgba(52, 211, 153, 0.35);
+      background: rgba(52, 211, 153, 0.04);
+      text-align: center;
+      display: none;
+    }
+    .qr-well img {
+      width: 220px; height: 220px;
+      background: #fff; border-radius: 12px; padding: 10px;
+      box-shadow: 0 12px 32px -16px rgba(0,0,0,0.6);
+    }
+
+    .table-wrap {
+      overflow-x: auto; border-radius: 12px;
+      border: 1px solid var(--line-soft); background: var(--bg-elev);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td {
+      text-align: left; padding: 10px 12px;
+      border-bottom: 1px solid var(--line-soft); vertical-align: top;
+    }
+    th {
+      color: var(--faint); font-weight: 600; font-size: 0.72rem;
+      text-transform: uppercase; letter-spacing: 0.04em;
+      background: rgba(255,255,255,0.02);
+    }
+    tr:last-child td { border-bottom: 0; }
+    tbody tr:hover td { background: rgba(255,255,255,0.015); }
+    .pill {
+      display: inline-block; padding: 2px 9px; border-radius: 999px;
+      font-size: 0.72rem; font-weight: 700; letter-spacing: 0.02em;
+    }
+    .pill.ok { background: rgba(52,211,153,.14); color: var(--ok); }
+    .pill.err { background: rgba(248,113,113,.14); color: var(--err); }
+    .msg {
+      max-width: 280px; white-space: pre-wrap; word-break: break-word;
+      color: var(--muted); font-family: var(--mono); font-size: 0.78rem;
+    }
+    td:nth-child(2) { font-family: var(--mono); font-size: 0.78rem; }
+
+    .foot {
+      margin-top: 18px; color: var(--faint); font-size: 0.75rem;
+      display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
   </style>
 </head>
 <body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 2L11 13" /><path d="M22 2l-7 20-4-9-9-4 20-7z" />
+          </svg>
+        </div>
+        <div>
+          <h1>Dispatch</h1>
+          <p class="sub">chave · intervalo ≥ 60s · watchdog</p>
+        </div>
+      </div>
+      <div id="livePill" class="live warn"><span class="dot"></span><span id="liveText">checando…</span></div>
+    </div>
+  </header>
+
   <div class="wrap">
-    <h1>Dispatch API</h1>
-    <p class="sub">Protegido: chave obrigatoria · intervalo minimo 60s · alerta de queda.</p>
     <div id="banner" class="banner warn">Checando saude do sistema...</div>
 
-    <div class="card">
-      <label for="token">API Key (obrigatoria)</label>
-      <input id="token" type="password" placeholder="cole a chave do arquivo KEY.txt" autocomplete="off" />
-      <p class="hint">A chave fica salva so neste navegador. Sem ela o painel nao dispara.</p>
-    </div>
-
-    <div class="card">
-      <h2>0) WhatsApp</h2>
-      <div id="waLine" class="warn">Checando canal...</div>
-      <div id="qrBox">
-        <p class="hint">WhatsApp → Aparelhos conectados → Conectar um aparelho:</p>
-        <img id="qrImg" alt="QR WhatsApp" />
-      </div>
-      <div class="row" style="margin-top:10px">
-        <button id="btnWa" class="secondary" type="button">Atualizar WhatsApp</button>
-        <button id="btnLogout" class="danger" type="button">Desconectar / novo QR</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>1) Disparo unico</h2>
-      <label for="phone">Telefone (DDI+DDD — outro numero, nao o conectado)</label>
-      <input id="phone" type="tel" placeholder="5511999999999" />
-      <label for="message">Mensagem</label>
-      <textarea id="message" placeholder="Mensagem de teste..."></textarea>
-      <div class="row">
-        <button id="btnSend" type="button">Disparar agora</button>
-        <span id="status"></span>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>2) Automatico</h2>
-      <label for="phones">Lista de telefones (um por linha)</label>
-      <textarea id="phones" style="min-height:110px" placeholder="5511...&#10;5521..."></textarea>
-      <label for="campMessage">Mensagem</label>
-      <textarea id="campMessage"></textarea>
-      <div class="grid2">
-        <div>
-          <label for="interval">Intervalo (minimo 60s)</label>
-          <input id="interval" type="number" min="60" value="60" />
+    <div class="layout">
+      <div class="card span-2">
+        <div class="card-head">
+          <h2><span class="step mute">🔑</span> Acesso</h2>
         </div>
-        <div>
-          <label for="unit">Unidade</label>
-          <select id="unit">
-            <option value="seconds" selected>Segundos</option>
-            <option value="minutes">Minutos</option>
-          </select>
+        <label for="token">API Key</label>
+        <input id="token" type="password" placeholder="cole a chave do arquivo KEY.txt" autocomplete="off" />
+        <p class="hint">Salva só neste navegador. Sem ela o painel não dispara.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step">0</span> WhatsApp</h2>
+        </div>
+        <div id="waLine" class="warn">Checando canal...</div>
+        <div id="qrBox" class="qr-well">
+          <p class="hint" style="margin-top:0">WhatsApp → Aparelhos conectados → Conectar um aparelho</p>
+          <img id="qrImg" alt="QR WhatsApp" />
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button id="btnWa" class="secondary" type="button">Atualizar</button>
+          <button id="btnLogout" class="danger" type="button">Desconectar</button>
         </div>
       </div>
-      <p class="hint">Servidor recusa intervalo menor que 60 segundos.</p>
-      <div class="row">
-        <button id="btnStart" type="button">Iniciar automatico</button>
-        <button id="btnStop" class="danger" type="button">Parar</button>
-        <button id="btnRefresh" class="secondary" type="button">Atualizar status</button>
+
+      <div class="card">
+        <div class="card-head">
+          <h2><span class="step blue">1</span> Disparo único</h2>
+        </div>
+        <label for="phone">Telefone (DDI+DDD — outro número)</label>
+        <input id="phone" type="tel" placeholder="5511999999999" />
+        <label for="message">Mensagem</label>
+        <textarea id="message" placeholder="Mensagem de teste..."></textarea>
+        <div class="row">
+          <button id="btnSend" type="button">Disparar agora</button>
+          <span id="status"></span>
+        </div>
       </div>
-      <div class="bar"><i id="prog"></i></div>
-      <div id="campStatus" class="warn">Nenhuma campanha rodando.</div>
+
+      <div class="card span-2">
+        <div class="card-head">
+          <h2><span class="step">2</span> Automático</h2>
+        </div>
+        <label for="phones">Lista de telefones (um por linha)</label>
+        <textarea id="phones" style="min-height:110px" placeholder="5511...&#10;5521..."></textarea>
+        <label for="campMessage">Mensagem</label>
+        <textarea id="campMessage" placeholder="Se vazio, usa a mensagem do disparo único"></textarea>
+        <div class="grid2">
+          <div>
+            <label for="interval">Intervalo (mínimo 60s)</label>
+            <input id="interval" type="number" min="60" value="60" />
+          </div>
+          <div>
+            <label for="unit">Unidade</label>
+            <select id="unit">
+              <option value="seconds" selected>Segundos</option>
+              <option value="minutes">Minutos</option>
+            </select>
+          </div>
+        </div>
+        <p class="hint">O servidor recusa intervalo menor que 60 segundos.</p>
+        <div class="row">
+          <button id="btnStart" type="button">Iniciar automático</button>
+          <button id="btnStop" class="danger" type="button">Parar</button>
+          <button id="btnRefresh" class="secondary" type="button">Atualizar status</button>
+        </div>
+        <div class="bar"><i id="prog"></i></div>
+        <div id="campStatus" class="warn">Nenhuma campanha rodando.</div>
+      </div>
+
+      <div class="card span-2">
+        <div class="card-head">
+          <h2><span class="step mute">☰</span> Últimos disparos</h2>
+          <button id="btnLogs" class="secondary" type="button">Atualizar</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Quando</th><th>Telefone</th><th>Modo</th><th>Status</th><th>Mensagem</th></tr>
+            </thead>
+            <tbody id="logsBody">
+              <tr><td colspan="5" style="color:var(--faint)">Nenhum envio ainda.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
 
-    <div class="card">
-      <div class="row" style="justify-content:space-between;margin-bottom:8px">
-        <h2 style="margin:0">Ultimos disparos</h2>
-        <button id="btnLogs" class="secondary" type="button">Atualizar historico</button>
-      </div>
-      <div style="overflow-x:auto">
-        <table>
-          <thead>
-            <tr><th>Quando</th><th>Telefone</th><th>Modo</th><th>Status</th><th>Mensagem</th></tr>
-          </thead>
-          <tbody id="logsBody">
-            <tr><td colspan="5" style="color:var(--muted)">Nenhum envio ainda.</td></tr>
-          </tbody>
-        </table>
-      </div>
+    <div class="foot">
+      <span>Dispatch API · painel local</span>
+      <span>protegido por X-Api-Key</span>
     </div>
   </div>
 
@@ -162,6 +399,8 @@
     const qrImg = document.getElementById('qrImg');
     const banner = document.getElementById('banner');
     const tokenInput = document.getElementById('token');
+    const livePill = document.getElementById('livePill');
+    const liveText = document.getElementById('liveText');
     let pollTimer = null;
 
     tokenInput.value = localStorage.getItem(KEY_LS) || '';
@@ -193,6 +432,11 @@
     function setBanner(text, kind) {
       banner.textContent = text;
       banner.className = 'banner ' + (kind || 'warn');
+      livePill.className = 'live ' + (kind || 'warn');
+      liveText.textContent =
+        kind === 'ok' ? 'online' :
+        kind === 'err' ? 'offline' :
+        kind === 'warn' ? 'atenção' : 'checando…';
     }
 
     async function refreshHealth() {
@@ -256,7 +500,7 @@
         if (!r.ok) { setStatus(statusEl, data.error || 'Erro ao ler logs', 'err'); return; }
         const items = data.items || [];
         if (!items.length) {
-          logsBody.innerHTML = '<tr><td colspan="5" style="color:var(--muted)">Nenhum envio ainda.</td></tr>';
+          logsBody.innerHTML = '<tr><td colspan="5" style="color:var(--faint)">Nenhum envio ainda.</td></tr>';
           return;
         }
         logsBody.innerHTML = items.map(i => `
