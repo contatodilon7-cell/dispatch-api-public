@@ -2179,6 +2179,7 @@ input[type="datetime-local"]:focus {
 .chip-meter-fill.err { background: var(--err); }
 
 /* ===== v3.1 Split 50/50 & Financial Honeypot ===== */
+.sec-shield-pill { white-space: nowrap; }
 .split-warn-bar {
   display: flex;
   align-items: center;

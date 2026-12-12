@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=11" />
-  <link rel="stylesheet" href="/hybrid.css?v=12" />
+  <link rel="stylesheet" href="/hybrid.css?v=13" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -641,8 +641,8 @@
         <div id="view-acerto" class="view" role="tabpanel" aria-labelledby="tab-acerto">
           <div class="section-head">
             <div class="section-title-wrap">
-              <h2>Acerto &amp; Split 50/50</h2>
-              <span id="splitRuleBadge" class="sec-shield-pill ok">50% / 50%</span>
+              <h2>Acerto</h2>
+              <span id="splitRuleBadge" class="sec-shield-pill ok" style="white-space:nowrap">50% / 50%</span>
             </div>
             <div class="occ-label-actions">
               <div class="seg-group" role="group" aria-label="Período do acerto">
@@ -678,8 +678,11 @@
             </div>
           </div>
 
-          <div id="spAlertBanner" class="sec-unread-bar" style="display:none">
-            <span id="spAlertText">0 divergência(s) de pagamento sem confirmação da gateway</span>
+          <div id="spAlertBanner" class="sec-alert-banner" style="display:none">
+            <div>
+              <strong id="spAlertText">0 divergência(s) de pagamento sem confirmação da gateway</strong>
+              <span>Lead respondeu comprovante no WhatsApp mas a gateway/Noctra não confirmou</span>
+            </div>
             <button id="btnSpJumpTrap" class="btn btn-danger btn-sm" type="button">Ver ratoeira</button>
           </div>
 
@@ -688,11 +691,11 @@
             <button id="btnSpSyncFromSilence" class="btn btn-secondary btn-sm" type="button">Consultar Noctra</button>
           </div>
 
-          <div class="sec-subtabs" role="tablist" aria-label="Módulos de acerto 50/50">
-            <button class="sec-subtab" type="button" role="tab" data-sp-sub="paid" aria-selected="true">Pagos &amp; Caixa <span id="spPaidPill" class="mini-tag ok">0</span></button>
-            <button class="sec-subtab" type="button" role="tab" data-sp-sub="unpaid" aria-selected="false">Não Pagos <span id="spUnpaidPill" class="mini-tag warn">0</span></button>
-            <button class="sec-subtab" type="button" role="tab" data-sp-sub="trap" aria-selected="false">Ratoeira &amp; Cliques <span id="spTrapPill" class="mini-tag err">0</span></button>
-            <button class="sec-subtab" type="button" role="tab" data-sp-sub="rules" aria-selected="false">Regras &amp; Repasses</button>
+          <div class="sub-tabs sec-sub-tabs" role="tablist" aria-label="Módulos de acerto 50/50">
+            <button class="sub-tab-btn" type="button" role="tab" data-sp-sub="paid" aria-selected="true">Pagos (<span id="spPaidPill">0</span>)</button>
+            <button class="sub-tab-btn" type="button" role="tab" data-sp-sub="unpaid" aria-selected="false">Não Pagos (<span id="spUnpaidPill">0</span>)</button>
+            <button class="sub-tab-btn" type="button" role="tab" data-sp-sub="trap" aria-selected="false">Ratoeira (<span id="spTrapPill">0</span>)</button>
+            <button class="sub-tab-btn" type="button" role="tab" data-sp-sub="rules" aria-selected="false">Regras &amp; Repasses</button>
           </div>
 
           <!-- SPLIT SUB 1: PAID & LEDGER -->
@@ -781,15 +784,17 @@
                 <button id="btnSpCheckClaims" class="btn btn-secondary btn-sm" type="button">Auditar pendências agora</button>
               </div>
               <p class="helper" style="margin-top:0">Quando um lead responde no seu WhatsApp dizendo <em>"paguei / fiz o pix / comprovante"</em> ou envia foto/PDF, o Dispatch espera a janela configurada e cruza com Noctra/gateway. Se não cair pago → acende <strong>ALERTA VERMELHO</strong>.</p>
-              <div class="wh-sim-row" style="margin-bottom:10px">
+              <div class="grid-3" style="margin-bottom:8px">
                 <input id="spSimClaimPhone" class="mono" type="tel" value="5511988880001" placeholder="Telefone" />
                 <input id="spSimClaimText" type="text" value="Já paguei o Pix, segue o comprovante!" placeholder="Mensagem do lead" />
-                <select id="spSimClaimMedia" style="max-width:118px">
-                  <option value="image">Foto/Print</option>
+                <select id="spSimClaimMedia">
+                  <option value="image">Foto / Print</option>
                   <option value="document">PDF</option>
                   <option value="">Só texto</option>
                 </select>
-                <button id="btnSpSimClaim" class="btn btn-danger btn-sm" type="button">Testar ratoeira</button>
+              </div>
+              <div class="btn-row" style="margin-bottom:10px">
+                <button id="btnSpSimClaim" class="btn btn-danger btn-sm" type="button">Testar ratoeira (simular comprovante)</button>
               </div>
               <div id="spDivergenceList" class="item-list">
                 <div class="stage-feed-empty">Nenhuma divergência detectada. Tudo batendo limpo com a gateway.</div>
