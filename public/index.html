@@ -10,9 +10,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=9" />
-  <link rel="stylesheet" href="/hybrid.css?v=2" />
+  <link rel="stylesheet" href="/hybrid.css?v=3" />
 </head>
-<body>
+<body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
 
   <div class="global-bg" aria-hidden="true">
@@ -40,6 +40,11 @@
         <span id="liveText">verificando</span>
       </div>
 
+      <button id="btnAccountMenu" class="user-chip-btn" type="button" style="display:none" title="Minha conta e senha">
+        <span id="userRoleTag" class="user-role-tag">ADMIN</span>
+        <span id="userChipName" class="user-chip-name">Conta</span>
+      </button>
+
       <button id="btnPeekArt" class="icon-btn" type="button" aria-pressed="false" title="Ver arte limpa sem o console">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
@@ -58,6 +63,98 @@
       </button>
     </div>
   </header>
+
+  <!-- Full-Screen Login Overlay -->
+  <section id="authGateOverlay" class="auth-overlay" aria-label="Acesso ao painel">
+    <div class="auth-card">
+      <div class="auth-card-head">
+        <div id="authCardLogo" class="auth-logo-wrap" aria-hidden="true"></div>
+        <div>
+          <h2 id="authCardTitle">DISPATCH</h2>
+          <p>Acesse sua conta para operar disparos e automações</p>
+        </div>
+      </div>
+
+      <form id="loginForm" autocomplete="on">
+        <div id="loginEmailFields">
+          <div class="field">
+            <label for="loginEmail">E-mail</label>
+            <input id="loginEmail" type="email" placeholder="seu@email.com" autocomplete="username" required />
+          </div>
+          <div class="field">
+            <label for="loginPassword">Senha</label>
+            <input id="loginPassword" type="password" placeholder="••••••••" autocomplete="current-password" required />
+          </div>
+          <button id="btnLoginSubmit" class="btn btn-primary" type="submit" style="width:100%">Entrar no painel</button>
+        </div>
+
+        <div id="loginKeyFields" style="display:none">
+          <div class="field">
+            <label for="loginApiKey">API Key da conta</label>
+            <input id="loginApiKey" class="mono" type="password" placeholder="Cole sua chave de acesso" autocomplete="off" />
+          </div>
+          <button id="btnLoginKeySubmit" class="btn btn-primary" type="button" style="width:100%">Entrar com API Key</button>
+        </div>
+
+        <div id="loginStatus" class="inline-status" style="margin-top:10px" role="status" aria-live="polite"></div>
+
+        <div class="auth-alt-toggle">
+          <span id="loginModeHint">Sessão protegida por conta</span>
+          <button id="btnToggleLoginMode" class="link-btn" type="button">Usar API Key</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- Account Modal -->
+  <div id="accountModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="accountModalTitle">Minha Conta</h3>
+        <button id="btnCloseAccountModal" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+      </div>
+
+      <div class="account-meta-grid">
+        <div class="account-meta-item">
+          <span>Workspace</span>
+          <strong id="accWsName">—</strong>
+        </div>
+        <div class="account-meta-item">
+          <span>E-mail</span>
+          <strong id="accEmail">—</strong>
+        </div>
+        <div class="account-meta-item">
+          <span>Plano de IA</span>
+          <strong id="accAiPlan">—</strong>
+        </div>
+        <div class="account-meta-item">
+          <span>Limite de Chips</span>
+          <strong id="accChannels">—</strong>
+        </div>
+      </div>
+
+      <form id="changePassForm" class="panel-box" style="margin-bottom:12px">
+        <div class="panel-box-head"><strong>Alterar senha</strong></div>
+        <div class="field" style="margin-bottom:8px">
+          <label for="curPass">Senha atual</label>
+          <input id="curPass" type="password" autocomplete="current-password" required />
+        </div>
+        <div class="field" style="margin-bottom:10px">
+          <label for="newPass">Nova senha (mín. 6 caracteres)</label>
+          <input id="newPass" type="password" minlength="6" autocomplete="new-password" required />
+        </div>
+        <div class="btn-row">
+          <button id="btnChangePass" class="btn btn-primary btn-sm" type="submit">Salvar nova senha</button>
+          <span id="changePassStatus" class="inline-status"></span>
+        </div>
+      </form>
+
+      <div class="btn-row" style="justify-content:space-between">
+        <button id="btnModalClose2" class="btn btn-secondary btn-sm" type="button">Fechar</button>
+        <button id="btnSignOut" class="btn btn-danger btn-sm" type="button">Sair da conta</button>
+      </div>
+    </div>
+  </div>
 
   <main class="shell">
     <section class="stage-pane" aria-label="Palco visual, checker ao vivo e telemetria">
@@ -203,13 +300,13 @@
         <button id="bannerAction" class="alert-cta" type="button" style="display:none">Abrir Canal</button>
       </div>
 
-      <div id="keyGate" class="key-gate">
+      <div id="keyGate" class="key-gate" style="display:none">
         <div class="field-row">
           <label for="quickToken">Chave de acesso (API Key)</label>
           <span class="field-meta">Salva só neste navegador</span>
         </div>
         <div class="key-gate-row">
-          <input id="quickToken" class="mono" type="password" placeholder="Cole a chave do KEY.txt" autocomplete="off" />
+          <input id="quickToken" class="mono" type="password" placeholder="Cole a chave da conta" autocomplete="off" />
           <button id="btnQuickUnlock" class="btn btn-primary" type="button">Destravar</button>
         </div>
       </div>
@@ -223,6 +320,12 @@
           <span class="tab-ico" data-sym="fila" aria-hidden="true"></span>
           <span>Fila</span> <span class="tab-dot-alert" id="tabFilaDot"></span>
         </button>
+        <button class="tab-btn" role="tab" id="tab-bases" aria-controls="view-bases" aria-selected="false" data-tab="bases" type="button">
+          <span>Bases</span> <span class="tab-count" id="tabBasesCount">0</span>
+        </button>
+        <button class="tab-btn" role="tab" id="tab-automacao" aria-controls="view-automacao" aria-selected="false" data-tab="automacao" type="button">
+          <span>Automação</span> <span class="tab-dot-alert" id="tabAutoDot"></span>
+        </button>
         <button class="tab-btn" role="tab" id="tab-rastro" aria-controls="view-rastro" aria-selected="false" data-tab="rastro" type="button">
           <span class="tab-ico" data-sym="rastro" aria-hidden="true"></span>
           <span>Rastro</span> <span class="tab-count" id="tabRastroCount">0</span>
@@ -231,9 +334,13 @@
           <span class="tab-ico" data-sym="canal" aria-hidden="true"></span>
           <span>Canal</span> <span class="tab-dot-alert" id="tabCanalDot"></span>
         </button>
+        <button class="tab-btn is-hidden" role="tab" id="tab-contas" aria-controls="view-contas" aria-selected="false" data-tab="contas" type="button">
+          <span>Contas</span>
+        </button>
       </nav>
 
       <div class="console-body">
+        <!-- VIEW: DISPARO -->
         <div id="view-disparo" class="view active" role="tabpanel" aria-labelledby="tab-disparo">
           <div class="section-head">
             <div class="section-title-wrap">
@@ -241,6 +348,11 @@
               <h2>Disparo direto</h2>
             </div>
             <span class="section-meta">Ctrl + Enter envia</span>
+          </div>
+
+          <div id="directChannelRow" class="chip-select-row" style="display:none">
+            <label for="directChannelSelect">Chip de saída</label>
+            <select id="directChannelSelect"></select>
           </div>
 
           <div class="field">
@@ -266,6 +378,7 @@
           </div>
         </div>
 
+        <!-- VIEW: FILA -->
         <div id="view-fila" class="view" role="tabpanel" aria-labelledby="tab-fila">
           <div class="section-head">
             <div class="section-title-wrap">
@@ -273,6 +386,11 @@
               <h2>Fila híbrida</h2>
             </div>
             <span class="section-meta" id="etaLabel">Intervalo mínimo 60s</span>
+          </div>
+
+          <div id="campChannelRow" class="chip-select-row" style="display:none">
+            <label for="campChannelSelect">Chip da fila</label>
+            <select id="campChannelSelect"></select>
           </div>
 
           <div class="field">
@@ -284,22 +402,25 @@
             <div class="list-toolbar">
               <div class="list-toolbar-left">
                 <button id="btnToggleTracking" class="link-btn is-accent" type="button" aria-expanded="false" aria-controls="trackingPullBox" title="Puxar leads direto do painel de tracking">
-                  <span id="trkDot" class="trk-dot" aria-hidden="true"></span>Puxar do Tracking
+                  <span id="trkDot" class="trk-dot" aria-hidden="true"></span>Tracking
+                </button>
+                <button id="btnPickBaseQuick" class="link-btn is-accent" type="button" title="Puxar contatos de uma base salva">
+                  Bases
                 </button>
                 <label class="link-btn file-link-btn" title="Importar lista .csv ou .txt">
                   <input id="csvFileUpload" type="file" accept=".csv,.txt,text/csv,text/plain" />
-                  Importar .CSV/.TXT
+                  .CSV/.TXT
                 </label>
                 <button id="btnLoadSample" class="link-btn" type="button" title="Preencher modelo multi-ocasião">Exemplo</button>
               </div>
-              <button id="btnDedup" class="link-btn" type="button">Remover duplicados</button>
+              <button id="btnDedup" class="link-btn" type="button">Deduplicar</button>
             </div>
-            <p class="helper">Puxe do Tracking ou cole qualquer lista: <code class="inline-code">número;nome;ocasião;obs</code> (ou CSV com cabeçalho próprio).</p>
+            <p class="helper">Puxe do Tracking, das Bases salvas ou cole qualquer lista: <code class="inline-code">número;nome;ocasião;obs</code> (ou CSV com cabeçalho próprio).</p>
 
             <div id="trackingPullBox" class="tracking-pull-box" style="display:none">
               <div class="tracking-pull-head">
                 <div class="tracking-pull-title">
-                  <strong>Tracking · Noctra</strong>
+                  <strong>Tracking · Pull direto</strong>
                   <span id="trkStatusPill" class="ai-pill warn">não conectado</span>
                 </div>
                 <div class="tracking-pull-actions">
@@ -367,7 +488,7 @@
                     <label for="trkToken">Token de sincronização (DISPATCH_SYNC_TOKEN)</label>
                     <span id="trkTokenHint" class="field-meta">salvo só na VPS</span>
                   </div>
-                  <input id="trkToken" class="mono" type="password" placeholder="Cole o token configurado no Noctra" autocomplete="off" />
+                  <input id="trkToken" class="mono" type="password" placeholder="Cole o token do tracking" autocomplete="off" />
                 </div>
                 <div class="btn-row" style="margin-top:8px">
                   <button id="btnSaveTrkCfg" class="btn btn-primary btn-sm" type="button">Salvar na VPS</button>
@@ -408,7 +529,7 @@
               </label>
               <div class="hybrid-ai-right">
                 <span id="aiStatusBadge" class="ai-pill warn">sem chave</span>
-                <button id="btnToggleAiConfig" class="link-btn" type="button" aria-expanded="false" aria-controls="aiConfigPanel">Configurar IA</button>
+                <button id="btnToggleAiConfig" class="link-btn" type="button" aria-expanded="false" aria-controls="aiConfigPanel">API própria</button>
               </div>
             </div>
 
@@ -436,46 +557,46 @@
                 <label for="aiInstruction">Instrução extra pra IA (opcional)</label>
                 <input id="aiInstruction" type="text" maxlength="400" placeholder="Ex.: texto curto até 3 linhas, direto, sem exagerar em emoji" />
               </div>
-              <p class="helper">Preserva valores, datas e links do texto-base. Se a IA falhar, envia o texto com variáveis automaticamente.</p>
+              <p class="helper">Preserva valores, datas e links do texto-base. Se a IA falhar ou atingir cota, envia o texto com variáveis + spintax.</p>
             </div>
 
             <div id="aiConfigPanel" class="ai-config-panel" style="display:none">
               <div class="ai-config-head">
-                <span>Chave de IA na VPS (opcional)</span>
+                <span>Usar sua própria API (opcional · sobrescreve cota)</span>
                 <span id="aiConfigSource" class="field-meta">não configurada</span>
               </div>
               <div class="grid-2">
                 <div class="field" style="margin-bottom:8px">
-                  <label for="aiProvider">Provedor</label>
+                  <label for="aiProvider">Provedor (API ou Open-Source)</label>
                   <select id="aiProvider">
-                    <option value="openai">OpenAI</option>
+                    <option value="groq">Groq (Llama Open-Source · Grátis)</option>
                     <option value="gemini">Google Gemini</option>
-                    <option value="groq">Groq (Ultra rápido)</option>
+                    <option value="openai">OpenAI</option>
                     <option value="openrouter">OpenRouter</option>
-                    <option value="custom">Custom (OpenAI-compat)</option>
+                    <option value="custom">Custom / Ollama (Open-Source local)</option>
                   </select>
                 </div>
                 <div class="field" style="margin-bottom:8px">
                   <label for="aiModel">Modelo</label>
-                  <input id="aiModel" class="mono" type="text" list="aiModelHints" placeholder="gpt-4o-mini" />
+                  <input id="aiModel" class="mono" type="text" list="aiModelHints" placeholder="llama-3.3-70b-versatile" />
                   <datalist id="aiModelHints"></datalist>
                 </div>
               </div>
               <div id="aiBaseUrlField" class="field" style="display:none;margin-bottom:8px">
-                <label for="aiBaseUrl">Endpoint URL (chat/completions)</label>
-                <input id="aiBaseUrl" class="mono" type="url" placeholder="https://api.exemplo.com/v1/chat/completions" />
+                <label for="aiBaseUrl">Endpoint URL (chat/completions ou Ollama)</label>
+                <input id="aiBaseUrl" class="mono" type="url" placeholder="https://seu-ollama.com/v1/chat/completions" />
               </div>
               <div class="field" style="margin-bottom:8px">
                 <div class="field-row">
                   <label for="aiApiKey">API Key do provedor</label>
                   <span id="aiKeyHint" class="field-meta">salva só na VPS</span>
                 </div>
-                <input id="aiApiKey" class="mono" type="password" placeholder="Cole sua chave (OpenAI, Gemini, Groq...)" autocomplete="off" />
+                <input id="aiApiKey" class="mono" type="password" placeholder="Cole sua chave (Groq, Gemini, OpenAI...)" autocomplete="off" />
               </div>
               <div class="btn-row" style="margin-top:8px">
-                <button id="btnSaveAiCfg" class="btn btn-primary btn-sm" type="button">Salvar na VPS</button>
+                <button id="btnSaveAiCfg" class="btn btn-primary btn-sm" type="button">Salvar minha chave</button>
                 <button id="btnTestAi" class="btn btn-secondary btn-sm" type="button">Testar IA</button>
-                <button id="btnDeleteAiCfg" class="btn btn-danger btn-sm" type="button" style="display:none">Remover chave</button>
+                <button id="btnDeleteAiCfg" class="btn btn-danger btn-sm" type="button" style="display:none">Voltar p/ IA inclusa</button>
               </div>
               <div id="aiCfgStatus" class="inline-status" style="margin-top:8px"></div>
             </div>
@@ -512,7 +633,7 @@
             </div>
           </div>
 
-          <p class="helper">Pausa aleatória entre mín. e máx. reduz padrão robótico (mínimo travado no servidor: 60s). Trava anti-repetição pula quem já recebeu OK no período.</p>
+          <p class="helper">Fila persistente em banco (retoma se reiniciar). Números na Blacklist e no cooldown são bloqueados automaticamente.</p>
 
           <div class="btn-row">
             <button id="btnPreview" class="btn btn-secondary" type="button">Gerar prévia</button>
@@ -546,6 +667,171 @@
           </div>
         </div>
 
+        <!-- VIEW: BASES & BLACKLIST -->
+        <div id="view-bases" class="view" role="tabpanel" aria-labelledby="tab-bases">
+          <div class="section-head">
+            <div class="section-title-wrap">
+              <h2>Bases &amp; Blacklist</h2>
+            </div>
+            <span class="section-meta" id="basesSummaryMeta">DB salvo na VPS</span>
+          </div>
+
+          <div class="sub-tabs" role="tablist">
+            <button class="sub-tab-btn" type="button" data-bases-sub="lists" aria-selected="true">Listas salvas</button>
+            <button class="sub-tab-btn" type="button" data-bases-sub="blacklist" aria-selected="false">Blacklist (<span id="blkCountPill">0</span>)</button>
+          </div>
+
+          <div id="basesListsPane">
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Nova base nichada / lista salva</strong>
+                <label class="link-btn file-link-btn">
+                  <input id="baseCsvUpload" type="file" accept=".csv,.txt,text/csv,text/plain" />
+                  Importar .CSV
+                </label>
+              </div>
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="baseName">Nome da base</label>
+                  <input id="baseName" type="text" placeholder="Ex.: Clínicas Estética SP" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="baseTags">Tags / Nicho (separadas por vírgula)</label>
+                  <input id="baseTags" type="text" placeholder="estetica, sp, frio" />
+                </div>
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="baseDefaultOcc">Ocasião padrão (opcional)</label>
+                <input id="baseDefaultOcc" type="text" placeholder="Ex.: prospeccao, simulou, reativacao" />
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="baseCsvInput">Contatos (CSV ou 1 por linha: número;nome;ocasião;obs)</label>
+                <textarea id="baseCsvInput" class="mono" style="min-height:84px" placeholder="5511999991111;Dr. Marcos;prospeccao;Clínica Centro"></textarea>
+              </div>
+              <div class="btn-row">
+                <button id="btnSaveBase" class="btn btn-primary btn-sm" type="button">Salvar base no DB</button>
+                <span id="baseSaveStatus" class="inline-status"></span>
+              </div>
+            </div>
+
+            <div id="basesListContainer" class="item-list">
+              <div class="stage-feed-empty">Nenhuma base salva ainda. Cadastre acima para reutilizar em 1 clique.</div>
+            </div>
+          </div>
+
+          <div id="basesBlacklistPane" style="display:none">
+            <div class="panel-box">
+              <div class="panel-box-head"><strong>Adicionar à Blacklist (Opt-out permanente)</strong></div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="blkPhonesInput">Número(s) para bloquear (1 por linha ou vírgula)</label>
+                <textarea id="blkPhonesInput" class="mono" style="min-height:66px" placeholder="5511999991111"></textarea>
+              </div>
+              <div class="grid-2" style="align-items:end">
+                <div class="field" style="margin-bottom:0">
+                  <label for="blkReasonInput">Motivo</label>
+                  <input id="blkReasonInput" type="text" value="Pediu para sair (opt-out)" />
+                </div>
+                <button id="btnAddBlacklist" class="btn btn-danger btn-sm" type="button" style="height:38px">Bloquear número(s)</button>
+              </div>
+              <div id="blkStatus" class="inline-status" style="margin-top:8px"></div>
+            </div>
+
+            <div id="blacklistContainer" class="item-list">
+              <div class="stage-feed-empty">Nenhum número bloqueado. Quem pedir para sair entra aqui e nunca mais recebe fila ou webhook.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW: AUTOMAÇÃO (WEBHOOK UNIVERSAL) -->
+        <div id="view-automacao" class="view" role="tabpanel" aria-labelledby="tab-automacao">
+          <div class="section-head">
+            <div class="section-title-wrap">
+              <h2>Webhook Universal</h2>
+            </div>
+            <span class="section-meta" id="whModeSummary">Bandeja manual</span>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-head">
+              <strong>Sua URL única (qualquer checkout ou tracking)</strong>
+              <button id="btnRotateWhToken" class="link-btn" type="button" title="Gerar nova URL secreta">Girar URL</button>
+            </div>
+            <div class="wh-url-box">
+              <span id="whUrlDisplay" class="wh-url-text">Carregando...</span>
+              <button id="btnCopyWhUrl" class="btn btn-secondary btn-sm" type="button">Copiar</button>
+            </div>
+            <div id="whPlatformBar" class="platform-guide-bar"></div>
+            <div id="whPlatformGuide" class="platform-guide-note"></div>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-head">
+              <strong>Modo de disparo dos leads recebidos</strong>
+              <label class="toggle-wrap" for="whAutoToggle">
+                <input id="whAutoToggle" type="checkbox" />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Recuperação automática</span>
+              </label>
+            </div>
+            <div class="grid-3">
+              <div class="field" style="margin-bottom:8px">
+                <label for="whDelayMin">Esperar (min)</label>
+                <input id="whDelayMin" class="mono" type="number" min="1" max="1440" value="15" />
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="whWinStart">Início janela</label>
+                <input id="whWinStart" class="mono" type="time" value="08:00" />
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="whWinEnd">Fim janela</label>
+                <input id="whWinEnd" class="mono" type="time" value="21:00" />
+              </div>
+            </div>
+            <div class="trk-controls-row" style="margin-bottom:10px">
+              <label class="trk-check">
+                <input id="whAiToggle" type="checkbox" />
+                <span>Reescrever com IA</span>
+              </label>
+              <label class="trk-check">
+                <input id="whPosVendaToggle" type="checkbox" />
+                <span>Disparar pós-venda ao aprovar</span>
+              </label>
+            </div>
+            <p class="helper" style="margin-top:0">Se o cliente pagar antes do horário agendado, o Dispatch <strong>cancela a recuperação sozinho</strong>.</p>
+            <div class="btn-row">
+              <button id="btnSaveWhCfg" class="btn btn-primary btn-sm" type="button">Salvar regras</button>
+              <span id="whCfgStatus" class="inline-status"></span>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-head"><strong>Simular evento (teste / demonstração ao vivo)</strong></div>
+            <div class="wh-sim-row">
+              <select id="whSimPreset">
+                <option value="kiwify_pix">Kiwify · Pix Pendente</option>
+                <option value="shopify_cart">Shopify · Carrinho Abandonado</option>
+                <option value="hotmart_expired">Hotmart · Pagamento Expirado</option>
+                <option value="kiwify_paid">Kiwify · Pago (cancela pendente)</option>
+              </select>
+              <input id="whSimPhone" class="mono" type="tel" value="5511999991111" placeholder="Telefone teste" />
+              <button id="btnSimWebhook" class="btn btn-secondary btn-sm" type="button">Testar agora</button>
+            </div>
+          </div>
+
+          <div class="section-head" style="margin-top:6px">
+            <h2>Eventos recebidos</h2>
+            <div class="occ-label-actions">
+              <button id="btnWhToQueue" class="link-btn is-accent" type="button">Mandar pendentes p/ Fila</button>
+              <button id="btnRefreshWh" class="link-btn" type="button">Atualizar</button>
+              <button id="btnClearWhEvents" class="link-btn is-danger" type="button">Limpar</button>
+            </div>
+          </div>
+          <div id="whEventsList" class="item-list">
+            <div class="stage-feed-empty">Nenhum evento de webhook recebido ainda. Cole a URL acima no seu checkout ou clique em "Testar agora".</div>
+          </div>
+        </div>
+
+        <!-- VIEW: RASTRO -->
         <div id="view-rastro" class="view" role="tabpanel" aria-labelledby="tab-rastro">
           <div class="section-head">
             <div class="section-title-wrap">
@@ -587,13 +873,25 @@
           </div>
         </div>
 
+        <!-- VIEW: CANAL (MULTI-WHATSAPP + API KEY) -->
         <div id="view-canal" class="view" role="tabpanel" aria-labelledby="tab-canal">
           <div class="section-head">
             <div class="section-title-wrap">
               <span class="sec-ico" data-sym="canal" aria-hidden="true"></span>
-              <h2>Canal WhatsApp</h2>
+              <h2>Canais WhatsApp</h2>
             </div>
             <span class="section-meta" id="waTransportLabel">Baileys QR</span>
+          </div>
+
+          <div class="panel-box" style="margin-bottom:12px">
+            <div class="panel-box-head">
+              <strong id="waChipsQuotaLabel">Chips conectados (1/1)</strong>
+              <div style="display:inline-flex;gap:6px;align-items:center">
+                <input id="newChipLabel" type="text" placeholder="Nome do chip (ex.: Chip 2)" style="height:28px;width:150px;padding:3px 8px;font-size:0.75rem;display:none" />
+                <button id="btnAddChip" class="link-btn is-accent" type="button" style="display:none">+ Novo chip</button>
+              </div>
+            </div>
+            <div id="waChipsBar" class="wa-chips-bar" role="tablist" aria-label="Chips WhatsApp"></div>
           </div>
 
           <div class="wa-card">
@@ -609,20 +907,22 @@
             </div>
 
             <div class="btn-row">
-              <button id="btnWa" class="btn btn-secondary" type="button">Atualizar status</button>
-              <button id="btnLogout" class="btn btn-danger" type="button">Desconectar sessão</button>
+              <button id="btnWa" class="btn btn-secondary btn-sm" type="button">Atualizar / Gerar QR</button>
+              <button id="btnSetDefaultChip" class="btn btn-secondary btn-sm" type="button" style="display:none">Definir padrão</button>
+              <button id="btnLogout" class="btn btn-danger btn-sm" type="button">Desconectar chip</button>
+              <button id="btnDeleteChip" class="btn btn-danger btn-sm" type="button" style="display:none">Excluir chip</button>
             </div>
           </div>
 
           <div class="section-head" style="margin-top:20px">
-            <h2>Chave de acesso</h2>
-            <span class="section-meta" id="keyStateLabel">Não definida</span>
+            <h2>Chave API da conta</h2>
+            <span class="section-meta" id="keyStateLabel">Para n8n / scripts</span>
           </div>
 
           <div class="field">
-            <label for="token">API Key (X-Api-Key)</label>
+            <label for="token">API Key (header X-Api-Key)</label>
             <div class="input-group">
-              <input id="token" class="mono" type="password" placeholder="Cole a chave do arquivo KEY.txt" autocomplete="off" />
+              <input id="token" class="mono" type="password" placeholder="Chave da conta" autocomplete="off" readonly />
               <button id="btnToggleKey" class="input-action" type="button" aria-label="Mostrar ou ocultar chave" title="Mostrar ou ocultar">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
@@ -630,12 +930,14 @@
                 </svg>
               </button>
             </div>
-            <p class="helper">A chave fica gravada apenas no armazenamento local deste navegador.</p>
+            <p class="helper">Use esta chave se quiser disparar por n8n, Make ou sistema próprio via API HTTP.</p>
           </div>
 
           <div class="btn-row">
-            <button id="btnSaveKey" class="btn btn-primary btn-sm" type="button">Aplicar chave</button>
-            <button id="btnClearKey" class="btn btn-secondary btn-sm" type="button">Remover chave</button>
+            <button id="btnCopyWsKey" class="btn btn-secondary btn-sm" type="button">Copiar chave</button>
+            <button id="btnRotateWsKey" class="btn btn-danger btn-sm" type="button">Girar chave</button>
+            <button id="btnSaveKey" type="button" style="display:none">Aplicar</button>
+            <button id="btnClearKey" type="button" style="display:none">Remover</button>
           </div>
 
           <details class="api-ref">
@@ -660,6 +962,106 @@
             </div>
           </details>
         </div>
+
+        <!-- VIEW: CONTAS (ADMIN ONLY) -->
+        <div id="view-contas" class="view is-admin-hidden" role="tabpanel" aria-labelledby="tab-contas">
+          <div class="section-head">
+            <div class="section-title-wrap">
+              <h2>Contas &amp; IA Mestre</h2>
+            </div>
+            <span class="section-meta">Painel Administrador</span>
+          </div>
+
+          <!-- Master AI Config -->
+          <div class="panel-box">
+            <div class="panel-box-head">
+              <strong>IA Mestre da Plataforma (alimenta "IA Inclusa")</strong>
+              <span id="masterAiPill" class="ai-pill warn">não configurada</span>
+            </div>
+            <div class="grid-2">
+              <div class="field" style="margin-bottom:8px">
+                <label for="masterAiProvider">Provedor mestre</label>
+                <select id="masterAiProvider">
+                  <option value="groq">Groq (Llama Open-Source · Grátis/Barato)</option>
+                  <option value="gemini">Google Gemini (2.5 Flash)</option>
+                  <option value="openai">OpenAI (GPT-4.1 Mini/Nano)</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="custom">Custom / Ollama (Open-Source próprio)</option>
+                </select>
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="masterAiModel">Modelo mestre</label>
+                <input id="masterAiModel" class="mono" type="text" placeholder="llama-3.3-70b-versatile" />
+              </div>
+            </div>
+            <div id="masterAiBaseUrlWrap" class="field" style="display:none;margin-bottom:8px">
+              <label for="masterAiBaseUrl">Endpoint URL (Ollama / Custom)</label>
+              <input id="masterAiBaseUrl" class="mono" type="url" placeholder="https://seu-ollama.com/v1/chat/completions" />
+            </div>
+            <div class="field" style="margin-bottom:8px">
+              <div class="field-row">
+                <label for="masterAiKey">API Key mestre (nunca exibida para clientes)</label>
+                <span id="masterAiHint" class="field-meta">salva na VPS</span>
+              </div>
+              <input id="masterAiKey" class="mono" type="password" placeholder="Cole sua chave Groq / Gemini / OpenAI" autocomplete="off" />
+            </div>
+            <div class="btn-row">
+              <button id="btnSaveMasterAi" class="btn btn-primary btn-sm" type="button">Salvar IA Mestre</button>
+              <button id="btnTestMasterAi" class="btn btn-secondary btn-sm" type="button">Testar</button>
+              <button id="btnDelMasterAi" class="btn btn-danger btn-sm" type="button" style="display:none">Remover</button>
+            </div>
+            <div id="masterAiStatus" class="inline-status" style="margin-top:8px"></div>
+          </div>
+
+          <!-- Create Client Account -->
+          <div class="panel-box">
+            <div class="panel-box-head"><strong>Criar conta de cliente (Workspace isolado)</strong></div>
+            <div class="grid-2">
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliWsName">Nome da empresa / conta</label>
+                <input id="newCliWsName" type="text" placeholder="Ex.: Loja Alfa" />
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliEmail">E-mail de login</label>
+                <input id="newCliEmail" type="email" placeholder="cliente@lojaalfa.com" />
+              </div>
+            </div>
+            <div class="grid-3">
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliPass">Senha inicial</label>
+                <input id="newCliPass" type="text" placeholder="Mín. 6 chars" />
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliAiMode">Modo IA</label>
+                <select id="newCliAiMode">
+                  <option value="included" selected>IA Inclusa</option>
+                  <option value="byok">Só API própria</option>
+                  <option value="disabled">Desativada</option>
+                </select>
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliAiQuota">Cota IA / mês</label>
+                <input id="newCliAiQuota" class="mono" type="number" min="0" value="2000" />
+              </div>
+            </div>
+            <div class="grid-2" style="align-items:end">
+              <div class="field" style="margin-bottom:0">
+                <label for="newCliMaxChips">Máx. chips WhatsApp</label>
+                <input id="newCliMaxChips" class="mono" type="number" min="1" max="10" value="1" />
+              </div>
+              <button id="btnCreateClient" class="btn btn-primary btn-sm" type="button" style="height:38px">Criar conta de cliente</button>
+            </div>
+            <div id="createClientStatus" class="inline-status" style="margin-top:8px"></div>
+          </div>
+
+          <div class="section-head" style="margin-top:6px">
+            <h2>Contas cadastradas</h2>
+            <button id="btnReloadWorkspaces" class="link-btn" type="button">Atualizar</button>
+          </div>
+          <div id="adminWorkspacesList" class="item-list">
+            <div class="stage-feed-empty">Carregando contas...</div>
+          </div>
+        </div>
       </div>
     </section>
   </main>
@@ -679,7 +1081,7 @@
       <div class="drawer-group">
         <h3 class="drawer-group-title">Logo, símbolos e identidade BR</h3>
 
-        <span class="drawer-sub-label" style="margin-top:0">Emblema / Logo (Anônimo & Brasil)</span>
+        <span class="drawer-sub-label" style="margin-top:0">Emblema / Logo (Anônimo &amp; Brasil)</span>
         <div id="logoPickerGrid" class="logo-grid" role="group" aria-label="Modelos de logo"></div>
 
         <div class="upload-box">
@@ -905,6 +1307,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=11" defer></script>
+  <script src="/app.js?v=12" defer></script>
+  <script src="/workspace.js?v=1" defer></script>
 </body>
 </html>

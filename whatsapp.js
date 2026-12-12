@@ -13,11 +13,11 @@ import pino from 'pino';
 
 const logger = pino({ level: 'silent' });
 
-export function createWhatsAppChannel({ authDir }) {
+export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile } = {}) {
   if (!fs.existsSync(authDir)) fs.mkdirSync(authDir, { recursive: true });
 
   const instanceId = crypto.randomUUID();
-  const ownerFile = path.join(path.dirname(authDir), 'wa-owner.json');
+  const ownerFile = customOwnerFile || path.join(path.dirname(authDir), 'wa-owner.json');
 
   const state = {
     sock: null,

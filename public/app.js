@@ -176,6 +176,8 @@
   let liveDirectPending = null;
   let countdownTimer = null;
   let connectedMeRaw = '';
+  let sessionAuthed = false;
+  let selectedWaChannelId = '';
   let pollTimer = null;
   let toastTimer = null;
   let logoutConfirmArmed = false;
@@ -339,6 +341,7 @@
     $('stageSigilLogo').innerHTML = themeCfg.customLogo
       ? `<img src="${themeCfg.customLogo}" alt="" />`
       : makeLogoSvg(themeCfg.logoPreset || 'anon-br');
+    if ($('authCardLogo')) $('authCardLogo').innerHTML = html;
     $('btnClearCustomLogo').style.display = themeCfg.customLogo ? '' : 'none';
     updateFaviconFromLogo();
   }
@@ -420,6 +423,7 @@
 
     $('brandTitleEl').textContent = t;
     $('stageEmptyTitle').textContent = t;
+    if ($('authCardTitle')) $('authCardTitle').textContent = t;
     $('brandTagEl').textContent = tag;
     $('brandTagEl').style.display = tag ? '' : 'none';
     $('stageSigilTag').textContent = tag || t;
@@ -763,15 +767,16 @@
     }
   });
 
-  function getKey() { return (tokenInput.value || '').trim(); }
+  function getRawKey() { return (tokenInput?.value || '').trim(); }
+  function getKey() { return sessionAuthed ? '__session__' : getRawKey(); }
   function setKey(val) {
     const clean = String(val || '').trim();
-    tokenInput.value = clean;
-    quickToken.value = clean;
+    if (tokenInput) tokenInput.value = clean;
+    if (quickToken) quickToken.value = clean;
     if (clean) localStorage.setItem(KEY_LS, clean);
     else localStorage.removeItem(KEY_LS);
-    keyStateLabel.textContent = clean ? 'Configurada neste browser' : 'Não definida';
-    keyGate.classList.toggle('open', !clean);
+    if (keyStateLabel) keyStateLabel.textContent = clean ? 'Chave ativa da conta' : 'Para n8n / scripts';
+    if (keyGate) keyGate.classList.toggle('open', !sessionAuthed && !clean);
   }
 
   setKey(localStorage.getItem(KEY_LS) || '');
@@ -802,8 +807,8 @@
 
   function tokenHeaders() {
     const h = { 'Content-Type': 'application/json' };
-    const t = getKey();
-    if (t) h['X-Api-Key'] = t;
+    const t = getRawKey();
+    if (t && !sessionAuthed) h['X-Api-Key'] = t;
     return h;
   }
 
@@ -1641,10 +1646,19 @@
     const srcEl = $('aiConfigSource');
     const hintEl = $('aiKeyHint');
     const delBtn = $('btnDeleteAiCfg');
+    const q = aiState.quota || {};
     if (badge) {
-      if (aiState.configured) {
+      if (aiState.quotaExceeded) {
+        badge.className = 'ai-pill warn';
+        badge.textContent = `cota esgotada (${q.used || 0}/${q.quota || 0})`;
+      } else if (aiState.configured && aiState.source === 'included') {
         badge.className = 'ai-pill ok';
-        badge.textContent = `IA pronta · ${aiState.provider}`;
+        badge.textContent = q.unlimited
+          ? `IA inclusa · ilimitada`
+          : `IA inclusa · ${q.used || 0}/${q.quota || 0}`;
+      } else if (aiState.configured) {
+        badge.className = 'ai-pill ok';
+        badge.textContent = `IA própria · ${aiState.provider}`;
       } else {
         badge.className = 'ai-pill warn';
         badge.textContent = 'sem chave';
@@ -1652,8 +1666,8 @@
     }
     if (srcEl) {
       srcEl.textContent =
-        aiState.source === 'panel' ? 'salva na VPS' :
-        aiState.source === 'env' ? 'env Coolify' : 'não configurada';
+        aiState.source === 'panel' ? 'API própria salva' :
+        aiState.source === 'included' ? 'IA inclusa na conta' : 'não configurada';
     }
     if (hintEl) {
       hintEl.textContent = aiState.keyHint ? `ativa: ${aiState.keyHint}` : 'salva só na VPS';
@@ -1851,14 +1865,16 @@
     panel.style.display = '';
     updatePreviewHeaderUI();
 
-    const srcLabels = { ai: 'IA', spintax: 'SPINTAX', template: 'VARS', edited: 'EDITADO', fallback: 'FALLBACK', base: 'BASE' };
+    const srcLabels = { ai: 'IA', spintax: 'SPINTAX', template: 'VARS', edited: 'EDITADO', fallback: 'FALLBACK', base: 'BASE', blacklist: 'BLACKLIST' };
     list.innerHTML = previewState.items.map((it, idx) => {
       const occClass = it.matchedOccasion ? ` occ-${escapeHtml(it.matchedOccasion)}` : '';
-      const skipped = !!it.skippedRecent;
-      const recentBadge = it.recentSentAt
-        ? `<span class="src-tag recent">${skipped ? `enviado há ${fmtAgoMin(it.recentAgoMin)} · pulado` : `enviado há ${fmtAgoMin(it.recentAgoMin)}`}</span>`
-        : '';
-      const skipBtn = it.recentSentAt
+      const skipped = !!it.skippedRecent || !!it.blacklisted;
+      const recentBadge = it.blacklisted
+        ? `<span class="src-tag blacklist">blacklist · bloqueado</span>`
+        : it.recentSentAt
+          ? `<span class="src-tag recent">${skipped ? `enviado há ${fmtAgoMin(it.recentAgoMin)} · pulado` : `enviado há ${fmtAgoMin(it.recentAgoMin)}`}</span>`
+          : '';
+      const skipBtn = !it.blacklisted && it.recentSentAt
         ? `<button class="preview-mini-btn" type="button" data-prev-skip-toggle="${idx}" title="${skipped ? 'Incluir mesmo assim' : 'Pular este cliente'}">${skipped ? 'Incluir' : 'Pular'}</button>`
         : '';
       return `
@@ -2027,12 +2043,11 @@
   $('btnClearPreview')?.addEventListener('click', clearPreviewUI);
 
   async function refreshHealth() {
+    if (!getKey()) return null;
     try {
-      const r = await fetch('/health');
+      const r = await fetch('/health', { credentials: 'same-origin' });
       const data = await r.json();
-      if (!r.ok) {
-        setBanner('Servidor respondeu erro. Tente atualizar.', 'err');
-        setMetric('mChannel', 'Erro', 'err');
+      if (!r.ok || !data.authenticated) {
         return data;
       }
       const wa = data.whatsapp || {};
@@ -2043,6 +2058,8 @@
         if (data.ai.provider) aiState.provider = data.ai.provider;
         if (data.ai.model) aiState.model = data.ai.model;
         if (data.ai.source) aiState.source = data.ai.source;
+        if (data.ai.quota) aiState.quota = data.ai.quota;
+        aiState.quotaExceeded = !!data.ai.quotaExceeded;
         renderAiStatusUI();
       }
       if (data.tracking) {
@@ -2052,18 +2069,19 @@
         renderTrackingStatusUI();
       }
 
+      const chipsInfo = wa.totalChannels > 1 ? ` (${wa.readyCount}/${wa.totalChannels} chips)` : '';
       if (wa.ready) {
         const meNum = cleanJid(wa.me);
-        setBanner('Sessão WhatsApp conectada' + (meNum ? ' — ' + meNum : ''), 'ok', '', null, 'online');
-        setMetric('mChannel', meNum || 'Conectado', 'ok');
+        setBanner('Sessão WhatsApp conectada' + (meNum ? ' — ' + meNum : '') + chipsInfo, 'ok', '', null, 'online');
+        setMetric('mChannel', (meNum || 'Conectado') + (wa.totalChannels > 1 ? ` (${wa.readyCount}/${wa.totalChannels})` : ''), 'ok');
         tabCanalDot.classList.remove('show');
       } else if (wa.hasQr || wa.status === 'qr') {
         setBanner('Escaneie o QR para ativar o WhatsApp.', 'warn', 'Ver QR', () => switchTab('canal'), 'falta QR');
         setMetric('mChannel', 'Pedindo QR', 'warn');
         tabCanalDot.classList.add('show');
-      } else if (wa.status === 'starting' || wa.status === 'connecting') {
-        setBanner('Iniciando sessão do WhatsApp...', 'warn', 'Abrir Canal', () => switchTab('canal'), 'iniciando');
-        setMetric('mChannel', 'Iniciando', 'warn');
+      } else if (wa.status === 'starting' || wa.status === 'connecting' || wa.status === 'idle') {
+        setBanner('Conecte seu WhatsApp na aba Canal para começar.', 'warn', 'Abrir Canal', () => switchTab('canal'), 'conectar');
+        setMetric('mChannel', wa.status === 'idle' ? 'Sem QR' : 'Iniciando', 'warn');
         tabCanalDot.classList.add('show');
       } else {
         setBanner('WhatsApp desconectado (' + (wa.status || 'offline') + ').', 'err', 'Abrir Canal', () => switchTab('canal'), 'offline');
@@ -2079,19 +2097,13 @@
   }
 
   async function refreshWa() {
-    if (!getKey()) {
-      setStatus(waLine, 'Informe a API Key para consultar o QR e a sessão.', 'warn');
-      qrBox.style.display = 'none';
-      keyGate.classList.add('open');
-      return;
-    }
+    if (!getKey()) return;
     try {
-      const r = await fetch('/v1/whatsapp/status', { headers: tokenHeaders() });
+      const qs = selectedWaChannelId ? `?channelId=${encodeURIComponent(selectedWaChannelId)}` : '';
+      const r = await fetch('/v1/whatsapp/status' + qs, { headers: tokenHeaders(), credentials: 'same-origin' });
       const data = await r.json();
       if (r.status === 401) {
-        setStatus(waLine, 'API Key recusada pelo servidor.', 'err');
-        keyGate.classList.add('open');
-        qrBox.style.display = 'none';
+        window.__onAuthExpired?.();
         return;
       }
       if (!r.ok) {
@@ -2099,17 +2111,18 @@
         qrBox.style.display = 'none';
         return;
       }
-      keyGate.classList.remove('open');
+      if (data.id && !selectedWaChannelId) selectedWaChannelId = data.id;
+      window.__onWaStatusPayload?.(data);
       if (data.ready) {
         const num = cleanJid(data.me?.id);
-        setStatus(waLine, 'Conectado' + (num ? ' — ' + num : ''), 'ok');
+        setStatus(waLine, `${data.label || 'Chip'} conectado` + (num ? ' — ' + num : ''), 'ok');
         qrBox.style.display = 'none';
       } else if (data.qrDataUrl) {
-        setStatus(waLine, 'Aguardando leitura do QR Code', 'warn');
+        setStatus(waLine, `${data.label || 'Chip'}: escaneie o QR Code abaixo`, 'warn');
         qrImg.src = data.qrDataUrl;
         qrBox.style.display = 'block';
       } else {
-        setStatus(waLine, 'Estado: ' + (data.status || 'iniciando') + (data.lastError ? ' — ' + data.lastError : ''), 'warn');
+        setStatus(waLine, `${data.label || 'Chip'}: ${data.status || 'iniciando'}` + (data.lastError ? ' — ' + data.lastError : ''), 'warn');
         qrBox.style.display = 'none';
       }
     } catch {
@@ -2477,10 +2490,12 @@
     };
     renderChecker();
     try {
+      const channelId = $('directChannelSelect')?.value || '';
       const r = await fetch('/v1/messages', {
         method: 'POST',
         headers: tokenHeaders(),
-        body: JSON.stringify({ phone, message }),
+        credentials: 'same-origin',
+        body: JSON.stringify({ phone, message, channelId }),
       });
       const data = await r.json();
       liveDirectPending = null;
@@ -2534,9 +2549,10 @@
       return;
     }
 
+    const channelId = $('campChannelSelect')?.value || '';
     const payload = usePreviewItems
-      ? { recipients: activePreviewItems, message, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions() }
-      : { phones, message, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions() };
+      ? { recipients: activePreviewItems, message, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions(), channelId }
+      : { phones, message, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions(), channelId };
 
     try {
       const r = await fetch('/v1/campaign/start', {
@@ -2593,7 +2609,12 @@
     clearTimeout(logoutConfirmTimer);
     btn.textContent = 'Desconectar sessão';
     try {
-      await fetch('/v1/whatsapp/logout', { method: 'POST', headers: tokenHeaders() });
+      await fetch('/v1/whatsapp/logout', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({ channelId: selectedWaChannelId || undefined }),
+      });
       showToast('Sessão WhatsApp desconectada.');
       await refreshWa();
       await refreshHealth();
@@ -2703,7 +2724,50 @@
   renderAiStatusUI();
   updateQueuePreview();
   loadServerThemeIfNeeded();
-  refreshAll();
-  setInterval(refreshHealth, 8000);
-  setInterval(refreshWa, 5000);
+
+  window.DispatchCore = {
+    setAuthed(val) {
+      sessionAuthed = Boolean(val);
+      if (!val) {
+        allLogs = [];
+        lastCampaign = null;
+        selectedWaChannelId = '';
+        renderLogs();
+      }
+    },
+    setWorkspaceApiKey(k) {
+      if (tokenInput) tokenInput.value = k || '';
+      if (keyStateLabel) keyStateLabel.textContent = k ? 'Chave ativa da conta' : 'Para n8n / scripts';
+    },
+    setSelectedChannelId(id) { selectedWaChannelId = id || ''; },
+    getSelectedChannelId() { return selectedWaChannelId; },
+    refreshAll,
+    refreshHealth,
+    refreshWa,
+    loadLogs,
+    loadAiConfig,
+    loadTemplates,
+    loadTrackingConfig,
+    loadServerThemeIfNeeded,
+    switchTab,
+    showToast,
+    escapeHtml,
+    fmtTime,
+    setStatus,
+    tokenHeaders,
+    loadCsvIntoQueue(csvText, sourceLabel = 'Base') {
+      if (!csvText) return;
+      $('phones').value = csvText;
+      clearPreviewUI();
+      updateQueuePreview();
+      if (lastDetectedOccs.length && activeOccKey === 'default') {
+        selectOccasionTab(lastDetectedOccs[0].key);
+      }
+      switchTab('fila');
+      showToast(`Contatos carregados na Fila (${sourceLabel}).`, 'ok');
+    },
+  };
+
+  setInterval(() => { if (sessionAuthed) refreshHealth(); }, 8000);
+  setInterval(() => { if (sessionAuthed) refreshWa(); }, 5000);
 })();

@@ -1,43 +1,42 @@
-// language: Node 18+ ESM | dispatch-api — API propria de disparo + WhatsApp QR
+// language: Node 22+ ESM | dispatch-api v2 — Multi-workspace Dispatch + Login + SQLite + Universal Webhooks + Bases + Multi-WhatsApp + Dual AI
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createWhatsAppChannel } from './whatsapp.js';
+import {
+  ADMIN_WORKSPACE_ID,
+  createDatabase,
+  verifyPassword,
+} from './db.js';
+import { createWhatsAppManager } from './wa-manager.js';
 import {
   AI_PROVIDERS,
-  canonicalOccasionKey,
-  createAiConfigStore,
-  createTemplateStore,
-  createTrackingConfigStore,
+  DEFAULT_OCCASION_TEMPLATES,
+  maskSecret,
+  normalizeKey,
   parseRecipientList,
+  readEnvAiConfig,
   renderTemplate,
   resolveOccasionTemplate,
   rewriteWithAI,
   runWithConcurrency,
 } from './personalizer.js';
+import {
+  WEBHOOK_PLATFORMS,
+  buildSimulatedWebhookPayload,
+  computeScheduledTime,
+  parseUniversalWebhook,
+} from './webhooks.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 const DATA_DIR = path.join(ROOT, 'data');
-const LOG_FILE = path.join(DATA_DIR, 'sends.jsonl');
-const THEME_FILE = path.join(DATA_DIR, 'panel-theme.json');
-const AI_CONFIG_FILE = path.join(DATA_DIR, 'ai-config.json');
-const TEMPLATES_FILE = path.join(DATA_DIR, 'occasion-templates.json');
-const TRACKING_CONFIG_FILE = path.join(DATA_DIR, 'tracking-config.json');
-const WA_AUTH_DIR = path.join(DATA_DIR, 'wa-auth');
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
-const wa = createWhatsAppChannel({ authDir: WA_AUTH_DIR });
-const aiStore = createAiConfigStore(AI_CONFIG_FILE);
-const templateStore = createTemplateStore(TEMPLATES_FILE);
-const trackingStore = createTrackingConfigStore(TRACKING_CONFIG_FILE);
-
 function readConfig() {
   const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-  // overrides de producao (Coolify / Docker)
   if (process.env.PORT) cfg.port = Number(process.env.PORT) || cfg.port;
   if (process.env.DISPATCH_API_KEY) cfg.apiKeys = [String(process.env.DISPATCH_API_KEY).trim()];
   if (process.env.MIN_INTERVAL_SEC) {
@@ -49,30 +48,11 @@ function readConfig() {
   return cfg;
 }
 
-function appendLog(entry) {
-  fs.appendFileSync(LOG_FILE, JSON.stringify(entry) + '\n', 'utf8');
-}
+const legacyCfg0 = readConfig();
+const store = createDatabase({ dataDir: DATA_DIR, legacyConfig: legacyCfg0 });
+const waManager = createWhatsAppManager({ dataDir: DATA_DIR, store });
 
-function clearLogs() {
-  fs.writeFileSync(LOG_FILE, '', 'utf8');
-}
-
-function recentLogs(limit = 50) {
-  if (!fs.existsSync(LOG_FILE)) return [];
-  const lines = fs.readFileSync(LOG_FILE, 'utf8').split(/\n+/).filter(Boolean);
-  return lines
-    .slice(-limit)
-    .reverse()
-    .map((l) => {
-      try {
-        return JSON.parse(l);
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
-}
-
+// ---- Phone & CSV Helpers ----
 function normalizePhone(phone, prefix = '55') {
   const s = String(phone || '').trim();
   const hasPlus = s.startsWith('+');
@@ -92,31 +72,6 @@ function phoneMatchKeys(phone) {
   return keys;
 }
 
-function buildRecentSentIndex(hours = 24) {
-  const map = new Map();
-  const h = Number(hours);
-  if (!Number.isFinite(h) || h <= 0 || !fs.existsSync(LOG_FILE)) return map;
-  const cutoffMs = Date.now() - h * 3600_000;
-  try {
-    const lines = fs.readFileSync(LOG_FILE, 'utf8').split(/\n+/).filter(Boolean);
-    for (let i = lines.length - 1; i >= 0; i--) {
-      let entry = null;
-      try { entry = JSON.parse(lines[i]); } catch { continue; }
-      if (!entry || !entry.ok || !entry.at) continue;
-      const ms = new Date(entry.at).getTime();
-      if (!Number.isFinite(ms)) continue;
-      if (ms < cutoffMs) break;
-      const keys = phoneMatchKeys(entry.phone);
-      for (const k of keys) {
-        if (!map.has(k)) {
-          map.set(k, { at: entry.at, ms, occasion: entry.occasion || '' });
-        }
-      }
-    }
-  } catch {}
-  return map;
-}
-
 function findRecentSent(recentIndex, phone) {
   if (!recentIndex || !recentIndex.size) return null;
   for (const k of phoneMatchKeys(phone)) {
@@ -124,6 +79,14 @@ function findRecentSent(recentIndex, phone) {
     if (hit) return hit;
   }
   return null;
+}
+
+function isInSet(phoneSet, phone) {
+  if (!phoneSet || !phoneSet.size) return false;
+  for (const k of phoneMatchKeys(phone)) {
+    if (phoneSet.has(k)) return true;
+  }
+  return false;
 }
 
 function csvEscapeCell(val) {
@@ -136,8 +99,8 @@ function csvEscapeCell(val) {
 function leadsToCsv(leads) {
   if (!Array.isArray(leads) || !leads.length) return '';
   const preferredOrder = [
-    'nome', 'ocasiao', 'valor_simulado', 'valor_pedido', 'onde_parou',
-    'status_pagamento', 'metodo_pagamento', 'referencia', 'email', 'oferta', 'obs',
+    'nome', 'ocasiao', 'valor_simulado', 'valor_pedido', 'produto', 'onde_parou',
+    'status_pagamento', 'metodo_pagamento', 'referencia', 'link', 'email', 'oferta', 'obs',
   ];
   const presentCols = new Set();
   for (const lead of leads) {
@@ -173,6 +136,259 @@ function leadsToCsv(leads) {
   return [header, ...rows].join('\n');
 }
 
+// ---- Workspace KV Helpers (Templates, Tracking, Dual AI) ----
+function getWorkspaceTemplates(workspaceId) {
+  const saved = store.kvGet(workspaceId, 'templates');
+  const rawMap = saved?.value?.templates || saved?.value || {};
+  const merged = { ...DEFAULT_OCCASION_TEMPLATES };
+  const customKeys = [];
+  if (rawMap && typeof rawMap === 'object') {
+    for (const [k, v] of Object.entries(rawMap)) {
+      const nk = normalizeKey(k);
+      if (!nk || typeof v !== 'string') continue;
+      const clean = v.trim();
+      if (clean) {
+        merged[nk] = clean;
+        if (!(nk in DEFAULT_OCCASION_TEMPLATES)) customKeys.push(nk);
+      }
+    }
+  }
+  return {
+    templates: merged,
+    defaults: { ...DEFAULT_OCCASION_TEMPLATES },
+    customKeys,
+    savedAt: saved?.updatedAt || '',
+  };
+}
+
+function saveWorkspaceTemplates(workspaceId, incoming) {
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+    throw new Error('Modelos inválidos.');
+  }
+  const prevSaved = store.kvGet(workspaceId, 'templates');
+  const prev = prevSaved?.value?.templates || prevSaved?.value || {};
+  const next = { ...prev };
+  for (const [k, v] of Object.entries(incoming).slice(0, 60)) {
+    const nk = normalizeKey(k);
+    if (!nk) continue;
+    const clean = String(v ?? '').trim().slice(0, 4000);
+    if (!clean) delete next[nk];
+    else next[nk] = clean;
+  }
+  store.kvSet(workspaceId, 'templates', { templates: next });
+  return getWorkspaceTemplates(workspaceId);
+}
+
+function resolveMasterAiConfig() {
+  const saved = store.platformGet('master_ai')?.value;
+  if (saved && String(saved.apiKey || '').trim()) {
+    const provider = AI_PROVIDERS[saved.provider] ? saved.provider : 'openai';
+    const meta = AI_PROVIDERS[provider];
+    return {
+      configured: true,
+      source: 'platform',
+      provider,
+      apiKey: String(saved.apiKey).trim(),
+      model: String(saved.model || meta.defaultModel).trim(),
+      baseUrl: String(saved.baseUrl || meta.baseUrl).trim(),
+    };
+  }
+  const envAi = readEnvAiConfig();
+  if (envAi.configured) return { ...envAi, source: 'env' };
+  return {
+    configured: false,
+    source: 'none',
+    provider: 'groq',
+    apiKey: '',
+    model: AI_PROVIDERS.groq.defaultModel,
+    baseUrl: AI_PROVIDERS.groq.baseUrl,
+  };
+}
+
+function getMasterAiPublicStatus() {
+  const cfg = resolveMasterAiConfig();
+  return {
+    configured: cfg.configured,
+    source: cfg.source,
+    provider: cfg.provider,
+    model: cfg.model,
+    baseUrl: cfg.provider === 'custom' ? cfg.baseUrl : '',
+    keyHint: cfg.configured ? maskSecret(cfg.apiKey) : '',
+    providers: Object.values(AI_PROVIDERS).map((p) => ({
+      id: p.id,
+      label: p.label,
+      defaultModel: p.defaultModel,
+      models: p.models,
+    })),
+  };
+}
+
+function saveMasterAiConfig({ provider, apiKey, model, baseUrl }) {
+  const prev = store.platformGet('master_ai')?.value || {};
+  const prov = AI_PROVIDERS[provider] ? provider : (prev.provider || 'groq');
+  const meta = AI_PROVIDERS[prov];
+  const cleanKey = apiKey !== undefined && String(apiKey).trim()
+    ? String(apiKey).trim()
+    : String(prev.apiKey || '').trim();
+  if (!cleanKey) throw new Error('Informe a API Key mestre da plataforma.');
+  const cleanBase = prov === 'custom' ? String(baseUrl || prev.baseUrl || '').trim() : meta.baseUrl;
+  if (prov === 'custom' && !cleanBase) throw new Error('Para Custom/Ollama, informe o endpoint OpenAI-compatível.');
+  store.platformSet('master_ai', {
+    provider: prov,
+    apiKey: cleanKey,
+    model: String(model || meta.defaultModel).trim() || meta.defaultModel,
+    baseUrl: cleanBase,
+  });
+  return getMasterAiPublicStatus();
+}
+
+function resolveWorkspaceAi(workspaceId) {
+  const ws = store.getWorkspaceById(workspaceId);
+  const quota = store.getAiQuotaState(workspaceId);
+  const own = store.kvGet(workspaceId, 'ai_config')?.value;
+
+  // 1. Workspace's own BYOK key takes priority (unlimited, client pays)
+  if (own && String(own.apiKey || '').trim()) {
+    const provider = AI_PROVIDERS[own.provider] ? own.provider : 'openai';
+    const meta = AI_PROVIDERS[provider];
+    return {
+      configured: true,
+      source: 'panel',
+      usesQuota: false,
+      quotaExceeded: false,
+      provider,
+      apiKey: String(own.apiKey).trim(),
+      model: String(own.model || meta.defaultModel).trim(),
+      baseUrl: String(own.baseUrl || meta.baseUrl).trim(),
+      quota,
+    };
+  }
+
+  // 2. Platform Master AI (IA Inclusa no plano)
+  if (ws && ws.aiMode === 'included') {
+    const master = resolveMasterAiConfig();
+    if (master.configured) {
+      const exceeded = !quota.unlimited && quota.remaining <= 0;
+      return {
+        configured: !exceeded,
+        source: 'included',
+        usesQuota: true,
+        quotaExceeded: exceeded,
+        provider: master.provider,
+        apiKey: exceeded ? '' : master.apiKey,
+        model: master.model,
+        baseUrl: master.baseUrl,
+        quota,
+      };
+    }
+  }
+
+  return {
+    configured: false,
+    source: 'none',
+    usesQuota: false,
+    quotaExceeded: false,
+    provider: 'groq',
+    apiKey: '',
+    model: AI_PROVIDERS.groq.defaultModel,
+    baseUrl: AI_PROVIDERS.groq.baseUrl,
+    quota,
+  };
+}
+
+function getWorkspaceAiPublicStatus(workspaceId) {
+  const cfg = resolveWorkspaceAi(workspaceId);
+  const master = resolveMasterAiConfig();
+  return {
+    configured: cfg.configured,
+    source: cfg.source,
+    usesQuota: cfg.usesQuota,
+    quotaExceeded: cfg.quotaExceeded,
+    quota: cfg.quota,
+    platformAiAvailable: master.configured,
+    provider: cfg.provider,
+    model: cfg.model,
+    baseUrl: cfg.provider === 'custom' && cfg.source === 'panel' ? cfg.baseUrl : '',
+    keyHint: cfg.source === 'panel' ? maskSecret(cfg.apiKey) : '',
+    providers: Object.values(AI_PROVIDERS).map((p) => ({
+      id: p.id,
+      label: p.label,
+      defaultModel: p.defaultModel,
+      models: p.models,
+    })),
+  };
+}
+
+function saveWorkspaceAiConfig(workspaceId, { provider, apiKey, model, baseUrl }) {
+  const prev = store.kvGet(workspaceId, 'ai_config')?.value || {};
+  const prov = AI_PROVIDERS[provider] ? provider : (prev.provider || 'openai');
+  const meta = AI_PROVIDERS[prov];
+  const cleanKey = apiKey !== undefined && String(apiKey).trim()
+    ? String(apiKey).trim()
+    : String(prev.apiKey || '').trim();
+  if (!cleanKey) throw new Error('Informe a API Key do provedor de IA.');
+  const cleanBase = prov === 'custom' ? String(baseUrl || prev.baseUrl || '').trim() : meta.baseUrl;
+  if (prov === 'custom' && !cleanBase) {
+    throw new Error('Para provedor Custom/Ollama, informe a URL do endpoint OpenAI-compatível.');
+  }
+  store.kvSet(workspaceId, 'ai_config', {
+    provider: prov,
+    apiKey: cleanKey,
+    model: String(model || meta.defaultModel).trim() || meta.defaultModel,
+    baseUrl: cleanBase,
+  });
+  return getWorkspaceAiPublicStatus(workspaceId);
+}
+
+function cleanBaseUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return u.origin;
+  } catch {
+    return '';
+  }
+}
+
+function resolveWorkspaceTracking(workspaceId) {
+  const saved = store.kvGet(workspaceId, 'tracking_config')?.value;
+  if (saved && cleanBaseUrl(saved.baseUrl) && String(saved.token || '').trim()) {
+    return {
+      configured: true,
+      source: 'panel',
+      baseUrl: cleanBaseUrl(saved.baseUrl),
+      token: String(saved.token).trim(),
+    };
+  }
+  // Env fallback ONLY for Admin workspace (keeps Noctra connected automatically without leaking to clients!)
+  if (workspaceId === ADMIN_WORKSPACE_ID) {
+    const envUrl = cleanBaseUrl(process.env.TRACKING_BASE_URL || process.env.NOCTRA_BASE_URL || '');
+    const envTok = String(process.env.TRACKING_SYNC_TOKEN || process.env.DISPATCH_SYNC_TOKEN || '').trim();
+    if (envUrl && envTok) {
+      return { configured: true, source: 'env', baseUrl: envUrl, token: envTok };
+    }
+  }
+  return {
+    configured: false,
+    source: 'none',
+    baseUrl: cleanBaseUrl(saved?.baseUrl || (workspaceId === ADMIN_WORKSPACE_ID ? 'https://noctra.yubabahub.online' : '')),
+    token: '',
+  };
+}
+
+function getWorkspaceTrackingPublicStatus(workspaceId) {
+  const cfg = resolveWorkspaceTracking(workspaceId);
+  return {
+    configured: cfg.configured,
+    source: cfg.source,
+    baseUrl: cfg.baseUrl,
+    tokenHint: cfg.configured ? maskSecret(cfg.token) : '',
+  };
+}
+
+// ---- Transports ----
 function deepReplace(value, phone, message) {
   if (typeof value === 'string') {
     return value.split('{{phone}}').join(phone).split('{{message}}').join(message);
@@ -186,146 +402,107 @@ function deepReplace(value, phone, message) {
   return value;
 }
 
-function applyTemplate(template, phone, message) {
-  return deepReplace(structuredClone(template), phone, message);
-}
-
-async function sendLog(phone, message) {
-  return { ok: true, status: 200, response: 'log-transport: queued locally', provider: 'log' };
-}
-
-async function sendWebhook(phone, message, cfg) {
-  const body = applyTemplate(cfg.webhook.bodyTemplate, phone, message);
-  const res = await fetch(cfg.webhook.url, {
-    method: 'POST',
-    headers: cfg.webhook.headers || { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const text = await res.text();
-  return {
-    ok: res.ok,
-    status: res.status,
-    response: text.slice(0, 2000),
-    provider: 'webhook',
-  };
-}
-
-async function sendTelegram(phoneOrChatId, message, cfg) {
-  const token = cfg.telegram?.botToken;
-  if (!token) {
-    return { ok: false, status: 0, response: 'telegram.botToken vazio no config.json', provider: 'telegram' };
+async function dispatchForWorkspace(workspaceId, phone, message, cfg, channelId = '') {
+  const transport = (cfg.transport || 'whatsapp').toLowerCase();
+  if (transport === 'whatsapp' || transport === 'baileys') {
+    return waManager.sendText(workspaceId, phone, message, channelId);
   }
-  const chatId = phoneOrChatId; // no Telegram o destino e chat_id (ou @user)
-  const url = `https://api.telegram.org/bot${token}/sendMessage`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: message,
-      parse_mode: cfg.telegram.parseMode || undefined,
-    }),
-  });
-  const text = await res.text();
-  return { ok: res.ok, status: res.status, response: text.slice(0, 2000), provider: 'telegram' };
+  if (transport === 'webhook') {
+    const body = deepReplace(structuredClone(cfg.webhook.bodyTemplate), phone, message);
+    const res = await fetch(cfg.webhook.url, {
+      method: 'POST',
+      headers: cfg.webhook.headers || { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { ok: res.ok, status: res.status, response: text.slice(0, 2000), provider: 'webhook', channelId: '' };
+  }
+  if (transport === 'telegram') {
+    const token = cfg.telegram?.botToken;
+    if (!token) return { ok: false, status: 0, response: 'telegram.botToken vazio', provider: 'telegram', channelId: '' };
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: phone, text: message, parse_mode: cfg.telegram.parseMode || undefined }),
+    });
+    const text = await res.text();
+    return { ok: res.ok, status: res.status, response: text.slice(0, 2000), provider: 'telegram', channelId: '' };
+  }
+  return { ok: true, status: 200, response: 'log-transport: queued locally', provider: 'log', channelId: channelId || 'log' };
 }
 
-async function sendWhatsApp(phone, message) {
-  return wa.sendText(phone, message);
-}
+// ---- Persistent Multi-Workspace Campaign Runner ----
+const activeRunners = new Map(); // workspaceId -> { campaignId, timer, stop, currentPhone }
 
-async function dispatch(phone, message, cfg) {
-  const transport = (cfg.transport || 'log').toLowerCase();
-  if (transport === 'whatsapp' || transport === 'baileys') return sendWhatsApp(phone, message);
-  if (transport === 'webhook') return sendWebhook(phone, message, cfg);
-  if (transport === 'telegram') return sendTelegram(phone, message, cfg);
-  return sendLog(phone, message);
-}
-
-const campaign = {
-  running: false,
-  stop: false,
-  phones: [],
-  items: [],
-  index: 0,
-  total: 0,
-  sent: 0,
-  failed: 0,
-  intervalSec: 60,
-  intervalMaxSec: 60,
-  message: '',
-  occasionTemplates: null,
-  ai: { enabled: false, tone: 'natural', instruction: '', creativity: 'media' },
-  currentPhone: '',
-  nextSendAt: '',
-  lastPhone: '',
-  lastOk: null,
-  lastAt: '',
-  lastError: '',
-  startedAt: '',
-  timer: null,
-};
-
-function sanitizeCampaignItem(i) {
-  return {
-    seq: i.seq,
-    raw: i.raw,
-    phone: i.phone,
-    name: i.name || '',
-    occasion: i.occasion || '',
-    source: i.source || 'base',
-    message: i.message ? String(i.message).slice(0, 240) : '',
-    status: i.status,
-    at: i.at || '',
-    error: i.error || '',
-    aiError: i.aiError || '',
-  };
-}
-
-function compactCampaignItems() {
-  const all = campaign.items || [];
-  if (all.length <= 120) return all.map(sanitizeCampaignItem);
-  const done = all.filter((i) => i.status === 'ok' || i.status === 'failed').slice(-50);
-  const active = all.filter((i) => i.status === 'sending');
-  const queued = all.filter((i) => i.status === 'queued').slice(0, 30);
-  return [...done, ...active, ...queued].map(sanitizeCampaignItem);
-}
-
-function campaignStatus() {
+function campaignStatusForWorkspace(workspaceId) {
+  const camp = store.getLatestCampaign(workspaceId);
+  const runner = activeRunners.get(workspaceId);
+  if (!camp) {
+    return {
+      ok: true,
+      id: '',
+      running: false,
+      index: 0,
+      total: 0,
+      sent: 0,
+      failed: 0,
+      intervalSec: 60,
+      intervalMaxSec: 60,
+      aiEnabled: false,
+      channelId: '',
+      currentPhone: '',
+      nextSendAt: '',
+      lastPhone: '',
+      lastOk: null,
+      lastAt: '',
+      lastError: '',
+      startedAt: '',
+      remaining: 0,
+      items: [],
+    };
+  }
   return {
     ok: true,
-    running: campaign.running,
-    index: campaign.index,
-    total: campaign.total,
-    sent: campaign.sent,
-    failed: campaign.failed,
-    intervalSec: campaign.intervalSec,
-    intervalMaxSec: campaign.intervalMaxSec,
-    aiEnabled: !!campaign.ai?.enabled,
-    currentPhone: campaign.currentPhone,
-    nextSendAt: campaign.nextSendAt,
-    lastPhone: campaign.lastPhone,
-    lastOk: campaign.lastOk,
-    lastAt: campaign.lastAt,
-    lastError: campaign.lastError,
-    startedAt: campaign.startedAt,
-    remaining: Math.max(0, campaign.total - campaign.index),
-    items: compactCampaignItems(),
+    id: camp.id,
+    running: camp.running && Boolean(runner && runner.campaignId === camp.id && !runner.stop),
+    index: camp.index,
+    total: camp.total,
+    sent: camp.sent,
+    failed: camp.failed,
+    intervalSec: camp.intervalSec,
+    intervalMaxSec: camp.intervalMaxSec,
+    aiEnabled: Boolean(camp.ai?.enabled),
+    channelId: camp.channelId || '',
+    currentPhone: runner && runner.campaignId === camp.id ? runner.currentPhone : '',
+    nextSendAt: camp.running ? camp.nextSendAt : '',
+    lastPhone: camp.lastPhone,
+    lastOk: camp.lastOk,
+    lastAt: camp.lastAt,
+    lastError: camp.lastError,
+    startedAt: camp.startedAt,
+    remaining: Math.max(0, camp.total - camp.index),
+    items: store.getCompactCampaignItems(camp.id),
   };
 }
 
-function stopCampaign() {
-  campaign.stop = true;
-  if (campaign.timer) {
-    clearTimeout(campaign.timer);
-    campaign.timer = null;
+function stopWorkspaceCampaign(workspaceId) {
+  const runner = activeRunners.get(workspaceId);
+  if (runner) {
+    runner.stop = true;
+    if (runner.timer) clearTimeout(runner.timer);
+    activeRunners.delete(workspaceId);
   }
-  campaign.running = false;
-  campaign.currentPhone = '';
-  campaign.nextSendAt = '';
+  const latest = store.getLatestCampaign(workspaceId);
+  if (latest && latest.running) {
+    store.updateCampaignRow(latest.id, {
+      status: 'stopped',
+      nextSendAt: '',
+      finishedAt: new Date().toISOString(),
+    });
+  }
 }
 
-async function resolveItemMessage(item, idx) {
+async function resolveItemMessageForWorkspace(workspaceId, camp, item, idx) {
   if (item.message && String(item.message).trim()) {
     return {
       baseMessage: item.baseMessage || item.message,
@@ -334,202 +511,484 @@ async function resolveItemMessage(item, idx) {
       aiError: item.aiError || '',
     };
   }
-  const picked = resolveOccasionTemplate(item, campaign.message, campaign.occasionTemplates);
+  const picked = resolveOccasionTemplate(item, camp.message, camp.occasionTemplates);
   const rendered = renderTemplate(picked.template, item);
   let finalMessage = rendered.text;
   let source = rendered.source;
   let aiError = '';
 
-  if (campaign.ai?.enabled && finalMessage) {
-    const aiCfg = aiStore.resolve();
+  if (camp.ai?.enabled && finalMessage) {
+    const aiCfg = resolveWorkspaceAi(workspaceId);
     if (aiCfg.configured) {
       const rw = await rewriteWithAI({
         aiConfig: aiCfg,
         baseMessage: finalMessage,
         recipient: item,
-        tone: campaign.ai.tone || 'natural',
-        instruction: campaign.ai.instruction || '',
-        creativity: campaign.ai.creativity || 'media',
+        tone: camp.ai.tone || 'natural',
+        instruction: camp.ai.instruction || '',
+        creativity: camp.ai.creativity || 'media',
         variationSeed: idx + 1,
       });
       if (rw.ok && rw.message) {
         finalMessage = rw.message;
         source = 'ai';
+        if (aiCfg.usesQuota) store.incrementAiUsage(workspaceId, 1);
       } else {
         finalMessage = rw.fallbackMessage || finalMessage;
         source = 'fallback';
         aiError = rw.error || 'falha na IA (fallback aplicado)';
       }
+    } else if (aiCfg.quotaExceeded) {
+      aiError = 'Cota mensal de IA inclusa esgotada (usando texto base)';
     } else {
       aiError = 'IA sem chave (usando texto base)';
     }
   }
 
-  return {
-    baseMessage: rendered.text,
-    message: finalMessage,
-    source,
-    aiError,
-  };
+  return { baseMessage: rendered.text, message: finalMessage, source, aiError };
 }
 
-async function tickCampaign() {
-  if (campaign.stop || campaign.index >= campaign.total) {
-    campaign.running = false;
-    campaign.currentPhone = '';
-    campaign.nextSendAt = '';
-    campaign.timer = null;
+async function tickWorkspaceCampaign(workspaceId, campaignId) {
+  const runner = activeRunners.get(workspaceId);
+  if (!runner || runner.stop || runner.campaignId !== campaignId) return;
+
+  const camp = store.getCampaignById(campaignId);
+  if (!camp || !camp.running) {
+    activeRunners.delete(workspaceId);
+    return;
+  }
+
+  const item = store.getNextQueuedCampaignItem(campaignId);
+  if (!item) {
+    store.updateCampaignRow(campaignId, {
+      status: 'completed',
+      nextSendAt: '',
+      finishedAt: new Date().toISOString(),
+    });
+    activeRunners.delete(workspaceId);
     return;
   }
 
   const cfg = readConfig();
-  const idx = campaign.index;
-  const item = campaign.items[idx] || {
-    seq: idx + 1,
-    raw: campaign.phones[idx],
-    phone:
-      cfg.transport === 'telegram'
-        ? String(campaign.phones[idx] || '').trim()
-        : normalizePhone(campaign.phones[idx], cfg.phoneCountryPrefix),
-    valid: false,
-    name: '',
-    occasion: '',
-    obs: '',
-    vars: {},
-  };
+  const nowIso = new Date().toISOString();
+  runner.currentPhone = item.phone || item.raw;
+  store.updateCampaignItem(item.id, { status: 'sending', at: nowIso, error: '' });
+  store.updateCampaignRow(campaignId, { nextSendAt: '' });
 
-  const phone = item.valid ? item.phone : null;
-  campaign.currentPhone = item.phone || String(item.raw || '');
-  campaign.nextSendAt = '';
-  item.status = 'sending';
-  item.at = new Date().toISOString();
-  item.error = '';
-
-  const resolved = await resolveItemMessage(item, idx);
-  if (campaign.stop) {
-    campaign.running = false;
-    campaign.currentPhone = '';
-    campaign.nextSendAt = '';
-    campaign.timer = null;
+  const resolved = await resolveItemMessageForWorkspace(workspaceId, camp, item, item.seq - 1);
+  if (runner.stop) {
+    store.updateCampaignItem(item.id, { status: 'queued' });
     return;
   }
 
   const message = resolved.message;
-  item.baseMessage = resolved.baseMessage;
-  item.message = message;
-  item.source = resolved.source;
-  item.aiError = resolved.aiError;
+  const phone = item.valid ? item.phone : null;
+  let sentDelta = 0;
+  let failedDelta = 0;
+  let lastOk = false;
+  let lastError = '';
+  let lastAt = new Date().toISOString();
+  let finalPhone = phone || String(item.raw || '');
 
-  if (!phone || !message) {
-    const errMsg = !phone ? `destino invalido: ${item.raw}` : 'mensagem vazia apos personalizacao';
-    campaign.failed += 1;
-    campaign.lastOk = false;
-    campaign.lastError = errMsg;
-    campaign.lastPhone = String(item.raw || '');
-    campaign.lastAt = new Date().toISOString();
-    item.status = 'failed';
-    item.at = campaign.lastAt;
-    item.error = !phone ? 'destino invalido' : 'mensagem vazia';
-    appendLog({
-      at: campaign.lastAt,
-      phone: item.raw,
-      name: item.name || '',
-      occasion: item.occasion || '',
+  // Check blacklist right before sending (in case added while queue was running)
+  const blacklisted = phone ? store.isBlacklisted(workspaceId, phone, phoneMatchKeys) : false;
+
+  if (!phone || !message || blacklisted) {
+    failedDelta = 1;
+    lastOk = false;
+    lastError = blacklisted
+      ? 'numero na blacklist (opt-out)'
+      : !phone
+        ? `destino invalido: ${item.raw}`
+        : 'mensagem vazia apos personalizacao';
+    store.updateCampaignItem(item.id, {
+      status: blacklisted ? 'skipped' : 'failed',
+      at: lastAt,
+      baseMessage: resolved.baseMessage,
       message,
-      source: item.source,
+      source: resolved.source,
+      error: lastError,
+      aiError: resolved.aiError,
+    });
+    store.appendSendLog(workspaceId, {
+      channelId: camp.channelId,
+      at: lastAt,
+      phone: finalPhone,
+      name: item.name,
+      occasion: item.occasion,
+      message,
+      source: resolved.source,
       ok: false,
       status: 0,
-      response: item.error,
+      response: lastError,
       mode: 'auto',
       provider: cfg.transport,
     });
   } else {
     try {
-      const result = await dispatch(phone, message, cfg);
-      campaign.lastPhone = phone;
-      campaign.lastOk = !!result.ok;
-      campaign.lastAt = new Date().toISOString();
-      campaign.lastError = result.ok ? '' : String(result.response || '');
-      if (result.ok) campaign.sent += 1;
-      else campaign.failed += 1;
-      item.status = result.ok ? 'ok' : 'failed';
-      item.at = campaign.lastAt;
-      item.error = campaign.lastError;
-      appendLog({
-        at: campaign.lastAt,
-        phone,
-        name: item.name || '',
-        occasion: item.occasion || '',
+      const result = await dispatchForWorkspace(workspaceId, phone, message, cfg, camp.channelId);
+      lastOk = Boolean(result.ok);
+      lastAt = new Date().toISOString();
+      lastError = result.ok ? '' : String(result.response || '');
+      if (result.ok) sentDelta = 1;
+      else failedDelta = 1;
+      store.updateCampaignItem(item.id, {
+        status: result.ok ? 'ok' : 'failed',
+        at: lastAt,
+        baseMessage: resolved.baseMessage,
         message,
-        source: item.source,
-        ok: !!result.ok,
+        source: resolved.source,
+        error: lastError,
+        aiError: resolved.aiError,
+      });
+      store.appendSendLog(workspaceId, {
+        channelId: result.channelId || camp.channelId,
+        at: lastAt,
+        phone,
+        name: item.name,
+        occasion: item.occasion,
+        message,
+        source: resolved.source,
+        ok: lastOk,
         status: result.status,
         response: result.response,
         mode: 'auto',
         provider: result.provider,
       });
     } catch (err) {
-      campaign.failed += 1;
-      campaign.lastOk = false;
-      campaign.lastError = err.message || String(err);
-      campaign.lastPhone = phone;
-      campaign.lastAt = new Date().toISOString();
-      item.status = 'failed';
-      item.at = campaign.lastAt;
-      item.error = campaign.lastError;
-      appendLog({
-        at: campaign.lastAt,
-        phone,
-        name: item.name || '',
-        occasion: item.occasion || '',
+      failedDelta = 1;
+      lastOk = false;
+      lastError = err.message || String(err);
+      lastAt = new Date().toISOString();
+      store.updateCampaignItem(item.id, {
+        status: 'failed',
+        at: lastAt,
+        baseMessage: resolved.baseMessage,
         message,
-        source: item.source,
+        source: resolved.source,
+        error: lastError,
+        aiError: resolved.aiError,
+      });
+      store.appendSendLog(workspaceId, {
+        channelId: camp.channelId,
+        at: lastAt,
+        phone,
+        name: item.name,
+        occasion: item.occasion,
+        message,
+        source: resolved.source,
         ok: false,
         status: 0,
-        response: campaign.lastError,
+        response: lastError,
         mode: 'auto',
         provider: cfg.transport,
       });
     }
   }
 
-  campaign.currentPhone = '';
-  campaign.index += 1;
+  runner.currentPhone = '';
+  const nextIndex = camp.index + 1;
+  const nextSent = camp.sent + sentDelta;
+  const nextFailed = camp.failed + failedDelta;
 
-  if (campaign.stop || campaign.index >= campaign.total) {
-    campaign.running = false;
-    campaign.nextSendAt = '';
-    campaign.timer = null;
+  const hasMore = Boolean(store.getNextQueuedCampaignItem(campaignId));
+  if (runner.stop || !hasMore) {
+    store.updateCampaignRow(campaignId, {
+      status: runner.stop ? 'stopped' : 'completed',
+      index: nextIndex,
+      sent: nextSent,
+      failed: nextFailed,
+      lastPhone: finalPhone,
+      lastOk,
+      lastAt,
+      lastError,
+      nextSendAt: '',
+      finishedAt: new Date().toISOString(),
+    });
+    activeRunners.delete(workspaceId);
     return;
   }
 
-  const floorSec = Math.max(Number(cfg.minIntervalSec || 5), campaign.intervalSec);
-  const ceilSec = Math.max(floorSec, campaign.intervalMaxSec || floorSec);
+  const floorSec = Math.max(Number(cfg.minIntervalSec || 5), camp.intervalSec);
+  const ceilSec = Math.max(floorSec, camp.intervalMaxSec || floorSec);
   const chosenSec =
     ceilSec > floorSec ? floorSec + Math.floor(Math.random() * (ceilSec - floorSec + 1)) : floorSec;
   const waitMs = chosenSec * 1000;
-  campaign.nextSendAt = new Date(Date.now() + waitMs).toISOString();
-  campaign.timer = setTimeout(() => {
-    tickCampaign().catch(() => {
-      campaign.running = false;
-      campaign.currentPhone = '';
-      campaign.nextSendAt = '';
+  const nextSendAt = new Date(Date.now() + waitMs).toISOString();
+
+  store.updateCampaignRow(campaignId, {
+    index: nextIndex,
+    sent: nextSent,
+    failed: nextFailed,
+    lastPhone: finalPhone,
+    lastOk,
+    lastAt,
+    lastError,
+    nextSendAt,
+  });
+
+  runner.timer = setTimeout(() => {
+    tickWorkspaceCampaign(workspaceId, campaignId).catch(() => {
+      activeRunners.delete(workspaceId);
     });
   }, waitMs);
 }
 
-function auth(req, res, next) {
-  const cfg = readConfig();
-  const keys = cfg.apiKeys || [];
-  const got = req.header('x-api-key') || req.header('x-panel-token') || req.query.key || '';
-  if (got && keys.includes(got)) return next();
-  return res.status(401).json({ ok: false, error: 'api key invalida — cole a chave no painel' });
+function launchWorkspaceCampaignRunner(workspaceId, campaignId, initialDelayMs = 0) {
+  const prev = activeRunners.get(workspaceId);
+  if (prev) {
+    prev.stop = true;
+    if (prev.timer) clearTimeout(prev.timer);
+  }
+  const runner = { campaignId, timer: null, stop: false, currentPhone: '' };
+  activeRunners.set(workspaceId, runner);
+  if (initialDelayMs > 0) {
+    runner.timer = setTimeout(() => {
+      tickWorkspaceCampaign(workspaceId, campaignId).catch(() => activeRunners.delete(workspaceId));
+    }, initialDelayMs);
+  } else {
+    tickWorkspaceCampaign(workspaceId, campaignId).catch(() => activeRunners.delete(workspaceId));
+  }
 }
 
-const app = express();
-app.use(express.json({ limit: '4mb' }));
+function bootResumeCampaigns() {
+  const running = store.getRunningCampaigns();
+  for (const camp of running) {
+    store.resetStuckSendingItems(camp.id);
+    const delayMs = camp.nextSendAt
+      ? Math.max(2000, new Date(camp.nextSendAt).getTime() - Date.now())
+      : 3000;
+    launchWorkspaceCampaignRunner(camp.workspaceId, camp.id, Math.min(delayMs, 30000));
+  }
+}
 
-// Static bundled artwork store (works seamlessly across UTF-8 git pushes + Docker)
+// ---- Universal Webhook Auto-Recovery Worker ----
+let webhookWorkerBusy = false;
+async function processDueWebhookEvents() {
+  if (webhookWorkerBusy) return;
+  webhookWorkerBusy = true;
+  try {
+    const nowIso = new Date().toISOString();
+    const due = store.getDueScheduledWebhookEvents(nowIso, 10);
+    if (!due.length) return;
+    const cfg = readConfig();
+
+    for (const ev of due) {
+      const ws = store.getWorkspaceById(ev.workspaceId);
+      if (!ws || ws.status !== 'active') continue;
+
+      if (store.isBlacklisted(ws.id, ev.phone, phoneMatchKeys)) {
+        store.updateWebhookEvent(ev.id, { status: 'skipped_blacklist', error: 'Número na blacklist' });
+        continue;
+      }
+
+      if (ws.webhookCooldownHours > 0) {
+        const recent = store.buildRecentSentIndex(ws.id, ws.webhookCooldownHours, phoneMatchKeys);
+        if (findRecentSent(recent, ev.phone)) {
+          store.updateWebhookEvent(ev.id, {
+            status: 'skipped_cooldown',
+            error: `Já recebeu envio nas últimas ${ws.webhookCooldownHours}h`,
+          });
+          continue;
+        }
+      }
+
+      const tpls = getWorkspaceTemplates(ws.id).templates;
+      const recipient = {
+        phone: ev.phone,
+        raw: ev.phone,
+        name: ev.name,
+        occasion: ev.occasion,
+        obs: ev.orderRef,
+        vars: ev.vars || {},
+      };
+      const picked = resolveOccasionTemplate(recipient, tpls.default || '', tpls);
+      const rendered = renderTemplate(picked.template, recipient);
+      let finalMessage = rendered.text;
+      let source = rendered.source;
+
+      if (ws.webhookAiEnabled && finalMessage) {
+        const aiCfg = resolveWorkspaceAi(ws.id);
+        if (aiCfg.configured) {
+          const rw = await rewriteWithAI({
+            aiConfig: aiCfg,
+            baseMessage: finalMessage,
+            recipient,
+            tone: ws.webhookAiTone || 'natural',
+            instruction: ws.webhookAiInstruction || '',
+            creativity: 'media',
+            variationSeed: Math.floor(Math.random() * 999) + 1,
+          });
+          if (rw.ok && rw.message) {
+            finalMessage = rw.message;
+            source = 'ai';
+            if (aiCfg.usesQuota) store.incrementAiUsage(ws.id, 1);
+          }
+        }
+      }
+
+      if (!finalMessage) {
+        store.updateWebhookEvent(ev.id, { status: 'failed', error: 'Modelo vazio para esta ocasião' });
+        continue;
+      }
+
+      const result = await dispatchForWorkspace(ws.id, ev.phone, finalMessage, cfg, '');
+      const sentAt = new Date().toISOString();
+      if (result.ok) {
+        store.updateWebhookEvent(ev.id, {
+          status: 'sent',
+          sentAt,
+          sentMessage: finalMessage,
+          error: '',
+          attempts: ev.attempts + 1,
+        });
+        store.appendSendLog(ws.id, {
+          channelId: result.channelId || '',
+          at: sentAt,
+          phone: ev.phone,
+          name: ev.name,
+          occasion: ev.occasion,
+          message: finalMessage,
+          source,
+          ok: true,
+          status: result.status,
+          response: result.response,
+          mode: 'webhook',
+          provider: result.provider,
+        });
+      } else {
+        const nextAttempts = ev.attempts + 1;
+        if (nextAttempts < 3) {
+          const retryIso = new Date(Date.now() + 5 * 60_000).toISOString();
+          store.updateWebhookEvent(ev.id, {
+            status: 'scheduled',
+            scheduledFor: retryIso,
+            attempts: nextAttempts,
+            error: String(result.response || 'Falha temporária (tentará novamente em 5min)'),
+          });
+        } else {
+          store.updateWebhookEvent(ev.id, {
+            status: 'failed',
+            attempts: nextAttempts,
+            error: String(result.response || 'Falha após 3 tentativas'),
+          });
+          store.appendSendLog(ws.id, {
+            channelId: result.channelId || '',
+            at: sentAt,
+            phone: ev.phone,
+            name: ev.name,
+            occasion: ev.occasion,
+            message: finalMessage,
+            source,
+            ok: false,
+            status: result.status,
+            response: result.response,
+            mode: 'webhook',
+            provider: result.provider,
+          });
+        }
+      }
+    }
+  } catch (err) {
+    console.error('[webhook-worker]', err?.message || err);
+  } finally {
+    webhookWorkerBusy = false;
+  }
+}
+
+const webhookInterval = setInterval(() => {
+  processDueWebhookEvents().catch(() => {});
+}, 15_000);
+if (typeof webhookInterval.unref === 'function') webhookInterval.unref();
+
+// ---- Cookie & Auth Middleware ----
+const SESSION_COOKIE = 'dispatch_sid';
+
+function parseCookies(req) {
+  const raw = String(req.headers.cookie || '');
+  const out = {};
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) {
+      try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
+    }
+  }
+  return out;
+}
+
+function setSessionCookie(req, res, token) {
+  const isHttps = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
+  const attrs = [
+    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${30 * 24 * 3600}`,
+  ];
+  if (isHttps) attrs.push('Secure');
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(res) {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+function resolveRequestAuth(req) {
+  const cookies = parseCookies(req);
+  if (cookies[SESSION_COOKIE]) {
+    const ctx = store.getSessionContext(cookies[SESSION_COOKIE]);
+    if (ctx) return ctx;
+  }
+  const gotKey = req.header('x-api-key') || req.header('x-panel-token') || req.query.key || '';
+  if (gotKey) {
+    const ctx = store.getApiKeyContext(gotKey);
+    if (ctx) return ctx;
+  }
+  return null;
+}
+
+function requireAuth(req, res, next) {
+  const ctx = resolveRequestAuth(req);
+  if (!ctx) {
+    return res.status(401).json({ ok: false, error: 'Faça login para acessar o painel.' });
+  }
+  req.ctx = ctx;
+  return next();
+}
+
+function requireAdmin(req, res, next) {
+  if (!req.ctx || req.ctx.user.role !== 'admin') {
+    return res.status(403).json({ ok: false, error: 'Acesso restrito ao administrador.' });
+  }
+  return next();
+}
+
+function publicWorkspaceSummary(ws) {
+  return {
+    id: ws.id,
+    name: ws.name,
+    slug: ws.slug,
+    status: ws.status,
+    aiMode: ws.aiMode,
+    aiMonthlyQuota: ws.aiMonthlyQuota,
+    maxChannels: ws.maxChannels,
+    phonePrefix: ws.phonePrefix,
+    apiKeyHint: maskSecret(ws.apiKey),
+    webhookToken: ws.webhookToken,
+  };
+}
+
+// ---- Express App ----
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '5mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+
+// Static bundled artwork store
 const ASSET_BUFFERS = new Map();
 try {
   const storePath = path.join(ROOT, 'public', 'assets-store.json');
@@ -551,13 +1010,7 @@ app.get('/assets/:name', (req, res, next) => {
   return res.send(item.buf);
 });
 
-app.use(
-  '/assets',
-  express.static(path.join(ROOT, 'public', 'assets'), {
-    maxAge: '7d',
-    etag: true,
-  })
-);
+app.use('/assets', express.static(path.join(ROOT, 'public', 'assets'), { maxAge: '7d', etag: true }));
 app.use(
   express.static(path.join(ROOT, 'public'), {
     setHeaders(res, filePath) {
@@ -568,112 +1021,284 @@ app.use(
   })
 );
 
-function healthPayload() {
+function buildHealthPayload(ctx) {
   const cfg = readConfig();
-  const waStatus = wa.getStatus();
-  const aiStatus = aiStore.getPublicStatus();
-  const trackingStatus = trackingStore.getPublicStatus();
+  if (!ctx) {
+    return {
+      ok: true,
+      service: 'dispatch-api',
+      version: '2.0.0',
+      authenticated: false,
+      transport: cfg.transport,
+    };
+  }
+  const wsId = ctx.workspace.id;
+  const channels = waManager.listWorkspaceChannelsStatus(wsId);
+  const readyChannels = channels.filter((c) => c.ready);
+  const primary = readyChannels[0] || channels[0] || { status: 'idle', ready: false, hasQr: false, me: null, lastError: '' };
+  const aiStatus = getWorkspaceAiPublicStatus(wsId);
+  const trkStatus = getWorkspaceTrackingPublicStatus(wsId);
+
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '1.4.0',
+    version: '2.0.0',
+    authenticated: true,
     transport: cfg.transport,
+    workspace: publicWorkspaceSummary(ctx.workspace),
+    user: ctx.user,
     ai: {
       configured: aiStatus.configured,
       provider: aiStatus.configured ? aiStatus.provider : null,
       model: aiStatus.configured ? aiStatus.model : null,
       source: aiStatus.source,
+      quota: aiStatus.quota,
+      quotaExceeded: aiStatus.quotaExceeded,
     },
     tracking: {
-      configured: trackingStatus.configured,
-      baseUrl: trackingStatus.baseUrl,
-      source: trackingStatus.source,
+      configured: trkStatus.configured,
+      baseUrl: trkStatus.baseUrl,
+      source: trkStatus.source,
     },
     whatsapp: {
-      status: waStatus.status,
-      ready: waStatus.ready,
-      hasQr: waStatus.hasQr,
-      me: waStatus.me?.id || null,
-      lastError: waStatus.lastError || '',
+      status: primary.status,
+      ready: primary.ready,
+      hasQr: primary.hasQr,
+      me: primary.me?.id || null,
+      lastError: primary.lastError || '',
+      readyCount: readyChannels.length,
+      totalChannels: channels.length,
     },
   };
 }
 
-app.get('/health', (_req, res) => {
-  res.json(healthPayload());
+app.get('/health', (req, res) => {
+  res.json(buildHealthPayload(resolveRequestAuth(req)));
+});
+app.get('/v1/health', (req, res) => {
+  res.json(buildHealthPayload(resolveRequestAuth(req)));
 });
 
-app.get('/v1/health', (_req, res) => {
-  res.json(healthPayload());
-});
-
-app.get('/v1/panel-config', (_req, res) => {
-  try {
-    if (!fs.existsSync(THEME_FILE)) return res.json({ ok: true, config: null });
-    const raw = fs.readFileSync(THEME_FILE, 'utf8');
-    return res.json({ ok: true, config: JSON.parse(raw) });
-  } catch {
-    return res.json({ ok: true, config: null });
+// ---- Auth Endpoints ----
+app.post('/v1/auth/login', (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  if (!email || !password) {
+    return res.status(400).json({ ok: false, error: 'Informe e-mail e senha.' });
   }
+  const user = store.getUserByEmail(email);
+  if (!user || !user.active || !verifyPassword(password, user.password_hash)) {
+    return res.status(401).json({ ok: false, error: 'E-mail ou senha incorretos.' });
+  }
+  const ws = store.getWorkspaceById(user.workspace_id);
+  if (!ws || ws.status !== 'active') {
+    return res.status(403).json({ ok: false, error: 'Esta conta está pausada. Fale com o administrador.' });
+  }
+  const sess = store.createSession(user);
+  setSessionCookie(req, res, sess.token);
+  return res.json({
+    ok: true,
+    user: { id: user.id, email: user.email, name: user.name, role: user.role, workspaceId: ws.id },
+    workspace: publicWorkspaceSummary(ws),
+  });
 });
 
-app.post('/v1/panel-config', auth, (req, res) => {
+app.post('/v1/auth/login-key', (req, res) => {
+  const apiKey = String(req.body?.apiKey || '').trim();
+  const ctx = store.getApiKeyContext(apiKey);
+  if (!ctx) {
+    return res.status(401).json({ ok: false, error: 'API Key inválida ou conta pausada.' });
+  }
+  const owner = store.getUserById(ctx.user.id);
+  if (owner && owner.active) {
+    const sess = store.createSession(owner);
+    setSessionCookie(req, res, sess.token);
+  }
+  return res.json({
+    ok: true,
+    user: ctx.user,
+    workspace: publicWorkspaceSummary(ctx.workspace),
+  });
+});
+
+app.post('/v1/auth/logout', (req, res) => {
+  const cookies = parseCookies(req);
+  if (cookies[SESSION_COOKIE]) store.deleteSession(cookies[SESSION_COOKIE]);
+  clearSessionCookie(res);
+  return res.json({ ok: true });
+});
+
+app.get('/v1/auth/me', (req, res) => {
+  const ctx = resolveRequestAuth(req);
+  if (!ctx) return res.json({ ok: true, authenticated: false });
+  return res.json({
+    ok: true,
+    authenticated: true,
+    authType: ctx.authType,
+    user: ctx.user,
+    workspace: {
+      ...publicWorkspaceSummary(ctx.workspace),
+      apiKey: ctx.workspace.apiKey,
+    },
+    aiQuota: store.getAiQuotaState(ctx.workspace.id),
+  });
+});
+
+app.post('/v1/auth/change-password', requireAuth, (req, res) => {
+  const currentPassword = String(req.body?.currentPassword || '');
+  const newPassword = String(req.body?.newPassword || '').trim();
+  if (newPassword.length < 6) {
+    return res.status(400).json({ ok: false, error: 'A nova senha precisa ter ao menos 6 caracteres.' });
+  }
+  const user = store.getUserById(req.ctx.user.id);
+  if (!user) return res.status(404).json({ ok: false, error: 'Usuário não encontrado.' });
+  if (!verifyPassword(currentPassword, user.password_hash)) {
+    return res.status(400).json({ ok: false, error: 'Senha atual incorreta.' });
+  }
+  store.updateUserPassword(user.id, newPassword);
+  return res.json({ ok: true, message: 'Senha atualizada com sucesso.' });
+});
+
+app.post('/v1/workspace/rotate-api-key', requireAuth, (req, res) => {
+  const apiKey = store.rotateWorkspaceApiKey(req.ctx.workspace.id);
+  return res.json({ ok: true, apiKey });
+});
+
+// ---- Panel Theme Config ----
+app.get('/v1/panel-config', (req, res) => {
+  const ctx = resolveRequestAuth(req);
+  const wsId = ctx ? ctx.workspace.id : ADMIN_WORKSPACE_ID;
+  const saved = store.kvGet(wsId, 'panel_theme') || (wsId !== ADMIN_WORKSPACE_ID ? store.kvGet(ADMIN_WORKSPACE_ID, 'panel_theme') : null);
+  return res.json({ ok: true, config: saved?.value || null });
+});
+
+app.post('/v1/panel-config', requireAuth, (req, res) => {
   try {
     const incoming = req.body?.config;
     if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
       return res.status(400).json({ ok: false, error: 'config invalida' });
     }
-    const serialized = JSON.stringify(incoming);
-    if (serialized.length > 3_500_000) {
+    if (JSON.stringify(incoming).length > 3_500_000) {
       return res.status(413).json({ ok: false, error: 'imagem ou config grande demais (max 3MB)' });
     }
-    fs.writeFileSync(THEME_FILE, serialized, 'utf8');
-    return res.json({ ok: true, savedAt: new Date().toISOString() });
+    const savedAt = store.kvSet(req.ctx.workspace.id, 'panel_theme', incoming);
+    return res.json({ ok: true, savedAt });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || String(err) });
   }
 });
 
-app.get('/v1/whatsapp/status', auth, async (_req, res) => {
-  await wa.ensureStarted();
-  res.json({ ok: true, ...wa.getStatus() });
+// ---- Multi-WhatsApp Endpoints ----
+app.get('/v1/whatsapp/channels', requireAuth, async (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  const channels = waManager.listWorkspaceChannelsStatus(wsId);
+  return res.json({ ok: true, maxChannels: req.ctx.workspace.maxChannels, channels });
 });
 
-app.post('/v1/whatsapp/logout', auth, async (_req, res) => {
-  await wa.logout();
-  res.json({ ok: true, ...wa.getStatus() });
-});
-
-app.get('/v1/logs', auth, (req, res) => {
-  const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 80));
-  res.json({ ok: true, items: recentLogs(limit) });
-});
-
-app.delete('/v1/logs', auth, (_req, res) => {
+app.post('/v1/whatsapp/channels', requireAuth, async (req, res) => {
   try {
-    clearLogs();
-    return res.json({ ok: true, cleared: true });
+    const ch = store.createChannel(req.ctx.workspace.id, req.body?.label);
+    await waManager.ensureChannelStarted(req.ctx.workspace.id, ch.id);
+    return res.json({
+      ok: true,
+      channel: waManager.getChannelStatus(ch),
+      channels: waManager.listWorkspaceChannelsStatus(req.ctx.workspace.id),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/whatsapp/channels/:id/connect', requireAuth, async (req, res) => {
+  try {
+    const started = await waManager.ensureChannelStarted(req.ctx.workspace.id, req.params.id);
+    if (!started) return res.status(404).json({ ok: false, error: 'Canal não encontrado.' });
+    return res.json({
+      ok: true,
+      channel: waManager.getChannelStatus(started.ch),
+      channels: waManager.listWorkspaceChannelsStatus(req.ctx.workspace.id),
+    });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || String(err) });
   }
 });
 
-app.post('/v1/logs/clear', auth, (_req, res) => {
+app.post('/v1/whatsapp/channels/:id/default', requireAuth, (req, res) => {
   try {
-    clearLogs();
-    return res.json({ ok: true, cleared: true });
+    store.setDefaultChannel(req.ctx.workspace.id, req.params.id);
+    return res.json({ ok: true, channels: waManager.listWorkspaceChannelsStatus(req.ctx.workspace.id) });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message || String(err) });
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
   }
 });
 
-app.get('/v1/ai/config', auth, (_req, res) => {
-  res.json({ ok: true, ...aiStore.getPublicStatus() });
+app.post('/v1/whatsapp/channels/:id/logout', requireAuth, async (req, res) => {
+  try {
+    const chStatus = await waManager.logoutChannel(req.ctx.workspace.id, req.params.id);
+    return res.json({
+      ok: true,
+      channel: chStatus,
+      channels: waManager.listWorkspaceChannelsStatus(req.ctx.workspace.id),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
 });
 
-app.post('/v1/ai/config', auth, (req, res) => {
+app.delete('/v1/whatsapp/channels/:id', requireAuth, (req, res) => {
   try {
-    const status = aiStore.save({
+    const removed = store.deleteChannel(req.ctx.workspace.id, req.params.id);
+    waManager.destroyChannelFiles(removed);
+    return res.json({ ok: true, channels: waManager.listWorkspaceChannelsStatus(req.ctx.workspace.id) });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+// Backward-compatible WA status / logout
+app.get('/v1/whatsapp/status', requireAuth, async (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  const requestedId = String(req.query.channelId || '').trim();
+  const started = await waManager.ensureChannelStarted(wsId, requestedId || undefined);
+  const channels = waManager.listWorkspaceChannelsStatus(wsId);
+  const active = started ? waManager.getChannelStatus(started.ch) : (channels[0] || { status: 'idle', ready: false, hasQr: false, qrDataUrl: null, me: null, lastError: '' });
+  return res.json({ ok: true, ...active, maxChannels: req.ctx.workspace.maxChannels, channels });
+});
+
+app.post('/v1/whatsapp/logout', requireAuth, async (req, res) => {
+  try {
+    const channelId = String(req.body?.channelId || '').trim() || undefined;
+    const active = await waManager.logoutChannel(req.ctx.workspace.id, channelId);
+    return res.json({ ok: true, ...active, channels: waManager.listWorkspaceChannelsStatus(req.ctx.workspace.id) });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+// ---- Logs ----
+app.get('/v1/logs', requireAuth, (req, res) => {
+  const limit = Math.min(250, Math.max(10, Number(req.query.limit) || 80));
+  return res.json({ ok: true, items: store.recentSendLogs(req.ctx.workspace.id, limit) });
+});
+
+app.delete('/v1/logs', requireAuth, (req, res) => {
+  store.clearSendLogs(req.ctx.workspace.id);
+  return res.json({ ok: true, cleared: true });
+});
+
+app.post('/v1/logs/clear', requireAuth, (req, res) => {
+  store.clearSendLogs(req.ctx.workspace.id);
+  return res.json({ ok: true, cleared: true });
+});
+
+// ---- Dual AI Config (Workspace) ----
+app.get('/v1/ai/config', requireAuth, (req, res) => {
+  return res.json({ ok: true, ...getWorkspaceAiPublicStatus(req.ctx.workspace.id) });
+});
+
+app.post('/v1/ai/config', requireAuth, (req, res) => {
+  try {
+    const status = saveWorkspaceAiConfig(req.ctx.workspace.id, {
       provider: req.body?.provider,
       apiKey: req.body?.apiKey,
       model: req.body?.model,
@@ -685,18 +1310,14 @@ app.post('/v1/ai/config', auth, (req, res) => {
   }
 });
 
-app.delete('/v1/ai/config', auth, (_req, res) => {
-  try {
-    const status = aiStore.clear();
-    return res.json({ ok: true, ...status });
-  } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message || String(err) });
-  }
+app.delete('/v1/ai/config', requireAuth, (req, res) => {
+  store.kvDelete(req.ctx.workspace.id, 'ai_config');
+  return res.json({ ok: true, ...getWorkspaceAiPublicStatus(req.ctx.workspace.id) });
 });
 
-app.post('/v1/ai/test', auth, async (req, res) => {
+app.post('/v1/ai/test', requireAuth, async (req, res) => {
   try {
-    let aiCfg = aiStore.resolve();
+    let aiCfg = resolveWorkspaceAi(req.ctx.workspace.id);
     const overrideKey = String(req.body?.apiKey || '').trim();
     if (overrideKey) {
       const prov = AI_PROVIDERS[req.body?.provider] ? req.body.provider : 'openai';
@@ -704,6 +1325,7 @@ app.post('/v1/ai/test', auth, async (req, res) => {
       aiCfg = {
         configured: true,
         source: 'test',
+        usesQuota: false,
         provider: prov,
         apiKey: overrideKey,
         model: String(req.body?.model || meta.defaultModel).trim() || meta.defaultModel,
@@ -711,7 +1333,10 @@ app.post('/v1/ai/test', auth, async (req, res) => {
       };
     }
     if (!aiCfg.configured) {
-      return res.status(400).json({ ok: false, error: 'Nenhuma chave de IA configurada ainda.' });
+      return res.status(400).json({
+        ok: false,
+        error: aiCfg.quotaExceeded ? 'Cota mensal de IA inclusa esgotada.' : 'Nenhuma chave de IA configurada ainda.',
+      });
     }
     const sample = await rewriteWithAI({
       aiConfig: aiCfg,
@@ -722,11 +1347,11 @@ app.post('/v1/ai/test', auth, async (req, res) => {
       creativity: String(req.body?.creativity || 'media'),
       variationSeed: 1,
     });
-    if (!sample.ok) {
-      return res.status(502).json({ ok: false, error: sample.error });
-    }
+    if (!sample.ok) return res.status(502).json({ ok: false, error: sample.error });
+    if (aiCfg.usesQuota) store.incrementAiUsage(req.ctx.workspace.id, 1);
     return res.json({
       ok: true,
+      source: aiCfg.source,
       provider: sample.provider,
       model: sample.model,
       latencyMs: sample.latencyMs,
@@ -737,49 +1362,51 @@ app.post('/v1/ai/test', auth, async (req, res) => {
   }
 });
 
-app.get('/v1/templates', auth, (_req, res) => {
-  res.json({ ok: true, ...templateStore.get() });
+// ---- Templates ----
+app.get('/v1/templates', requireAuth, (req, res) => {
+  return res.json({ ok: true, ...getWorkspaceTemplates(req.ctx.workspace.id) });
 });
 
-app.post('/v1/templates', auth, (req, res) => {
+app.post('/v1/templates', requireAuth, (req, res) => {
   try {
-    const incoming = req.body?.templates;
-    const saved = templateStore.save(incoming);
+    const saved = saveWorkspaceTemplates(req.ctx.workspace.id, req.body?.templates);
     return res.json({ ok: true, ...saved });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
   }
 });
 
-app.get('/v1/tracking/config', auth, (_req, res) => {
-  res.json({ ok: true, ...trackingStore.getPublicStatus() });
+// ---- Tracking Bridge (Noctra / Compatible Pull) ----
+app.get('/v1/tracking/config', requireAuth, (req, res) => {
+  return res.json({ ok: true, ...getWorkspaceTrackingPublicStatus(req.ctx.workspace.id) });
 });
 
-app.post('/v1/tracking/config', auth, (req, res) => {
+app.post('/v1/tracking/config', requireAuth, (req, res) => {
   try {
-    const status = trackingStore.save({
-      baseUrl: req.body?.baseUrl,
-      token: req.body?.token,
-    });
-    return res.json({ ok: true, ...status });
+    const wsId = req.ctx.workspace.id;
+    const prev = store.kvGet(wsId, 'tracking_config')?.value || {};
+    const url = cleanBaseUrl(req.body?.baseUrl || prev.baseUrl || '');
+    if (!url) throw new Error('Informe uma URL válida do painel de tracking (https://...).');
+    const tok = req.body?.token !== undefined && String(req.body.token).trim()
+      ? String(req.body.token).trim()
+      : String(prev.token || (wsId === ADMIN_WORKSPACE_ID ? process.env.TRACKING_SYNC_TOKEN || '' : '')).trim();
+    if (!tok) throw new Error('Informe o token de sincronização (DISPATCH_SYNC_TOKEN).');
+    store.kvSet(wsId, 'tracking_config', { baseUrl: url, token: tok });
+    return res.json({ ok: true, ...getWorkspaceTrackingPublicStatus(wsId) });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
   }
 });
 
-app.delete('/v1/tracking/config', auth, (_req, res) => {
-  try {
-    const status = trackingStore.clear();
-    return res.json({ ok: true, ...status });
-  } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message || String(err) });
-  }
+app.delete('/v1/tracking/config', requireAuth, (req, res) => {
+  store.kvDelete(req.ctx.workspace.id, 'tracking_config');
+  return res.json({ ok: true, ...getWorkspaceTrackingPublicStatus(req.ctx.workspace.id) });
 });
 
-async function fetchTrackingEndpoint(queryObj) {
-  const cfg = trackingStore.resolve();
+async function fetchTrackingEndpoint(workspaceId, queryObj) {
+  const cfg = resolveWorkspaceTracking(workspaceId);
   if (!cfg.configured) {
-    const err = new Error('Tracking ainda não configurado. Informe URL e token em "Configurar Tracking".');
+    const err = new Error('Tracking ainda não configurado. Informe URL e token em "Configurar".');
     err.status = 400;
     throw err;
   }
@@ -795,26 +1422,22 @@ async function fetchTrackingEndpoint(queryObj) {
     const res = await fetch(url.toString(), {
       method: 'GET',
       signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${cfg.token}`,
-        Accept: 'application/json',
-      },
+      headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/json' },
     });
     const text = await res.text();
     let parsed = null;
     try { parsed = JSON.parse(text); } catch {}
     if (!res.ok || !parsed?.ok) {
-      const msg = parsed?.error || `Tracking respondeu HTTP ${res.status}`;
-      const err = new Error(msg);
+      const err = new Error(parsed?.error || `Tracking respondeu HTTP ${res.status}`);
       err.status = res.status >= 400 && res.status < 500 ? res.status : 502;
       throw err;
     }
     return parsed;
   } catch (err) {
     if (err?.name === 'AbortError') {
-      const timeoutErr = new Error('Tempo limite excedido ao consultar o painel de Tracking.');
-      timeoutErr.status = 504;
-      throw timeoutErr;
+      const te = new Error('Tempo limite excedido ao consultar o painel de Tracking.');
+      te.status = 504;
+      throw te;
     }
     throw err;
   } finally {
@@ -822,17 +1445,18 @@ async function fetchTrackingEndpoint(queryObj) {
   }
 }
 
-app.get('/v1/tracking/offers', auth, async (_req, res) => {
+app.get('/v1/tracking/offers', requireAuth, async (req, res) => {
   try {
-    const data = await fetchTrackingEndpoint({ metaOnly: '1' });
+    const data = await fetchTrackingEndpoint(req.ctx.workspace.id, { metaOnly: '1' });
     return res.json({ ok: true, offers: data.offers || [], generatedAt: data.generatedAt || '' });
   } catch (err) {
     return res.status(err.status || 502).json({ ok: false, error: err.message || String(err) });
   }
 });
 
-app.post('/v1/tracking/pull', auth, async (req, res) => {
+app.post('/v1/tracking/pull', requireAuth, async (req, res) => {
   try {
+    const wsId = req.ctx.workspace.id;
     const days = req.body?.days !== undefined ? Number(req.body.days) : 7;
     const environment = String(req.body?.environment || 'LIVE').toUpperCase();
     const projectId = String(req.body?.projectId || '').trim();
@@ -841,7 +1465,7 @@ app.post('/v1/tracking/pull', auth, async (req, res) => {
     const limit = Math.min(500, Math.max(1, Number(req.body?.limit || 250)));
     const cooldownHours = Math.max(0, Number(req.body?.cooldownHours ?? 24) || 0);
 
-    const data = await fetchTrackingEndpoint({
+    const data = await fetchTrackingEndpoint(wsId, {
       days: [0, 1, 7, 30, 90].includes(days) ? days : 7,
       environment: ['LIVE', 'TEST', 'ALL'].includes(environment) ? environment : 'LIVE',
       projectId,
@@ -850,26 +1474,28 @@ app.post('/v1/tracking/pull', auth, async (req, res) => {
       limit,
     });
 
-    const recentIndex = buildRecentSentIndex(cooldownHours);
+    const recentIndex = store.buildRecentSentIndex(wsId, cooldownHours, phoneMatchKeys);
+    const blSet = store.buildBlacklistSet(wsId, phoneMatchKeys);
     let recentSentCount = 0;
-    const leads = (data.leads || []).map((lead) => {
+    let blacklistedCount = 0;
+
+    const leads = [];
+    for (const lead of data.leads || []) {
+      if (isInSet(blSet, lead.phone)) {
+        blacklistedCount++;
+        continue;
+      }
       const recent = findRecentSent(recentIndex, lead.phone);
-      if (recent) recentSentCount += 1;
-      return {
-        ...lead,
-        recentSentAt: recent ? recent.at : '',
-      };
-    });
+      if (recent) recentSentCount++;
+      leads.push({ ...lead, recentSentAt: recent ? recent.at : '' });
+    }
 
     return res.json({
       ok: true,
       generatedAt: data.generatedAt,
       filters: data.filters,
       offers: data.offers || [],
-      summary: {
-        ...(data.summary || {}),
-        recentSentCount,
-      },
+      summary: { ...(data.summary || {}), recentSentCount, blacklistedCount },
       leads,
       csvText: leadsToCsv(leads),
     });
@@ -878,7 +1504,249 @@ app.post('/v1/tracking/pull', auth, async (req, res) => {
   }
 });
 
-app.post('/v1/campaign/preview', auth, async (req, res) => {
+// ---- Saved Contact Bases & Blacklist ----
+app.get('/v1/bases', requireAuth, (req, res) => {
+  return res.json({ ok: true, lists: store.listContactLists(req.ctx.workspace.id) });
+});
+
+app.post('/v1/bases', requireAuth, (req, res) => {
+  try {
+    const ws = req.ctx.workspace;
+    const cfg = readConfig();
+    const rawContacts = req.body?.csvText || req.body?.phones || req.body?.contacts || '';
+    const parsed = rawContacts
+      ? parseRecipientList(rawContacts, {
+          normalizePhoneFn: normalizePhone,
+          prefix: ws.phonePrefix || cfg.phoneCountryPrefix,
+          transport: cfg.transport,
+        })
+      : [];
+    const saved = store.upsertContactListWithContacts(ws.id, {
+      id: req.body?.id,
+      name: req.body?.name,
+      tags: req.body?.tags || '',
+      defaultOccasion: req.body?.defaultOccasion || '',
+      contacts: parsed,
+    });
+    return res.json({ ok: true, list: saved, lists: store.listContactLists(ws.id) });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.get('/v1/bases/:id/contacts', requireAuth, (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  const excludeBlacklisted = req.query.excludeBlacklisted !== 'false';
+  const occasion = String(req.query.occasion || '').trim();
+  const search = String(req.query.search || '').trim();
+  let items = store.getContactsByList(wsId, req.params.id, { occasion, search, limit: 1500 });
+  let blacklistedCount = 0;
+  if (excludeBlacklisted) {
+    const bl = store.buildBlacklistSet(wsId, phoneMatchKeys);
+    const filtered = [];
+    for (const c of items) {
+      if (isInSet(bl, c.phone)) blacklistedCount++;
+      else filtered.push(c);
+    }
+    items = filtered;
+  }
+  return res.json({
+    ok: true,
+    total: items.length,
+    blacklistedCount,
+    contacts: items,
+    csvText: leadsToCsv(items),
+  });
+});
+
+app.delete('/v1/bases/:id', requireAuth, (req, res) => {
+  store.deleteContactList(req.ctx.workspace.id, req.params.id);
+  return res.json({ ok: true, lists: store.listContactLists(req.ctx.workspace.id) });
+});
+
+app.get('/v1/blacklist', requireAuth, (req, res) => {
+  return res.json({ ok: true, items: store.listBlacklist(req.ctx.workspace.id) });
+});
+
+app.post('/v1/blacklist', requireAuth, (req, res) => {
+  const ws = req.ctx.workspace;
+  const cfg = readConfig();
+  const raw = req.body?.phones || req.body?.phone || '';
+  const list = Array.isArray(raw)
+    ? raw
+    : String(raw).split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean);
+  const normalized = list
+    .map((p) => normalizePhone(p, ws.phonePrefix || cfg.phoneCountryPrefix))
+    .filter(Boolean);
+  if (!normalized.length) {
+    return res.status(400).json({ ok: false, error: 'Informe ao menos 1 número válido.' });
+  }
+  const added = store.addBlacklistPhones(ws.id, normalized, req.body?.reason || 'opt_out');
+  return res.json({ ok: true, added, items: store.listBlacklist(ws.id) });
+});
+
+app.delete('/v1/blacklist/:id', requireAuth, (req, res) => {
+  store.removeBlacklistEntry(req.ctx.workspace.id, req.params.id);
+  return res.json({ ok: true, items: store.listBlacklist(req.ctx.workspace.id) });
+});
+
+// ---- Universal Webhook Config & Receiver ----
+function buildWebhookConfigPayload(req, ws) {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = req.get('host');
+  const webhookUrl = `${proto}://${host}/v1/webhooks/in/${ws.webhookToken}`;
+  return {
+    webhookUrl,
+    webhookToken: ws.webhookToken,
+    webhookAutoEnabled: ws.webhookAutoEnabled,
+    webhookAutoPosVenda: ws.webhookAutoPosVenda,
+    webhookDelayMin: ws.webhookDelayMin,
+    webhookWindowStart: ws.webhookWindowStart,
+    webhookWindowEnd: ws.webhookWindowEnd,
+    webhookAiEnabled: ws.webhookAiEnabled,
+    webhookAiTone: ws.webhookAiTone,
+    webhookAiInstruction: ws.webhookAiInstruction,
+    webhookCooldownHours: ws.webhookCooldownHours,
+    platforms: WEBHOOK_PLATFORMS,
+  };
+}
+
+app.get('/v1/webhooks/config', requireAuth, (req, res) => {
+  const ws = store.getWorkspaceById(req.ctx.workspace.id);
+  return res.json({ ok: true, ...buildWebhookConfigPayload(req, ws) });
+});
+
+app.post('/v1/webhooks/config', requireAuth, (req, res) => {
+  try {
+    const ws = store.updateWebhookSettings(req.ctx.workspace.id, req.body || {});
+    return res.json({ ok: true, ...buildWebhookConfigPayload(req, ws) });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/webhooks/rotate-token', requireAuth, (req, res) => {
+  store.rotateWorkspaceWebhookToken(req.ctx.workspace.id);
+  const ws = store.getWorkspaceById(req.ctx.workspace.id);
+  return res.json({ ok: true, ...buildWebhookConfigPayload(req, ws) });
+});
+
+function ingestWebhookPayload(ws, { body, headers, querySource }) {
+  const cfg = readConfig();
+  const parsed = parseUniversalWebhook({
+    body,
+    headers,
+    querySource,
+    normalizePhoneFn: normalizePhone,
+    prefix: ws.phonePrefix || cfg.phoneCountryPrefix,
+  });
+
+  if (!parsed.ok) {
+    return { ok: false, statusCode: 400, error: 'Payload sem telefone válido reconhecível (phone/telefone/mobile/whatsapp).' };
+  }
+
+  let canceledCount = 0;
+  if (parsed.occasion === 'pos_venda') {
+    canceledCount = store.cancelPendingRecoveriesForPhone(ws.id, phoneMatchKeys(parsed.phone));
+  }
+
+  let status = 'inbox';
+  let scheduledFor = '';
+  const blacklisted = store.isBlacklisted(ws.id, parsed.phone, phoneMatchKeys);
+  if (blacklisted) {
+    status = 'skipped_blacklist';
+  } else if (ws.webhookAutoEnabled) {
+    const allowAuto = parsed.occasion !== 'pos_venda' || ws.webhookAutoPosVenda;
+    if (allowAuto) {
+      status = 'scheduled';
+      scheduledFor = computeScheduledTime({
+        delayMin: parsed.occasion === 'pos_venda' ? 1 : ws.webhookDelayMin,
+        windowStart: ws.webhookWindowStart,
+        windowEnd: ws.webhookWindowEnd,
+      });
+    }
+  }
+
+  const saved = store.insertWebhookEvent(ws.id, {
+    source: parsed.source,
+    eventType: parsed.eventType,
+    occasion: parsed.occasion,
+    phone: parsed.phone,
+    name: parsed.name,
+    email: parsed.email,
+    orderRef: parsed.orderRef,
+    amount: parsed.amount,
+    vars: parsed.vars,
+    raw: body,
+    status,
+    scheduledFor,
+  });
+
+  return { ok: true, statusCode: 200, event: saved, canceledPreviousRecoveries: canceledCount };
+}
+
+// Public Universal Webhook Receiver (authenticated by secret webhookToken)
+app.post('/v1/webhooks/in/:webhookToken', (req, res) => {
+  const ws = store.getWorkspaceByWebhookToken(req.params.webhookToken);
+  if (!ws || ws.status !== 'active') {
+    return res.status(404).json({ ok: false, error: 'Webhook inválido ou conta pausada.' });
+  }
+  const result = ingestWebhookPayload(ws, {
+    body: req.body,
+    headers: req.headers,
+    querySource: req.query.source || '',
+  });
+  return res.status(result.statusCode).json(result.ok ? {
+    ok: true,
+    id: result.event.id,
+    source: result.event.source,
+    occasion: result.event.occasion,
+    status: result.event.status,
+    scheduledFor: result.event.scheduledFor,
+    canceledPreviousRecoveries: result.canceledPreviousRecoveries,
+  } : { ok: false, error: result.error });
+});
+
+app.get('/v1/webhooks/events', requireAuth, (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  const events = store.listWebhookEvents(wsId, Number(req.query.limit || 80));
+  const pendingLeads = events.filter((e) => e.status === 'inbox' || e.status === 'scheduled');
+  return res.json({
+    ok: true,
+    events,
+    pendingCount: pendingLeads.length,
+    pendingCsv: leadsToCsv(pendingLeads),
+  });
+});
+
+app.post('/v1/webhooks/simulate', requireAuth, (req, res) => {
+  const ws = store.getWorkspaceById(req.ctx.workspace.id);
+  const preset = String(req.body?.preset || 'kiwify_pix');
+  const simPhone = String(req.body?.phone || '5511999991111');
+  const sim = buildSimulatedWebhookPayload(preset, simPhone);
+  const result = ingestWebhookPayload(ws, {
+    body: sim.body,
+    headers: sim.headers,
+    querySource: sim.source,
+  });
+  return res.status(result.statusCode).json(result);
+});
+
+app.post('/v1/webhooks/events/:id/cancel', requireAuth, (req, res) => {
+  const ev = store.getWebhookEventById(req.ctx.workspace.id, req.params.id);
+  if (!ev) return res.status(404).json({ ok: false, error: 'Evento não encontrado.' });
+  store.updateWebhookEvent(ev.id, { status: 'canceled_manual', scheduledFor: '', error: 'Cancelado no painel' });
+  return res.json({ ok: true });
+});
+
+app.delete('/v1/webhooks/events', requireAuth, (req, res) => {
+  store.clearWebhookEvents(req.ctx.workspace.id);
+  return res.json({ ok: true, cleared: true });
+});
+
+// ---- Campaign Preview / Start / Stop / Status ----
+app.post('/v1/campaign/preview', requireAuth, async (req, res) => {
+  const ws = req.ctx.workspace;
   const cfg = readConfig();
   const message = String(req.body?.message || '').trim();
   const occasionTemplates =
@@ -892,7 +1760,7 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
 
   const parsed = parseRecipientList(rawInput, {
     normalizePhoneFn: normalizePhone,
-    prefix: cfg.phoneCountryPrefix,
+    prefix: ws.phonePrefix || cfg.phoneCountryPrefix,
     transport: cfg.transport,
   });
 
@@ -907,8 +1775,8 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
   }
 
   const aiReq = req.body?.ai && typeof req.body.ai === 'object' ? req.body.ai : {};
-  const aiEnabled = !!aiReq.enabled;
-  const aiCfg = aiStore.resolve();
+  const aiEnabled = Boolean(aiReq.enabled);
+  const aiCfg = resolveWorkspaceAi(ws.id);
   const canUseAi = aiEnabled && aiCfg.configured;
 
   const maxCap = canUseAi ? 40 : 250;
@@ -916,11 +1784,13 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
   const limit = Math.min(maxCap, Math.max(1, Number.isFinite(reqLimit) ? reqLimit : maxCap));
   const slice = parsed.slice(0, limit);
   const truncated = parsed.length > slice.length;
-  const recentIndex = buildRecentSentIndex(cooldownHours);
+  const recentIndex = store.buildRecentSentIndex(ws.id, cooldownHours, phoneMatchKeys);
+  const blSet = store.buildBlacklistSet(ws.id, phoneMatchKeys);
 
   let aiUsed = 0;
   let aiFallbacks = 0;
   let recentSkippedCount = 0;
+  let blacklistSkippedCount = 0;
 
   const items = await runWithConcurrency(slice, canUseAi ? 4 : 20, async (rec, idx) => {
     const picked = resolveOccasionTemplate(rec, message, occasionTemplates);
@@ -929,9 +1799,11 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
     let source = rendered.source;
     let aiError = '';
 
-    const recent = findRecentSent(recentIndex, rec.phone);
-    const skippedRecent = Boolean(recent);
-    if (skippedRecent) recentSkippedCount += 1;
+    const isBlk = isInSet(blSet, rec.phone);
+    if (isBlk) blacklistSkippedCount += 1;
+    const recent = !isBlk ? findRecentSent(recentIndex, rec.phone) : null;
+    const skippedRecent = Boolean(recent) || isBlk;
+    if (recent) recentSkippedCount += 1;
 
     if (canUseAi && finalMessage && !skippedRecent) {
       const rw = await rewriteWithAI({
@@ -947,6 +1819,7 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
         finalMessage = rw.message;
         source = 'ai';
         aiUsed += 1;
+        if (aiCfg.usesQuota) store.incrementAiUsage(ws.id, 1);
       } else {
         finalMessage = rw.fallbackMessage || finalMessage;
         source = 'fallback';
@@ -954,7 +1827,9 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
         aiFallbacks += 1;
       }
     } else if (aiEnabled && !aiCfg.configured && !skippedRecent) {
-      aiError = 'IA sem chave — usando variáveis + spintax';
+      aiError = aiCfg.quotaExceeded
+        ? 'Cota de IA inclusa esgotada — usando variáveis + spintax'
+        : 'IA sem chave — usando variáveis + spintax';
     }
 
     return {
@@ -970,11 +1845,12 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
       vars: rec.vars,
       baseMessage: rendered.text,
       message: finalMessage,
-      source,
+      source: isBlk ? 'blacklist' : source,
       aiError,
       recentSentAt: recent ? recent.at : '',
       recentAgoMin: recent ? Math.max(1, Math.round((Date.now() - recent.ms) / 60000)) : 0,
       skippedRecent,
+      blacklisted: isBlk,
     };
   });
 
@@ -985,27 +1861,32 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
     truncated,
     cooldownHours,
     recentSkippedCount,
+    blacklistSkippedCount,
     aiConfigured: aiCfg.configured,
     aiProvider: aiCfg.configured ? aiCfg.provider : null,
     aiModel: aiCfg.configured ? aiCfg.model : null,
+    aiSource: aiCfg.source,
+    aiQuota: store.getAiQuotaState(ws.id),
     aiUsed,
     aiFallbacks,
     items,
   });
 });
 
-app.get('/v1/campaign', auth, (_req, res) => {
-  res.json(campaignStatus());
+app.get('/v1/campaign', requireAuth, (req, res) => {
+  return res.json(campaignStatusForWorkspace(req.ctx.workspace.id));
 });
 
-app.post('/v1/campaign/stop', auth, (_req, res) => {
-  stopCampaign();
-  res.json(campaignStatus());
+app.post('/v1/campaign/stop', requireAuth, (req, res) => {
+  stopWorkspaceCampaign(req.ctx.workspace.id);
+  return res.json(campaignStatusForWorkspace(req.ctx.workspace.id));
 });
 
-app.post('/v1/campaign/start', auth, async (req, res) => {
-  if (campaign.running) {
-    return res.status(409).json({ ok: false, error: 'ja existe campanha rodando; pare antes' });
+app.post('/v1/campaign/start', requireAuth, async (req, res) => {
+  const ws = req.ctx.workspace;
+  const existingRunner = activeRunners.get(ws.id);
+  if (existingRunner && !existingRunner.stop) {
+    return res.status(409).json({ ok: false, error: 'ja existe campanha rodando nesta conta; pare antes' });
   }
 
   const cfg = readConfig();
@@ -1014,30 +1895,37 @@ app.post('/v1/campaign/start', auth, async (req, res) => {
     req.body?.occasionTemplates && typeof req.body.occasionTemplates === 'object' && !Array.isArray(req.body.occasionTemplates)
       ? req.body.occasionTemplates
       : null;
+  const channelId = String(req.body?.channelId || '').trim();
   const usingRecipientsArray = Array.isArray(req.body?.recipients) && req.body.recipients.length > 0;
   const rawInput = usingRecipientsArray ? req.body.recipients : req.body?.phones;
 
   let parsed = parseRecipientList(rawInput, {
     normalizePhoneFn: normalizePhone,
-    prefix: cfg.phoneCountryPrefix,
+    prefix: ws.phonePrefix || cfg.phoneCountryPrefix,
     transport: cfg.transport,
   });
 
-  // Preserve explicit per-item skip flag from reviewed preview
   if (usingRecipientsArray) {
     const skippedSet = new Set();
     req.body.recipients.forEach((r, idx) => {
-      if (r && typeof r === 'object' && r.skippedRecent) skippedSet.add(idx);
+      if (r && typeof r === 'object' && (r.skippedRecent || r.blacklisted)) skippedSet.add(idx);
     });
-    if (skippedSet.size) {
-      parsed = parsed.filter((_p, idx) => !skippedSet.has(idx));
-    }
+    if (skippedSet.size) parsed = parsed.filter((_p, idx) => !skippedSet.has(idx));
+  }
+
+  // Always enforce workspace blacklist
+  const blSet = store.buildBlacklistSet(ws.id, phoneMatchKeys);
+  let skippedBlacklistTotal = 0;
+  if (blSet.size) {
+    const before = parsed.length;
+    parsed = parsed.filter((p) => !isInSet(blSet, p.phone));
+    skippedBlacklistTotal = before - parsed.length;
   }
 
   const cooldownHours = Math.max(0, Number(req.body?.cooldownHours ?? 0) || 0);
   let skippedRecentTotal = 0;
   if (!usingRecipientsArray && cooldownHours > 0) {
-    const recentIndex = buildRecentSentIndex(cooldownHours);
+    const recentIndex = store.buildRecentSentIndex(ws.id, cooldownHours, phoneMatchKeys);
     if (recentIndex.size) {
       const before = parsed.length;
       parsed = parsed.filter((p) => !findRecentSent(recentIndex, p.phone));
@@ -1046,9 +1934,11 @@ app.post('/v1/campaign/start', auth, async (req, res) => {
   }
 
   if (!parsed.length) {
-    const msgErr = skippedRecentTotal > 0
-      ? `todos os ${skippedRecentTotal} destinos já receberam envio nas últimas ${cooldownHours}h`
-      : 'informe ao menos 1 destino';
+    const msgErr = skippedBlacklistTotal > 0 && skippedRecentTotal === 0
+      ? `todos os ${skippedBlacklistTotal} destinos estão na Blacklist (opt-out)`
+      : skippedRecentTotal > 0
+        ? `todos os ${skippedRecentTotal} destinos já receberam envio nas últimas ${cooldownHours}h`
+        : 'informe ao menos 1 destino';
     return res.status(400).json({ ok: false, error: msgErr });
   }
 
@@ -1063,7 +1953,6 @@ app.post('/v1/campaign/start', auth, async (req, res) => {
   if (!Number.isFinite(interval) || interval < 1) interval = 60;
   const unit = String(req.body?.unit || 'seconds').toLowerCase();
   let intervalSec = unit.startsWith('min') ? interval * 60 : interval;
-
   const minSec = Number(cfg.minIntervalSec || 5);
   if (intervalSec < minSec) intervalSec = minSec;
 
@@ -1078,82 +1967,60 @@ app.post('/v1/campaign/start', auth, async (req, res) => {
 
   const aiReq = req.body?.ai && typeof req.body.ai === 'object' ? req.body.ai : {};
   const aiOpts = {
-    enabled: !!aiReq.enabled,
+    enabled: Boolean(aiReq.enabled),
     tone: String(aiReq.tone || 'natural'),
     instruction: String(aiReq.instruction || '').slice(0, 600),
     creativity: String(aiReq.creativity || 'media'),
   };
 
-  stopCampaign();
-  campaign.stop = false;
-  campaign.running = true;
-  campaign.phones = parsed.map((p) => p.raw);
-  campaign.items = parsed.map((p, i) => ({
-    seq: i + 1,
-    raw: p.raw,
-    phone: p.phone,
-    valid: p.valid,
-    name: p.name || '',
-    occasion: p.occasion || '',
-    obs: p.obs || '',
-    vars: p.vars || {},
-    baseMessage: p.baseMessage || '',
-    message: typeof p.message === 'string' && p.message.trim() ? p.message.trim() : '',
-    source: p.source || (typeof p.message === 'string' && p.message.trim() ? 'edited' : 'base'),
-    status: 'queued',
-    at: '',
-    error: '',
-    aiError: '',
-  }));
-  campaign.total = parsed.length;
-  campaign.index = 0;
-  campaign.sent = 0;
-  campaign.failed = 0;
-  campaign.message = message;
-  campaign.occasionTemplates = occasionTemplates;
-  campaign.intervalSec = intervalSec;
-  campaign.intervalMaxSec = intervalMaxSec;
-  campaign.ai = aiOpts;
-  campaign.startedAt = new Date().toISOString();
-  campaign.currentPhone = '';
-  campaign.nextSendAt = '';
-  campaign.lastPhone = '';
-  campaign.lastOk = null;
-  campaign.lastAt = '';
-  campaign.lastError = '';
-
-  res.json({ ...campaignStatus(), skippedRecentTotal });
-  tickCampaign().catch(() => {
-    campaign.running = false;
+  stopWorkspaceCampaign(ws.id);
+  const camp = store.createCampaign(ws.id, {
+    channelId,
+    message,
+    occasionTemplates: occasionTemplates || {},
+    intervalSec,
+    intervalMaxSec,
+    ai: aiOpts,
+    items: parsed,
   });
+
+  launchWorkspaceCampaignRunner(ws.id, camp.id, 0);
+  return res.json({ ...campaignStatusForWorkspace(ws.id), skippedRecentTotal, skippedBlacklistTotal });
 });
 
-app.post('/v1/messages', auth, async (req, res) => {
+// ---- Direct Single Message ----
+app.post('/v1/messages', requireAuth, async (req, res) => {
+  const ws = req.ctx.workspace;
   const cfg = readConfig();
   const message = String(req.body?.message || '').trim();
   const phoneRaw = String(req.body?.phone || req.body?.to || '').trim();
+  const channelId = String(req.body?.channelId || '').trim();
   if (!phoneRaw || !message) {
     return res.status(400).json({ ok: false, error: 'phone e message sao obrigatorios' });
   }
-
-  const phone =
-    cfg.transport === 'telegram' ? phoneRaw : normalizePhone(phoneRaw, cfg.phoneCountryPrefix);
+  const phone = cfg.transport === 'telegram' ? phoneRaw : normalizePhone(phoneRaw, ws.phonePrefix || cfg.phoneCountryPrefix);
   if (!phone) return res.status(400).json({ ok: false, error: 'destino invalido' });
 
+  if (!req.body?.ignoreBlacklist && store.isBlacklisted(ws.id, phone, phoneMatchKeys)) {
+    return res.status(403).json({ ok: false, error: 'Este número está na Blacklist (opt-out). Remova da blacklist para enviar.' });
+  }
+
   try {
-    const result = await dispatch(phone, message, cfg);
-    const entry = {
+    const result = await dispatchForWorkspace(ws.id, phone, message, cfg, channelId);
+    store.appendSendLog(ws.id, {
+      channelId: result.channelId || channelId,
       at: new Date().toISOString(),
       phone,
       message,
-      ok: !!result.ok,
+      ok: Boolean(result.ok),
       status: result.status,
       response: result.response,
       mode: 'manual',
       provider: result.provider,
-    };
-    appendLog(entry);
-    if (result.ok) return res.json({ ok: true, phone, provider: result.provider, providerStatus: result.status });
+    });
+    if (result.ok) {
+      return res.json({ ok: true, phone, provider: result.provider, channelId: result.channelId, providerStatus: result.status });
+    }
     return res.status(502).json({
       ok: false,
       phone,
@@ -1166,32 +2033,159 @@ app.post('/v1/messages', auth, async (req, res) => {
   }
 });
 
-const cfg0 = readConfig();
-const port = Number(process.env.PORT || cfg0.port || 8080);
+// ---- Admin Endpoints (Client Accounts & Platform Master AI) ----
+app.get('/v1/admin/workspaces', requireAuth, requireAdmin, (_req, res) => {
+  const list = store.listWorkspacesForAdmin().map((ws) => {
+    const chs = waManager.listWorkspaceChannelsStatus(ws.id);
+    const readyCount = chs.filter((c) => c.ready).length;
+    return {
+      ...ws,
+      apiKeyHint: maskSecret(ws.apiKey),
+      apiKey: undefined,
+      waReadyCount: readyCount,
+      waTotalCount: chs.length,
+    };
+  });
+  return res.json({ ok: true, workspaces: list });
+});
 
-const server = app.listen(port, async () => {
-  console.log('');
-  console.log('Dispatch API (API propria) no ar');
-  console.log(`  Painel:  http://localhost:${port}/`);
-  console.log(`  Health:  http://localhost:${port}/health`);
-  console.log(`  WhatsApp status: GET /v1/whatsapp/status`);
-  console.log(`  Enviar:  POST /v1/messages`);
-  console.log(`  Campanha: POST /v1/campaign/start`);
-  console.log(`  Transporte atual: ${cfg0.transport}`);
-  console.log('');
-  if (String(cfg0.transport).toLowerCase() === 'whatsapp' || String(cfg0.transport).toLowerCase() === 'baileys') {
-    try {
-      await wa.start();
-      console.log('Canal WhatsApp iniciando (escaneie o QR no painel se pedir).');
-    } catch (err) {
-      console.error('Falha ao iniciar WhatsApp:', err.message || err);
-    }
+app.post('/v1/admin/workspaces', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const created = store.createClientWorkspace({
+      workspaceName: req.body?.workspaceName || req.body?.name,
+      email: req.body?.email,
+      userName: req.body?.userName,
+      password: req.body?.password,
+      aiMode: req.body?.aiMode || 'included',
+      aiMonthlyQuota: req.body?.aiMonthlyQuota ?? 2000,
+      maxChannels: req.body?.maxChannels ?? 1,
+      phonePrefix: req.body?.phonePrefix || '55',
+    });
+    return res.status(201).json({ ok: true, ...created });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
   }
 });
 
+app.patch('/v1/admin/workspaces/:id', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const updated = store.updateWorkspaceAdmin(req.params.id, req.body || {});
+    return res.json({ ok: true, workspace: publicWorkspaceSummary(updated) });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/admin/workspaces/:id/reset-password', requireAuth, requireAdmin, (req, res) => {
+  const newPassword = String(req.body?.newPassword || '').trim();
+  if (newPassword.length < 6) {
+    return res.status(400).json({ ok: false, error: 'A nova senha precisa ter ao menos 6 caracteres.' });
+  }
+  const list = store.listWorkspacesForAdmin();
+  const target = list.find((w) => w.id === req.params.id);
+  if (!target || !target.ownerUserId) {
+    return res.status(404).json({ ok: false, error: 'Usuário da conta não encontrado.' });
+  }
+  store.updateUserPassword(target.ownerUserId, newPassword);
+  return res.json({ ok: true, email: target.ownerEmail });
+});
+
+app.delete('/v1/admin/workspaces/:id', requireAuth, requireAdmin, (req, res) => {
+  try {
+    stopWorkspaceCampaign(req.params.id);
+    const removedChannels = store.deleteClientWorkspace(req.params.id);
+    for (const ch of removedChannels) waManager.destroyChannelFiles(ch);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.get('/v1/admin/master-ai', requireAuth, requireAdmin, (_req, res) => {
+  return res.json({ ok: true, ...getMasterAiPublicStatus() });
+});
+
+app.post('/v1/admin/master-ai', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const status = saveMasterAiConfig({
+      provider: req.body?.provider,
+      apiKey: req.body?.apiKey,
+      model: req.body?.model,
+      baseUrl: req.body?.baseUrl,
+    });
+    return res.json({ ok: true, ...status });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.delete('/v1/admin/master-ai', requireAuth, requireAdmin, (_req, res) => {
+  store.platformDelete('master_ai');
+  return res.json({ ok: true, ...getMasterAiPublicStatus() });
+});
+
+app.post('/v1/admin/master-ai/test', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    let aiCfg = resolveMasterAiConfig();
+    const overrideKey = String(req.body?.apiKey || '').trim();
+    if (overrideKey) {
+      const prov = AI_PROVIDERS[req.body?.provider] ? req.body.provider : 'groq';
+      const meta = AI_PROVIDERS[prov];
+      aiCfg = {
+        configured: true,
+        provider: prov,
+        apiKey: overrideKey,
+        model: String(req.body?.model || meta.defaultModel).trim() || meta.defaultModel,
+        baseUrl: prov === 'custom' ? String(req.body?.baseUrl || '').trim() : meta.baseUrl,
+      };
+    }
+    if (!aiCfg.configured) return res.status(400).json({ ok: false, error: 'Nenhuma IA Mestre configurada.' });
+    const sample = await rewriteWithAI({
+      aiConfig: aiCfg,
+      baseMessage: 'Olá Ana, seu pedido de R$ 197,00 ficou pendente no PIX. Quer que eu reenvie o código?',
+      recipient: { name: 'Ana', occasion: 'pendente' },
+      tone: 'natural',
+      creativity: 'media',
+      variationSeed: 1,
+    });
+    if (!sample.ok) return res.status(502).json({ ok: false, error: sample.error });
+    return res.json({ ok: true, provider: sample.provider, model: sample.model, latencyMs: sample.latencyMs, sample: sample.message });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+// ---- Start Server ----
+const port = Number(process.env.PORT || legacyCfg0.port || 8080);
+
+const server = app.listen(port, async () => {
+  console.log('');
+  console.log('Dispatch API v2.0 (Multi-Workspace + SQLite + Webhooks + Bases) no ar');
+  console.log(`  Painel:  http://localhost:${port}/`);
+  console.log(`  Health:  http://localhost:${port}/health`);
+  console.log(`  DB:      ${store.dbPath}`);
+  console.log(`  Transporte: ${legacyCfg0.transport}`);
+  if (store.bootInfo?.bootstrapCredentials) {
+    console.log(`  Admin inicial criado: ${store.bootInfo.bootstrapCredentials.email}`);
+  }
+  console.log('');
+
+  if (String(legacyCfg0.transport).toLowerCase() === 'whatsapp' || String(legacyCfg0.transport).toLowerCase() === 'baileys') {
+    await waManager.bootPairedChannels().catch((err) => {
+      console.error('Falha ao iniciar canais WhatsApp:', err?.message || err);
+    });
+  }
+  bootResumeCampaigns();
+});
+
 function gracefulShutdown() {
-  stopCampaign();
-  wa.shutdown();
+  clearInterval(webhookInterval);
+  for (const runner of activeRunners.values()) {
+    runner.stop = true;
+    if (runner.timer) clearTimeout(runner.timer);
+  }
+  activeRunners.clear();
+  waManager.shutdownAll();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 2000).unref();
 }
