@@ -442,7 +442,7 @@
 
     if (shell) {
       shell.classList.toggle('is-console-wide', isWide && themeCfg.layout !== 'wide' && window.innerWidth > 960);
-      shell.classList.toggle('is-stage-compact', stageW < 470 && themeCfg.layout !== 'wide' && window.innerWidth > 960);
+      shell.classList.toggle('is-stage-compact', stageW < 580 && themeCfg.layout !== 'wide' && window.innerWidth > 960);
       shell.classList.toggle('is-stage-tight', stageW < 285 && themeCfg.layout !== 'wide' && window.innerWidth > 960);
     }
 
@@ -760,7 +760,11 @@
       if (!pill || consoleResizing) return;
       const rect = pane.getBoundingClientRect();
       if (!rect.height) return;
-      const relY = Math.max(76, Math.min(rect.height - 76, clientY - rect.top));
+      const bodyEl = pane.querySelector('.console-body');
+      const bodyTop = bodyEl ? Math.max(0, bodyEl.offsetTop) : 112;
+      const minY = Math.min(rect.height - 84, Math.max(128, bodyTop + 44));
+      const maxY = Math.max(minY, rect.height - 84);
+      const relY = Math.max(minY, Math.min(maxY, clientY - rect.top));
       pill.style.setProperty('--rail-y', Math.round(relY) + 'px');
     }
 
