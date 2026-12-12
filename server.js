@@ -131,12 +131,15 @@ const campaign = {
   running: false,
   stop: false,
   phones: [],
+  items: [],
   index: 0,
   total: 0,
   sent: 0,
   failed: 0,
   intervalSec: 60,
   message: '',
+  currentPhone: '',
+  nextSendAt: '',
   lastPhone: '',
   lastOk: null,
   lastAt: '',
@@ -144,6 +147,15 @@ const campaign = {
   startedAt: '',
   timer: null,
 };
+
+function compactCampaignItems() {
+  const all = campaign.items || [];
+  if (all.length <= 120) return all;
+  const done = all.filter((i) => i.status === 'ok' || i.status === 'failed').slice(-50);
+  const active = all.filter((i) => i.status === 'sending');
+  const queued = all.filter((i) => i.status === 'queued').slice(0, 30);
+  return [...done, ...active, ...queued];
+}
 
 function campaignStatus() {
   return {
@@ -154,12 +166,15 @@ function campaignStatus() {
     sent: campaign.sent,
     failed: campaign.failed,
     intervalSec: campaign.intervalSec,
+    currentPhone: campaign.currentPhone,
+    nextSendAt: campaign.nextSendAt,
     lastPhone: campaign.lastPhone,
     lastOk: campaign.lastOk,
     lastAt: campaign.lastAt,
     lastError: campaign.lastError,
     startedAt: campaign.startedAt,
     remaining: Math.max(0, campaign.total - campaign.index),
+    items: compactCampaignItems(),
   };
 }
 
@@ -170,20 +185,34 @@ function stopCampaign() {
     campaign.timer = null;
   }
   campaign.running = false;
+  campaign.currentPhone = '';
+  campaign.nextSendAt = '';
 }
 
 async function tickCampaign() {
   if (campaign.stop || campaign.index >= campaign.total) {
     campaign.running = false;
+    campaign.currentPhone = '';
+    campaign.nextSendAt = '';
     campaign.timer = null;
     return;
   }
 
   const cfg = readConfig();
-  const raw = campaign.phones[campaign.index];
+  const idx = campaign.index;
+  const raw = campaign.phones[idx];
   const phone =
     cfg.transport === 'telegram' ? String(raw).trim() : normalizePhone(raw, cfg.phoneCountryPrefix);
   const message = campaign.message;
+
+  campaign.currentPhone = phone || String(raw);
+  campaign.nextSendAt = '';
+  if (campaign.items[idx]) {
+    campaign.items[idx].phone = campaign.currentPhone;
+    campaign.items[idx].status = 'sending';
+    campaign.items[idx].at = new Date().toISOString();
+    campaign.items[idx].error = '';
+  }
 
   if (!phone) {
     campaign.failed += 1;
@@ -191,6 +220,11 @@ async function tickCampaign() {
     campaign.lastError = `destino invalido: ${raw}`;
     campaign.lastPhone = String(raw);
     campaign.lastAt = new Date().toISOString();
+    if (campaign.items[idx]) {
+      campaign.items[idx].status = 'failed';
+      campaign.items[idx].at = campaign.lastAt;
+      campaign.items[idx].error = 'destino invalido';
+    }
     appendLog({
       at: campaign.lastAt,
       phone: raw,
@@ -210,6 +244,11 @@ async function tickCampaign() {
       campaign.lastError = result.ok ? '' : String(result.response || '');
       if (result.ok) campaign.sent += 1;
       else campaign.failed += 1;
+      if (campaign.items[idx]) {
+        campaign.items[idx].status = result.ok ? 'ok' : 'failed';
+        campaign.items[idx].at = campaign.lastAt;
+        campaign.items[idx].error = campaign.lastError;
+      }
       appendLog({
         at: campaign.lastAt,
         phone,
@@ -226,6 +265,11 @@ async function tickCampaign() {
       campaign.lastError = err.message || String(err);
       campaign.lastPhone = phone;
       campaign.lastAt = new Date().toISOString();
+      if (campaign.items[idx]) {
+        campaign.items[idx].status = 'failed';
+        campaign.items[idx].at = campaign.lastAt;
+        campaign.items[idx].error = campaign.lastError;
+      }
       appendLog({
         at: campaign.lastAt,
         phone,
@@ -239,18 +283,23 @@ async function tickCampaign() {
     }
   }
 
+  campaign.currentPhone = '';
   campaign.index += 1;
 
   if (campaign.stop || campaign.index >= campaign.total) {
     campaign.running = false;
+    campaign.nextSendAt = '';
     campaign.timer = null;
     return;
   }
 
   const waitMs = Math.max((cfg.minIntervalSec || 5) * 1000, campaign.intervalSec * 1000);
+  campaign.nextSendAt = new Date(Date.now() + waitMs).toISOString();
   campaign.timer = setTimeout(() => {
     tickCampaign().catch(() => {
       campaign.running = false;
+      campaign.currentPhone = '';
+      campaign.nextSendAt = '';
     });
   }, waitMs);
 }
@@ -298,7 +347,7 @@ app.use(
 app.use(
   express.static(path.join(ROOT, 'public'), {
     setHeaders(res, filePath) {
-      if (filePath.endsWith('.html')) {
+      if (/\.(html|css|js)$/i.test(filePath)) {
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       }
     },
@@ -368,8 +417,9 @@ app.post('/v1/whatsapp/logout', auth, async (_req, res) => {
   res.json({ ok: true, ...wa.getStatus() });
 });
 
-app.get('/v1/logs', auth, (_req, res) => {
-  res.json({ ok: true, items: recentLogs(50) });
+app.get('/v1/logs', auth, (req, res) => {
+  const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 80));
+  res.json({ ok: true, items: recentLogs(limit) });
 });
 
 app.get('/v1/campaign', auth, (_req, res) => {
@@ -408,6 +458,14 @@ app.post('/v1/campaign/start', auth, async (req, res) => {
   campaign.stop = false;
   campaign.running = true;
   campaign.phones = phones;
+  campaign.items = phones.map((raw, i) => ({
+    seq: i + 1,
+    raw,
+    phone: cfg.transport === 'telegram' ? String(raw).trim() : (normalizePhone(raw, cfg.phoneCountryPrefix) || String(raw)),
+    status: 'queued',
+    at: '',
+    error: '',
+  }));
   campaign.total = phones.length;
   campaign.index = 0;
   campaign.sent = 0;
@@ -415,6 +473,8 @@ app.post('/v1/campaign/start', auth, async (req, res) => {
   campaign.message = message;
   campaign.intervalSec = intervalSec;
   campaign.startedAt = new Date().toISOString();
+  campaign.currentPhone = '';
+  campaign.nextSendAt = '';
   campaign.lastPhone = '';
   campaign.lastOk = null;
   campaign.lastAt = '';
