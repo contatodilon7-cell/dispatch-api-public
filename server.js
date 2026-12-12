@@ -6,9 +6,13 @@ import { fileURLToPath } from 'url';
 import { createWhatsAppChannel } from './whatsapp.js';
 import {
   AI_PROVIDERS,
+  canonicalOccasionKey,
   createAiConfigStore,
+  createTemplateStore,
+  createTrackingConfigStore,
   parseRecipientList,
   renderTemplate,
+  resolveOccasionTemplate,
   rewriteWithAI,
   runWithConcurrency,
 } from './personalizer.js';
@@ -20,15 +24,20 @@ const DATA_DIR = path.join(ROOT, 'data');
 const LOG_FILE = path.join(DATA_DIR, 'sends.jsonl');
 const THEME_FILE = path.join(DATA_DIR, 'panel-theme.json');
 const AI_CONFIG_FILE = path.join(DATA_DIR, 'ai-config.json');
+const TEMPLATES_FILE = path.join(DATA_DIR, 'occasion-templates.json');
+const TRACKING_CONFIG_FILE = path.join(DATA_DIR, 'tracking-config.json');
 const WA_AUTH_DIR = path.join(DATA_DIR, 'wa-auth');
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const wa = createWhatsAppChannel({ authDir: WA_AUTH_DIR });
 const aiStore = createAiConfigStore(AI_CONFIG_FILE);
+const templateStore = createTemplateStore(TEMPLATES_FILE);
+const trackingStore = createTrackingConfigStore(TRACKING_CONFIG_FILE);
 
 function readConfig() {
   const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  // overrides de producao (Coolify / Docker)
   if (process.env.PORT) cfg.port = Number(process.env.PORT) || cfg.port;
   if (process.env.DISPATCH_API_KEY) cfg.apiKeys = [String(process.env.DISPATCH_API_KEY).trim()];
   if (process.env.MIN_INTERVAL_SEC) {
@@ -65,10 +74,103 @@ function recentLogs(limit = 50) {
 }
 
 function normalizePhone(phone, prefix = '55') {
-  const digits = String(phone || '').replace(/\D/g, '');
+  const s = String(phone || '').trim();
+  const hasPlus = s.startsWith('+');
+  const digits = s.replace(/\D/g, '');
   if (!digits) return null;
+  if (hasPlus || digits.length >= 12) return digits;
   if (digits.length <= 11 && prefix) return prefix + digits;
   return digits;
+}
+
+function phoneMatchKeys(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return [];
+  const keys = [digits];
+  if (digits.startsWith('521') && digits.length === 13) keys.push('52' + digits.slice(3));
+  else if (digits.startsWith('52') && digits.length === 12) keys.push('521' + digits.slice(2));
+  return keys;
+}
+
+function buildRecentSentIndex(hours = 24) {
+  const map = new Map();
+  const h = Number(hours);
+  if (!Number.isFinite(h) || h <= 0 || !fs.existsSync(LOG_FILE)) return map;
+  const cutoffMs = Date.now() - h * 3600_000;
+  try {
+    const lines = fs.readFileSync(LOG_FILE, 'utf8').split(/\n+/).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      let entry = null;
+      try { entry = JSON.parse(lines[i]); } catch { continue; }
+      if (!entry || !entry.ok || !entry.at) continue;
+      const ms = new Date(entry.at).getTime();
+      if (!Number.isFinite(ms)) continue;
+      if (ms < cutoffMs) break;
+      const keys = phoneMatchKeys(entry.phone);
+      for (const k of keys) {
+        if (!map.has(k)) {
+          map.set(k, { at: entry.at, ms, occasion: entry.occasion || '' });
+        }
+      }
+    }
+  } catch {}
+  return map;
+}
+
+function findRecentSent(recentIndex, phone) {
+  if (!recentIndex || !recentIndex.size) return null;
+  for (const k of phoneMatchKeys(phone)) {
+    const hit = recentIndex.get(k);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function csvEscapeCell(val) {
+  const s = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+  if (!s) return '';
+  if (/[;"\t,]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+  return s;
+}
+
+function leadsToCsv(leads) {
+  if (!Array.isArray(leads) || !leads.length) return '';
+  const preferredOrder = [
+    'nome', 'ocasiao', 'valor_simulado', 'valor_pedido', 'onde_parou',
+    'status_pagamento', 'metodo_pagamento', 'referencia', 'email', 'oferta', 'obs',
+  ];
+  const presentCols = new Set();
+  for (const lead of leads) {
+    if (lead.name) presentCols.add('nome');
+    if (lead.occasion) presentCols.add('ocasiao');
+    if (lead.email) presentCols.add('email');
+    if (lead.obs) presentCols.add('obs');
+    if (lead.vars && typeof lead.vars === 'object') {
+      for (const [k, v] of Object.entries(lead.vars)) {
+        if (v && k !== 'numero' && k !== 'telefone' && k !== 'phone') presentCols.add(k);
+      }
+    }
+  }
+  const cols = [
+    ...preferredOrder.filter((c) => presentCols.has(c)),
+    ...[...presentCols].filter((c) => !preferredOrder.includes(c)),
+  ];
+  const header = ['numero', ...cols].join(';');
+  const rows = leads.map((lead) => {
+    const vars = lead.vars || {};
+    const cells = [
+      lead.phone || '',
+      ...cols.map((c) => {
+        if (c === 'nome') return lead.name || vars.nome || '';
+        if (c === 'ocasiao') return lead.occasion || vars.ocasiao || '';
+        if (c === 'email') return lead.email || vars.email || '';
+        if (c === 'obs') return lead.obs || vars.obs || '';
+        return vars[c] || '';
+      }),
+    ];
+    return cells.map(csvEscapeCell).join(';');
+  });
+  return [header, ...rows].join('\n');
 }
 
 function deepReplace(value, phone, message) {
@@ -113,7 +215,7 @@ async function sendTelegram(phoneOrChatId, message, cfg) {
   if (!token) {
     return { ok: false, status: 0, response: 'telegram.botToken vazio no config.json', provider: 'telegram' };
   }
-  const chatId = phoneOrChatId;
+  const chatId = phoneOrChatId; // no Telegram o destino e chat_id (ou @user)
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
   const res = await fetch(url, {
     method: 'POST',
@@ -152,6 +254,7 @@ const campaign = {
   intervalSec: 60,
   intervalMaxSec: 60,
   message: '',
+  occasionTemplates: null,
   ai: { enabled: false, tone: 'natural', instruction: '', creativity: 'media' },
   currentPhone: '',
   nextSendAt: '',
@@ -231,7 +334,8 @@ async function resolveItemMessage(item, idx) {
       aiError: item.aiError || '',
     };
   }
-  const rendered = renderTemplate(campaign.message, item);
+  const picked = resolveOccasionTemplate(item, campaign.message, campaign.occasionTemplates);
+  const rendered = renderTemplate(picked.template, item);
   let finalMessage = rendered.text;
   let source = rendered.source;
   let aiError = '';
@@ -425,6 +529,7 @@ function auth(req, res, next) {
 const app = express();
 app.use(express.json({ limit: '4mb' }));
 
+// Static bundled artwork store (works seamlessly across UTF-8 git pushes + Docker)
 const ASSET_BUFFERS = new Map();
 try {
   const storePath = path.join(ROOT, 'public', 'assets-store.json');
@@ -467,16 +572,22 @@ function healthPayload() {
   const cfg = readConfig();
   const waStatus = wa.getStatus();
   const aiStatus = aiStore.getPublicStatus();
+  const trackingStatus = trackingStore.getPublicStatus();
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '1.3.0',
+    version: '1.4.0',
     transport: cfg.transport,
     ai: {
       configured: aiStatus.configured,
       provider: aiStatus.configured ? aiStatus.provider : null,
       model: aiStatus.configured ? aiStatus.model : null,
       source: aiStatus.source,
+    },
+    tracking: {
+      configured: trackingStatus.configured,
+      baseUrl: trackingStatus.baseUrl,
+      source: trackingStatus.source,
     },
     whatsapp: {
       status: waStatus.status,
@@ -626,9 +737,155 @@ app.post('/v1/ai/test', auth, async (req, res) => {
   }
 });
 
+app.get('/v1/templates', auth, (_req, res) => {
+  res.json({ ok: true, ...templateStore.get() });
+});
+
+app.post('/v1/templates', auth, (req, res) => {
+  try {
+    const incoming = req.body?.templates;
+    const saved = templateStore.save(incoming);
+    return res.json({ ok: true, ...saved });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.get('/v1/tracking/config', auth, (_req, res) => {
+  res.json({ ok: true, ...trackingStore.getPublicStatus() });
+});
+
+app.post('/v1/tracking/config', auth, (req, res) => {
+  try {
+    const status = trackingStore.save({
+      baseUrl: req.body?.baseUrl,
+      token: req.body?.token,
+    });
+    return res.json({ ok: true, ...status });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.delete('/v1/tracking/config', auth, (_req, res) => {
+  try {
+    const status = trackingStore.clear();
+    return res.json({ ok: true, ...status });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+async function fetchTrackingEndpoint(queryObj) {
+  const cfg = trackingStore.resolve();
+  if (!cfg.configured) {
+    const err = new Error('Tracking ainda não configurado. Informe URL e token em "Configurar Tracking".');
+    err.status = 400;
+    throw err;
+  }
+  const url = new URL('/api/dispatch/leads', cfg.baseUrl);
+  for (const [k, v] of Object.entries(queryObj || {})) {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      url.searchParams.set(k, String(v));
+    }
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 18000);
+  try {
+    const res = await fetch(url.toString(), {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        Accept: 'application/json',
+      },
+    });
+    const text = await res.text();
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch {}
+    if (!res.ok || !parsed?.ok) {
+      const msg = parsed?.error || `Tracking respondeu HTTP ${res.status}`;
+      const err = new Error(msg);
+      err.status = res.status >= 400 && res.status < 500 ? res.status : 502;
+      throw err;
+    }
+    return parsed;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      const timeoutErr = new Error('Tempo limite excedido ao consultar o painel de Tracking.');
+      timeoutErr.status = 504;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.get('/v1/tracking/offers', auth, async (_req, res) => {
+  try {
+    const data = await fetchTrackingEndpoint({ metaOnly: '1' });
+    return res.json({ ok: true, offers: data.offers || [], generatedAt: data.generatedAt || '' });
+  } catch (err) {
+    return res.status(err.status || 502).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/tracking/pull', auth, async (req, res) => {
+  try {
+    const days = req.body?.days !== undefined ? Number(req.body.days) : 7;
+    const environment = String(req.body?.environment || 'LIVE').toUpperCase();
+    const projectId = String(req.body?.projectId || '').trim();
+    const occasion = String(req.body?.occasion || 'all_unpaid').trim();
+    const excludePaid = req.body?.excludePaid !== undefined ? Boolean(req.body.excludePaid) : occasion !== 'pos_venda';
+    const limit = Math.min(500, Math.max(1, Number(req.body?.limit || 250)));
+    const cooldownHours = Math.max(0, Number(req.body?.cooldownHours ?? 24) || 0);
+
+    const data = await fetchTrackingEndpoint({
+      days: [0, 1, 7, 30, 90].includes(days) ? days : 7,
+      environment: ['LIVE', 'TEST', 'ALL'].includes(environment) ? environment : 'LIVE',
+      projectId,
+      occasion,
+      excludePaid: excludePaid ? 'true' : 'false',
+      limit,
+    });
+
+    const recentIndex = buildRecentSentIndex(cooldownHours);
+    let recentSentCount = 0;
+    const leads = (data.leads || []).map((lead) => {
+      const recent = findRecentSent(recentIndex, lead.phone);
+      if (recent) recentSentCount += 1;
+      return {
+        ...lead,
+        recentSentAt: recent ? recent.at : '',
+      };
+    });
+
+    return res.json({
+      ok: true,
+      generatedAt: data.generatedAt,
+      filters: data.filters,
+      offers: data.offers || [],
+      summary: {
+        ...(data.summary || {}),
+        recentSentCount,
+      },
+      leads,
+      csvText: leadsToCsv(leads),
+    });
+  } catch (err) {
+    return res.status(err.status || 502).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
 app.post('/v1/campaign/preview', auth, async (req, res) => {
   const cfg = readConfig();
   const message = String(req.body?.message || '').trim();
+  const occasionTemplates =
+    req.body?.occasionTemplates && typeof req.body.occasionTemplates === 'object' && !Array.isArray(req.body.occasionTemplates)
+      ? req.body.occasionTemplates
+      : null;
+  const cooldownHours = Math.max(0, Number(req.body?.cooldownHours ?? 24) || 0);
   const rawInput = Array.isArray(req.body?.recipients) && req.body.recipients.length
     ? req.body.recipients
     : req.body?.phones;
@@ -642,7 +899,10 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
   if (!parsed.length) {
     return res.status(400).json({ ok: false, error: 'informe ao menos 1 destino para gerar prévia' });
   }
-  if (!message && parsed.some((p) => !p.message)) {
+
+  const hasAnyOccasionTpl =
+    occasionTemplates && Object.values(occasionTemplates).some((v) => String(v || '').trim().length > 0);
+  if (!message && !hasAnyOccasionTpl && parsed.some((p) => !p.message)) {
     return res.status(400).json({ ok: false, error: 'escreva o texto base da fila primeiro' });
   }
 
@@ -656,17 +916,24 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
   const limit = Math.min(maxCap, Math.max(1, Number.isFinite(reqLimit) ? reqLimit : maxCap));
   const slice = parsed.slice(0, limit);
   const truncated = parsed.length > slice.length;
+  const recentIndex = buildRecentSentIndex(cooldownHours);
 
   let aiUsed = 0;
   let aiFallbacks = 0;
+  let recentSkippedCount = 0;
 
   const items = await runWithConcurrency(slice, canUseAi ? 4 : 20, async (rec, idx) => {
-    const rendered = renderTemplate(message, rec);
+    const picked = resolveOccasionTemplate(rec, message, occasionTemplates);
+    const rendered = renderTemplate(picked.template, rec);
     let finalMessage = rendered.text;
     let source = rendered.source;
     let aiError = '';
 
-    if (canUseAi && finalMessage) {
+    const recent = findRecentSent(recentIndex, rec.phone);
+    const skippedRecent = Boolean(recent);
+    if (skippedRecent) recentSkippedCount += 1;
+
+    if (canUseAi && finalMessage && !skippedRecent) {
       const rw = await rewriteWithAI({
         aiConfig: aiCfg,
         baseMessage: finalMessage,
@@ -686,7 +953,7 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
         aiError = rw.error || 'falha na IA';
         aiFallbacks += 1;
       }
-    } else if (aiEnabled && !aiCfg.configured) {
+    } else if (aiEnabled && !aiCfg.configured && !skippedRecent) {
       aiError = 'IA sem chave — usando variáveis + spintax';
     }
 
@@ -697,12 +964,17 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
       valid: rec.valid,
       name: rec.name,
       occasion: rec.occasion,
+      matchedOccasion: picked.matchedOccasion,
+      usedOccasionTemplate: picked.usedOccasionTemplate,
       obs: rec.obs,
       vars: rec.vars,
       baseMessage: rendered.text,
       message: finalMessage,
       source,
       aiError,
+      recentSentAt: recent ? recent.at : '',
+      recentAgoMin: recent ? Math.max(1, Math.round((Date.now() - recent.ms) / 60000)) : 0,
+      skippedRecent,
     };
   });
 
@@ -711,6 +983,8 @@ app.post('/v1/campaign/preview', auth, async (req, res) => {
     totalParsed: parsed.length,
     previewCount: items.length,
     truncated,
+    cooldownHours,
+    recentSkippedCount,
     aiConfigured: aiCfg.configured,
     aiProvider: aiCfg.configured ? aiCfg.provider : null,
     aiModel: aiCfg.configured ? aiCfg.model : null,
@@ -736,20 +1010,52 @@ app.post('/v1/campaign/start', auth, async (req, res) => {
 
   const cfg = readConfig();
   const message = String(req.body?.message || '').trim();
-  const rawInput = Array.isArray(req.body?.recipients) && req.body.recipients.length
-    ? req.body.recipients
-    : req.body?.phones;
+  const occasionTemplates =
+    req.body?.occasionTemplates && typeof req.body.occasionTemplates === 'object' && !Array.isArray(req.body.occasionTemplates)
+      ? req.body.occasionTemplates
+      : null;
+  const usingRecipientsArray = Array.isArray(req.body?.recipients) && req.body.recipients.length > 0;
+  const rawInput = usingRecipientsArray ? req.body.recipients : req.body?.phones;
 
-  const parsed = parseRecipientList(rawInput, {
+  let parsed = parseRecipientList(rawInput, {
     normalizePhoneFn: normalizePhone,
     prefix: cfg.phoneCountryPrefix,
     transport: cfg.transport,
   });
 
-  if (!parsed.length) return res.status(400).json({ ok: false, error: 'informe ao menos 1 destino' });
+  // Preserve explicit per-item skip flag from reviewed preview
+  if (usingRecipientsArray) {
+    const skippedSet = new Set();
+    req.body.recipients.forEach((r, idx) => {
+      if (r && typeof r === 'object' && r.skippedRecent) skippedSet.add(idx);
+    });
+    if (skippedSet.size) {
+      parsed = parsed.filter((_p, idx) => !skippedSet.has(idx));
+    }
+  }
 
+  const cooldownHours = Math.max(0, Number(req.body?.cooldownHours ?? 0) || 0);
+  let skippedRecentTotal = 0;
+  if (!usingRecipientsArray && cooldownHours > 0) {
+    const recentIndex = buildRecentSentIndex(cooldownHours);
+    if (recentIndex.size) {
+      const before = parsed.length;
+      parsed = parsed.filter((p) => !findRecentSent(recentIndex, p.phone));
+      skippedRecentTotal = before - parsed.length;
+    }
+  }
+
+  if (!parsed.length) {
+    const msgErr = skippedRecentTotal > 0
+      ? `todos os ${skippedRecentTotal} destinos já receberam envio nas últimas ${cooldownHours}h`
+      : 'informe ao menos 1 destino';
+    return res.status(400).json({ ok: false, error: msgErr });
+  }
+
+  const hasAnyOccasionTpl =
+    occasionTemplates && Object.values(occasionTemplates).some((v) => String(v || '').trim().length > 0);
   const hasAllCustomMessages = parsed.every((p) => typeof p.message === 'string' && p.message.trim());
-  if (!message && !hasAllCustomMessages) {
+  if (!message && !hasAnyOccasionTpl && !hasAllCustomMessages) {
     return res.status(400).json({ ok: false, error: 'message e obrigatorio' });
   }
 
@@ -804,6 +1110,7 @@ app.post('/v1/campaign/start', auth, async (req, res) => {
   campaign.sent = 0;
   campaign.failed = 0;
   campaign.message = message;
+  campaign.occasionTemplates = occasionTemplates;
   campaign.intervalSec = intervalSec;
   campaign.intervalMaxSec = intervalMaxSec;
   campaign.ai = aiOpts;
@@ -815,7 +1122,7 @@ app.post('/v1/campaign/start', auth, async (req, res) => {
   campaign.lastAt = '';
   campaign.lastError = '';
 
-  res.json(campaignStatus());
+  res.json({ ...campaignStatus(), skippedRecentTotal });
   tickCampaign().catch(() => {
     campaign.running = false;
   });

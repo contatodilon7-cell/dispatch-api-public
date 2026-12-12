@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=9" />
-  <link rel="stylesheet" href="/hybrid.css?v=1" />
+  <link rel="stylesheet" href="/hybrid.css?v=2" />
 </head>
 <body>
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -280,25 +280,114 @@
               <label for="phones">Lista de clientes (1 por linha)</label>
               <span class="field-meta" id="listCount">0 destinos</span>
             </div>
-            <textarea id="phones" class="mono" style="min-height:112px" placeholder="5511999999999;João;aniversário;cliente VIP&#10;5521988887777;Maria;renovação;vence dia 15"></textarea>
+            <textarea id="phones" class="mono" style="min-height:112px" placeholder="5511999999999;João;simulou;R$ 4.500&#10;5521988887777;Maria;pendente;R$ 2.800"></textarea>
             <div class="list-toolbar">
               <div class="list-toolbar-left">
+                <button id="btnToggleTracking" class="link-btn is-accent" type="button" aria-expanded="false" aria-controls="trackingPullBox" title="Puxar leads direto do painel de tracking">
+                  <span id="trkDot" class="trk-dot" aria-hidden="true"></span>Puxar do Tracking
+                </button>
                 <label class="link-btn file-link-btn" title="Importar lista .csv ou .txt">
                   <input id="csvFileUpload" type="file" accept=".csv,.txt,text/csv,text/plain" />
                   Importar .CSV/.TXT
                 </label>
-                <button id="btnLoadSample" class="link-btn" type="button" title="Preencher modelo de exemplo">Exemplo</button>
+                <button id="btnLoadSample" class="link-btn" type="button" title="Preencher modelo multi-ocasião">Exemplo</button>
               </div>
               <button id="btnDedup" class="link-btn" type="button">Remover duplicados</button>
             </div>
-            <p class="helper">Aceita só números ou colunas: <code class="inline-code">número;nome;ocasião;obs</code> (ou CSV com cabeçalho próprio).</p>
+            <p class="helper">Puxe do Tracking ou cole qualquer lista: <code class="inline-code">número;nome;ocasião;obs</code> (ou CSV com cabeçalho próprio).</p>
+
+            <div id="trackingPullBox" class="tracking-pull-box" style="display:none">
+              <div class="tracking-pull-head">
+                <div class="tracking-pull-title">
+                  <strong>Tracking · Noctra</strong>
+                  <span id="trkStatusPill" class="ai-pill warn">não conectado</span>
+                </div>
+                <div class="tracking-pull-actions">
+                  <button id="btnToggleTrkCfg" class="link-btn" type="button" aria-expanded="false" aria-controls="trkCfgPanel">Configurar</button>
+                  <button id="btnCloseTracking" class="link-btn" type="button" title="Fechar">✕</button>
+                </div>
+              </div>
+
+              <div id="trkPullBody" class="tracking-pull-body">
+                <div class="grid-3">
+                  <div class="field" style="margin-bottom:8px">
+                    <label for="trkOffer">Oferta</label>
+                    <select id="trkOffer">
+                      <option value="">Todas as ofertas</option>
+                    </select>
+                  </div>
+                  <div class="field" style="margin-bottom:8px">
+                    <label for="trkOccasion">Ocasião</label>
+                    <select id="trkOccasion">
+                      <option value="all_unpaid" selected>Todos não pagos</option>
+                      <option value="simulou">Só simulou</option>
+                      <option value="pendente">Só pendente</option>
+                      <option value="expirou">Só expirou / falhou</option>
+                      <option value="pos_venda">Já pagou (pós-venda)</option>
+                    </select>
+                  </div>
+                  <div class="field" style="margin-bottom:8px">
+                    <label for="trkDays">Período</label>
+                    <select id="trkDays">
+                      <option value="1">Últimas 24h</option>
+                      <option value="7" selected>Últimos 7 dias</option>
+                      <option value="30">Últimos 30 dias</option>
+                      <option value="90">Últimos 90 dias</option>
+                      <option value="0">Todo histórico</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="trk-controls-row">
+                  <button id="btnPullTracking" class="btn btn-primary btn-sm" type="button">Puxar leads agora</button>
+                  <label class="trk-check">
+                    <input id="trkExcludePaid" type="checkbox" checked />
+                    <span>Excluir pagos</span>
+                  </label>
+                  <select id="trkEnv" class="trk-env-select" aria-label="Ambiente do tracking">
+                    <option value="LIVE" selected>LIVE</option>
+                    <option value="TEST">TEST</option>
+                    <option value="ALL">Todos</option>
+                  </select>
+                </div>
+                <div id="trkPullStatus" class="inline-status" style="margin-top:7px"></div>
+              </div>
+
+              <div id="trkCfgPanel" class="ai-config-panel" style="display:none">
+                <div class="ai-config-head">
+                  <span>Conexão com Tracking (salva na VPS)</span>
+                  <span id="trkCfgSource" class="field-meta">não configurado</span>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="trkBaseUrl">URL do painel de tracking</label>
+                  <input id="trkBaseUrl" class="mono" type="url" placeholder="https://noctra.yubabahub.online" value="https://noctra.yubabahub.online" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <div class="field-row">
+                    <label for="trkToken">Token de sincronização (DISPATCH_SYNC_TOKEN)</label>
+                    <span id="trkTokenHint" class="field-meta">salvo só na VPS</span>
+                  </div>
+                  <input id="trkToken" class="mono" type="password" placeholder="Cole o token configurado no Noctra" autocomplete="off" />
+                </div>
+                <div class="btn-row" style="margin-top:8px">
+                  <button id="btnSaveTrkCfg" class="btn btn-primary btn-sm" type="button">Salvar na VPS</button>
+                  <button id="btnTestTrkCfg" class="btn btn-secondary btn-sm" type="button">Testar conexão</button>
+                  <button id="btnDelTrkCfg" class="btn btn-danger btn-sm" type="button" style="display:none">Remover</button>
+                </div>
+                <div id="trkCfgStatus" class="inline-status" style="margin-top:8px"></div>
+              </div>
+            </div>
           </div>
 
           <div class="field">
             <div class="field-row">
-              <label for="campMessage">Texto-base (variáveis + spintax)</label>
-              <span class="field-meta">Opcional se preencheu no Disparo</span>
+              <label id="campMsgLabel" for="campMessage">Texto-base (variáveis + spintax)</label>
+              <div class="occ-label-actions">
+                <button id="btnToggleOccLibrary" class="link-btn" type="button" title="Abrir modelos por ocasião">Modelos ▾</button>
+                <button id="btnSaveTemplates" class="link-btn is-accent" type="button" style="display:none" title="Salvar modelos de ocasião na VPS">Salvar modelos</button>
+              </div>
             </div>
+            <div id="occasionBar" class="occ-bar" style="display:none" role="tablist" aria-label="Modelos por ocasião"></div>
             <div id="varChipsBar" class="var-chips" aria-label="Inserir variável ou variação">
               <button class="var-chip" type="button" data-insert-var="{{primeiro_nome}}">+ primeiro_nome</button>
               <button class="var-chip" type="button" data-insert-var="{{nome}}">+ nome</button>
@@ -410,7 +499,20 @@
             </div>
           </div>
 
-          <p class="helper">Pausa aleatória entre mín. e máx. reduz padrão robótico (mínimo travado no servidor: 60s).</p>
+          <div class="cooldown-strip">
+            <label class="toggle-wrap" for="cooldownToggle">
+              <input id="cooldownToggle" type="checkbox" checked />
+              <span class="toggle-track" aria-hidden="true"><i></i></span>
+              <span class="toggle-label">Evitar reenvio recente</span>
+            </label>
+            <div class="cooldown-hours-wrap">
+              <span>últimas</span>
+              <input id="cooldownHours" class="mono cooldown-hours-input" type="number" min="1" max="720" value="24" aria-label="Horas de bloqueio anti-repetição" />
+              <span>h</span>
+            </div>
+          </div>
+
+          <p class="helper">Pausa aleatória entre mín. e máx. reduz padrão robótico (mínimo travado no servidor: 60s). Trava anti-repetição pula quem já recebeu OK no período.</p>
 
           <div class="btn-row">
             <button id="btnPreview" class="btn btn-secondary" type="button">Gerar prévia</button>
@@ -803,6 +905,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=10" defer></script>
+  <script src="/app.js?v=11" defer></script>
 </body>
 </html>

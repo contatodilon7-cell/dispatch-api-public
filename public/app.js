@@ -195,7 +195,47 @@
       { id: 'custom', label: 'Custom (OpenAI-compat)', defaultModel: 'gpt-4o-mini', models: [] },
     ],
   };
-  let previewState = { items: [], truncated: false, totalParsed: 0, stale: false };
+  let previewState = { items: [], truncated: false, totalParsed: 0, stale: false, recentSkippedCount: 0, cooldownHours: 24 };
+  const STANDARD_OCCASIONS = ['simulou', 'pendente', 'expirou', 'pos_venda'];
+  const OCC_ALIASES_C = {
+    simulacao: 'simulou',
+    simulou_sem_gerar: 'simulou',
+    abandonou: 'simulou',
+    checkout: 'simulou',
+    pagamento_pendente: 'pendente',
+    processando: 'pendente',
+    processando_pagamento: 'pendente',
+    aguardando: 'pendente',
+    pending: 'pendente',
+    pagamento_expirado: 'expirou',
+    pagamento_falhou: 'expirou',
+    deixou_de_pagar: 'expirou',
+    falhou: 'expirou',
+    expired: 'expirou',
+    failed: 'expirou',
+    pago: 'pos_venda',
+    aprovado: 'pos_venda',
+    paid: 'pos_venda',
+    cliente: 'pos_venda',
+  };
+  const DEFAULT_OCC_TEMPLATES = {
+    default: '{Oi|Olá|Salve} {{primeiro_nome|tudo bem}}, {{saudacao}}! Passando rapidinho sobre {{ocasiao|seu atendimento}}.',
+    simulou: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Vi que você fez uma simulação de {{valor_simulado|seu atendimento}} e parou antes de finalizar. Ficou alguma dúvida que eu possa te ajudar?',
+    pendente: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Notei que seu pagamento de {{valor_pedido|valor_simulado|seu pedido}} ainda consta como pendente. Precisa de ajuda ou quer que eu reenvie os dados?',
+    expirou: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Seu pagamento anterior de {{valor_pedido|valor_simulado|seu pedido}} expirou antes de concluir. Se quiser finalizar, consigo gerar um novo agora pra você.',
+    pos_venda: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Passando pra confirmar que está tudo certo com seu pedido. Qualquer dúvida, pode chamar aqui.',
+  };
+  let occTemplates = { ...DEFAULT_OCC_TEMPLATES };
+  let activeOccKey = 'default';
+  let showAllOccLibrary = false;
+  let lastDetectedOccs = [];
+  let trackingState = {
+    configured: false,
+    source: 'none',
+    baseUrl: 'https://noctra.yubabahub.online',
+    tokenHint: '',
+    offers: [],
+  };
 
   const $ = (id) => document.getElementById(id);
   const tokenInput = $('token');
@@ -775,8 +815,11 @@
   function cleanJid(jid) { return String(jid || '').split(':')[0].split('@')[0]; }
 
   function normalizePhoneClient(raw) {
-    const d = String(raw || '').replace(/\D/g, '');
+    const s = String(raw || '').trim();
+    const hasPlus = s.startsWith('+');
+    const d = s.replace(/\D/g, '');
     if (!d) return '';
+    if (hasPlus || d.length >= 12) return d;
     if (d.length <= 11) return '55' + d;
     return d;
   }
@@ -873,7 +916,14 @@
 
   const BUILTIN_VAR_CHIPS = new Set(['primeiro_nome', 'nome', 'ocasiao', 'obs', 'saudacao', 'phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel']);
   const PHONE_HEADERS_C = new Set(['phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel', 'chat_id']);
-  const KNOWN_COL_HEADERS_C = new Set(['nome', 'name', 'cliente', 'nome_completo', 'ocasiao', 'assunto', 'motivo', 'obs', 'observacao', 'detalhes']);
+  const OCC_HEADERS_C = new Set(['ocasiao', 'assunto', 'motivo', 'campanha', 'tema', 'evento', 'produto', 'servico', 'contexto', 'occasion', 'tipo']);
+  const KNOWN_COL_HEADERS_C = new Set(['nome', 'name', 'cliente', 'nome_completo', 'ocasiao', 'assunto', 'motivo', 'obs', 'observacao', 'detalhes', 'email', 'valor_simulado', 'valor_pedido', 'status_pagamento', 'onde_parou']);
+
+  function canonicalOccClient(raw) {
+    const k = normKeyClient(raw);
+    if (!k) return '';
+    return OCC_ALIASES_C[k] || k;
+  }
 
   function normKeyClient(s) {
     return String(s || '')
@@ -926,7 +976,7 @@
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith('#'));
 
-    if (!lines.length) return { count: 0, hasVars: false, customCols: [], hasHeader: false, headerLine: '' };
+    if (!lines.length) return { count: 0, hasVars: false, customCols: [], hasHeader: false, headerLine: '', occasions: [] };
 
     let hasHeader = false;
     let headers = [];
@@ -942,6 +992,9 @@
       }
     }
 
+    const occIdx = hasHeader ? headers.findIndex((h) => OCC_HEADERS_C.has(h)) : 2;
+    const occMap = new Map();
+
     let count = 0;
     let hasVars = hasHeader;
     for (let i = startIdx; i < lines.length; i++) {
@@ -956,19 +1009,427 @@
         } else {
           count += 1;
           if (cells.length > 1 && cells.slice(1).some(Boolean)) hasVars = true;
+          if (occIdx >= 0 && cells[occIdx]) {
+            const rawOcc = cells[occIdx].trim();
+            const key = canonicalOccClient(rawOcc);
+            if (key) {
+              const prev = occMap.get(key);
+              if (prev) prev.count += 1;
+              else occMap.set(key, { key, label: key, count: 1 });
+            }
+          }
         }
       }
     }
 
     const customCols = headers.filter((h) => h && !BUILTIN_VAR_CHIPS.has(h));
-    return { count, hasVars, customCols, hasHeader, headerLine: hasHeader ? lines[0] : '' };
+    const occasions = [...occMap.values()].sort((a, b) => b.count - a.count);
+    return { count, hasVars, customCols, hasHeader, headerLine: hasHeader ? lines[0] : '', occasions };
   }
+
+  function getCooldownHours() {
+    if (!$('cooldownToggle')?.checked) return 0;
+    const n = Number($('cooldownHours')?.value || 24);
+    if (!Number.isFinite(n) || n < 1) return 24;
+    return Math.min(720, Math.round(n));
+  }
+
+  function fmtAgoMin(min) {
+    const m = Number(min || 0);
+    if (m < 60) return `${Math.max(1, m)}min`;
+    const h = Math.round(m / 60);
+    if (h < 48) return `${h}h`;
+    return `${Math.round(h / 24)}d`;
+  }
+
+  function syncActiveOccasionText() {
+    const ta = $('campMessage');
+    if (!ta) return;
+    occTemplates[activeOccKey] = ta.value;
+  }
+
+  function collectOccasionTemplates() {
+    syncActiveOccasionText();
+    const out = {};
+    for (const [k, v] of Object.entries(occTemplates)) {
+      const clean = String(v || '').trim();
+      if (clean) out[k] = clean;
+    }
+    return out;
+  }
+
+  function getDefaultMessage() {
+    syncActiveOccasionText();
+    const def = String(occTemplates.default || '').trim();
+    if (def) return def;
+    const cur = String($('campMessage')?.value || '').trim();
+    if (cur) return cur;
+    return String($('message')?.value || '').trim();
+  }
+
+  function selectOccasionTab(key, { focus = false } = {}) {
+    syncActiveOccasionText();
+    activeOccKey = key || 'default';
+    const ta = $('campMessage');
+    if (ta) {
+      ta.value = occTemplates[activeOccKey] || '';
+      if (focus) ta.focus();
+    }
+    renderOccasionBar();
+  }
+
+  function renderOccasionBar() {
+    const bar = $('occasionBar');
+    const saveBtn = $('btnSaveTemplates');
+    const libBtn = $('btnToggleOccLibrary');
+    const labelEl = $('campMsgLabel');
+    if (!bar) return;
+
+    const detectedMap = new Map(lastDetectedOccs.map((o) => [o.key, o.count]));
+    const shouldShow = lastDetectedOccs.length > 0 || showAllOccLibrary || activeOccKey !== 'default';
+    bar.style.display = shouldShow ? '' : 'none';
+    if (saveBtn) saveBtn.style.display = shouldShow ? '' : 'none';
+    if (libBtn) libBtn.textContent = showAllOccLibrary ? 'Modelos ▴' : 'Modelos ▾';
+
+    if (labelEl) {
+      if (activeOccKey === 'default') {
+        labelEl.textContent = lastDetectedOccs.length
+          ? 'Texto padrão (ocasiões sem modelo)'
+          : 'Texto-base (variáveis + spintax)';
+      } else {
+        const cnt = detectedMap.get(activeOccKey);
+        labelEl.textContent = `Modelo · ${activeOccKey}${cnt ? ` (${cnt})` : ''}`;
+      }
+    }
+
+    if (!shouldShow) return;
+
+    const keys = ['default'];
+    lastDetectedOccs.forEach((o) => {
+      if (!keys.includes(o.key)) keys.push(o.key);
+    });
+    if (showAllOccLibrary) {
+      STANDARD_OCCASIONS.forEach((k) => {
+        if (!keys.includes(k)) keys.push(k);
+      });
+      Object.keys(occTemplates).forEach((k) => {
+        if (k && k !== 'default' && !keys.includes(k)) keys.push(k);
+      });
+    } else if (activeOccKey !== 'default' && !keys.includes(activeOccKey)) {
+      keys.push(activeOccKey);
+    }
+
+    bar.innerHTML = keys.map((k) => {
+      const cnt = detectedMap.get(k) || 0;
+      const hasTpl = Boolean(String(occTemplates[k] || '').trim());
+      const label = k === 'default' ? 'Padrão' : k;
+      const cls = ['occ-chip', hasTpl ? 'has-tpl' : '', `is-${k}`].filter(Boolean).join(' ');
+      return `<button class="${cls}" type="button" role="tab" data-occ-tab="${escapeHtml(k)}" aria-selected="${String(k === activeOccKey)}">
+        <span class="occ-dot" aria-hidden="true"></span>
+        <span>${escapeHtml(label)}</span>
+        ${cnt ? `<span class="occ-cnt">${cnt}</span>` : ''}
+      </button>`;
+    }).join('');
+  }
+
+  $('occasionBar')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-occ-tab]');
+    if (!btn) return;
+    selectOccasionTab(btn.dataset.occTab, { focus: true });
+  });
+
+  $('btnToggleOccLibrary')?.addEventListener('click', () => {
+    showAllOccLibrary = !showAllOccLibrary;
+    renderOccasionBar();
+  });
+
+  async function loadTemplates() {
+    if (!getKey()) return;
+    try {
+      const r = await fetch('/v1/templates', { headers: tokenHeaders() });
+      const data = await r.json();
+      if (!r.ok || !data.ok || !data.templates) return;
+      const currentTyped = $('campMessage')?.value || '';
+      occTemplates = { ...DEFAULT_OCC_TEMPLATES, ...data.templates };
+      if (!currentTyped.trim() && occTemplates[activeOccKey]) {
+        $('campMessage').value = occTemplates[activeOccKey];
+      }
+      renderOccasionBar();
+    } catch {}
+  }
+
+  $('btnSaveTemplates')?.addEventListener('click', async () => {
+    if (!getKey()) {
+      keyGate.classList.add('open');
+      quickToken.focus();
+      showToast('Informe a API Key primeiro.', 'err');
+      return;
+    }
+    const btn = $('btnSaveTemplates');
+    const prevTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+    try {
+      const r = await fetch('/v1/templates', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({ templates: collectOccasionTemplates() }),
+      });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        occTemplates = { ...DEFAULT_OCC_TEMPLATES, ...(data.templates || {}) };
+        renderOccasionBar();
+        showToast('Modelos por ocasião salvos na VPS.', 'ok');
+      } else {
+        showToast(data.error || 'Falha ao salvar modelos.', 'err');
+      }
+    } catch {
+      showToast('Erro de rede ao salvar modelos.', 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevTxt;
+    }
+  });
+
+  function renderTrackingStatusUI() {
+    const dot = $('trkDot');
+    const pill = $('trkStatusPill');
+    const srcEl = $('trkCfgSource');
+    const hintEl = $('trkTokenHint');
+    const delBtn = $('btnDelTrkCfg');
+    if (dot) dot.className = 'trk-dot' + (trackingState.configured ? ' ok' : '');
+    if (pill) {
+      pill.className = 'ai-pill ' + (trackingState.configured ? 'ok' : 'warn');
+      pill.textContent = trackingState.configured ? 'conectado' : 'não conectado';
+    }
+    if (srcEl) {
+      srcEl.textContent =
+        trackingState.source === 'panel' ? 'salvo na VPS' :
+        trackingState.source === 'env' ? 'env Coolify' : 'não configurado';
+    }
+    if (hintEl) {
+      hintEl.textContent = trackingState.tokenHint ? `ativo: ${trackingState.tokenHint}` : 'salvo só na VPS';
+    }
+    if (delBtn) delBtn.style.display = trackingState.source === 'panel' ? '' : 'none';
+    if ($('trkBaseUrl') && trackingState.baseUrl && !$('trkBaseUrl').matches(':focus')) {
+      $('trkBaseUrl').value = trackingState.baseUrl;
+    }
+  }
+
+  function populateTrackingOffers(offers) {
+    const sel = $('trkOffer');
+    if (!sel) return;
+    const prev = sel.value;
+    trackingState.offers = Array.isArray(offers) ? offers : [];
+    sel.innerHTML = '<option value="">Todas as ofertas</option>' + trackingState.offers.map((o) =>
+      `<option value="${escapeHtml(o.id)}">${escapeHtml(o.name)} (${escapeHtml(o.environment || 'LIVE')})</option>`
+    ).join('');
+    if (prev && trackingState.offers.some((o) => o.id === prev)) sel.value = prev;
+  }
+
+  async function loadTrackingOffers() {
+    if (!getKey() || !trackingState.configured) return;
+    try {
+      const r = await fetch('/v1/tracking/offers', { headers: tokenHeaders() });
+      const data = await r.json();
+      if (r.ok && data.ok) populateTrackingOffers(data.offers || []);
+    } catch {}
+  }
+
+  async function loadTrackingConfig() {
+    if (!getKey()) return;
+    try {
+      const r = await fetch('/v1/tracking/config', { headers: tokenHeaders() });
+      const data = await r.json();
+      if (!r.ok || !data.ok) return;
+      trackingState = { ...trackingState, ...data };
+      renderTrackingStatusUI();
+      if (trackingState.configured) loadTrackingOffers();
+    } catch {}
+  }
+
+  $('btnToggleTracking')?.addEventListener('click', async () => {
+    const box = $('trackingPullBox');
+    const open = box.style.display === 'none';
+    box.style.display = open ? '' : 'none';
+    $('btnToggleTracking').setAttribute('aria-expanded', String(open));
+    if (open) {
+      await loadTrackingConfig();
+      if (!trackingState.configured) {
+        $('trkCfgPanel').style.display = '';
+        $('btnToggleTrkCfg').setAttribute('aria-expanded', 'true');
+      }
+    }
+  });
+
+  $('btnCloseTracking')?.addEventListener('click', () => {
+    $('trackingPullBox').style.display = 'none';
+    $('btnToggleTracking')?.setAttribute('aria-expanded', 'false');
+  });
+
+  $('btnToggleTrkCfg')?.addEventListener('click', () => {
+    const panel = $('trkCfgPanel');
+    const open = panel.style.display === 'none';
+    panel.style.display = open ? '' : 'none';
+    $('btnToggleTrkCfg').setAttribute('aria-expanded', String(open));
+  });
+
+  $('trkOccasion')?.addEventListener('change', () => {
+    const val = $('trkOccasion').value;
+    if ($('trkExcludePaid')) $('trkExcludePaid').checked = val !== 'pos_venda';
+  });
+
+  $('btnSaveTrkCfg')?.addEventListener('click', async () => {
+    if (!getKey()) {
+      keyGate.classList.add('open');
+      quickToken.focus();
+      showToast('Informe a API Key primeiro.', 'err');
+      return;
+    }
+    const btn = $('btnSaveTrkCfg');
+    btn.disabled = true;
+    setStatus($('trkCfgStatus'), 'Salvando conexão na VPS...', '');
+    try {
+      const r = await fetch('/v1/tracking/config', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({
+          baseUrl: $('trkBaseUrl').value.trim(),
+          token: $('trkToken').value.trim(),
+        }),
+      });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        trackingState = { ...trackingState, ...data };
+        $('trkToken').value = '';
+        renderTrackingStatusUI();
+        setStatus($('trkCfgStatus'), 'Conexão salva na VPS.', 'ok');
+        showToast('Tracking conectado na VPS.', 'ok');
+        await loadTrackingOffers();
+      } else {
+        setStatus($('trkCfgStatus'), data.error || 'Falha ao salvar.', 'err');
+      }
+    } catch {
+      setStatus($('trkCfgStatus'), 'Erro de rede ao salvar.', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btnTestTrkCfg')?.addEventListener('click', async () => {
+    if (!getKey()) {
+      keyGate.classList.add('open');
+      quickToken.focus();
+      return;
+    }
+    const btn = $('btnTestTrkCfg');
+    btn.disabled = true;
+    setStatus($('trkCfgStatus'), 'Testando conexão com Tracking...', 'warn');
+    try {
+      const r = await fetch('/v1/tracking/offers', { headers: tokenHeaders() });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        populateTrackingOffers(data.offers || []);
+        setStatus($('trkCfgStatus'), `Conectado — ${(data.offers || []).length} oferta(s) encontradas.`, 'ok');
+      } else {
+        setStatus($('trkCfgStatus'), data.error || 'Falha ao conectar.', 'err');
+      }
+    } catch {
+      setStatus($('trkCfgStatus'), 'Sem resposta do servidor.', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btnDelTrkCfg')?.addEventListener('click', async () => {
+    if (!getKey()) return;
+    try {
+      const r = await fetch('/v1/tracking/config', { method: 'DELETE', headers: tokenHeaders() });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        trackingState = { ...trackingState, ...data };
+        renderTrackingStatusUI();
+        setStatus($('trkCfgStatus'), 'Configuração removida.', '');
+      }
+    } catch {
+      setStatus($('trkCfgStatus'), 'Erro ao remover.', 'err');
+    }
+  });
+
+  $('btnPullTracking')?.addEventListener('click', async () => {
+    if (!getKey()) {
+      keyGate.classList.add('open');
+      quickToken.focus();
+      showToast('Informe a API Key primeiro.', 'err');
+      return;
+    }
+    const btn = $('btnPullTracking');
+    btn.disabled = true;
+    btn.textContent = 'Puxando...';
+    setStatus($('trkPullStatus'), 'Consultando leads no Tracking...', 'warn');
+    try {
+      const r = await fetch('/v1/tracking/pull', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({
+          projectId: $('trkOffer')?.value || '',
+          occasion: $('trkOccasion')?.value || 'all_unpaid',
+          days: Number($('trkDays')?.value ?? 7),
+          environment: $('trkEnv')?.value || 'LIVE',
+          excludePaid: !!$('trkExcludePaid')?.checked,
+          cooldownHours: getCooldownHours(),
+        }),
+      });
+      const data = await r.json();
+      if (!r.ok || !data.ok) {
+        setStatus($('trkPullStatus'), data.error || 'Falha ao puxar do Tracking.', 'err');
+        if (r.status === 400) {
+          $('trkCfgPanel').style.display = '';
+          $('btnToggleTrkCfg').setAttribute('aria-expanded', 'true');
+        }
+        return;
+      }
+      if (Array.isArray(data.offers)) populateTrackingOffers(data.offers);
+      const sum = data.summary || {};
+      const by = sum.byOccasion || {};
+      const breakdown = Object.entries(by)
+        .filter(([, n]) => n > 0)
+        .map(([k, n]) => `${k}: ${n}`)
+        .join(' · ');
+
+      if (!data.leads || !data.leads.length) {
+        const extra = sum.excludedPaid ? ` (${sum.excludedPaid} pagos ignorados)` : '';
+        setStatus($('trkPullStatus'), `Nenhum lead encontrado com esses filtros${extra}.`, 'warn');
+        showToast('Nenhum lead encontrado nesse filtro.');
+        return;
+      }
+
+      $('phones').value = data.csvText || '';
+      clearPreviewUI();
+      updateQueuePreview();
+      if (lastDetectedOccs.length && activeOccKey === 'default') {
+        selectOccasionTab(lastDetectedOccs[0].key);
+      }
+
+      const bits = [`${data.leads.length} lead(s) carregado(s)`];
+      if (breakdown) bits.push(breakdown);
+      if (sum.excludedPaid) bits.push(`${sum.excludedPaid} pago(s) excluído(s)`);
+      if (sum.recentSentCount) bits.push(`${sum.recentSentCount} já enviado(s) recentemente`);
+      setStatus($('trkPullStatus'), bits.join(' · '), 'ok');
+      showToast(`${data.leads.length} lead(s) puxados do Tracking.`, 'ok');
+    } catch {
+      setStatus($('trkPullStatus'), 'Erro de conexão ao puxar leads.', 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Puxar leads agora';
+    }
+  });
 
   function renderCustomVarChips(customCols) {
     const bar = $('varChipsBar');
     if (!bar) return;
     bar.querySelectorAll('.var-chip.is-custom').forEach((el) => el.remove());
-    customCols.slice(0, 8).forEach((col) => {
+    customCols.slice(0, 10).forEach((col) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'var-chip is-custom';
@@ -989,7 +1450,8 @@
     const btn = $('btnStart');
     if (!btn) return;
     if (previewState.items.length && !previewState.truncated && !previewState.stale) {
-      btn.textContent = `Iniciar fila (${previewState.items.length} prontos)`;
+      const readyCount = previewState.items.filter((i) => !i.skippedRecent).length;
+      btn.textContent = `Iniciar fila (${readyCount} prontos)`;
     } else {
       btn.textContent = 'Iniciar fila';
     }
@@ -997,11 +1459,20 @@
 
   function updateQueuePreview() {
     const info = analyzeRecipientInput($('phones').value);
+    lastDetectedOccs = info.occasions || [];
     renderCustomVarChips(info.customCols);
+    renderOccasionBar();
+    const occTxt = lastDetectedOccs.length > 1
+      ? ` · ${lastDetectedOccs.length} ocasiões`
+      : lastDetectedOccs.length === 1
+        ? ` · ${lastDetectedOccs[0].key}`
+        : info.hasVars
+          ? ' · c/ variáveis'
+          : '';
     $('listCount').textContent =
       info.count +
       (info.count === 1 ? ' cliente' : ' clientes') +
-      (info.hasVars ? ' · c/ variáveis' : '');
+      occTxt;
 
     const unit = $('unit').value;
     const minFloor = unit === 'minutes' ? 1 : 60;
@@ -1027,7 +1498,16 @@
     }
   }
   $('phones').addEventListener('input', () => { updateQueuePreview(); markPreviewStaleIfNeeded(); });
-  $('campMessage').addEventListener('input', markPreviewStaleIfNeeded);
+  $('campMessage').addEventListener('input', () => {
+    syncActiveOccasionText();
+    renderOccasionBar();
+    markPreviewStaleIfNeeded();
+  });
+  $('cooldownToggle')?.addEventListener('change', () => {
+    if ($('cooldownHours')) $('cooldownHours').disabled = !$('cooldownToggle').checked;
+    markPreviewStaleIfNeeded();
+  });
+  $('cooldownHours')?.addEventListener('input', markPreviewStaleIfNeeded);
   $('interval').addEventListener('input', updateQueuePreview);
   $('intervalMax').addEventListener('input', updateQueuePreview);
   $('unit').addEventListener('change', () => {
@@ -1081,17 +1561,15 @@
 
   $('btnLoadSample')?.addEventListener('click', () => {
     $('phones').value = [
-      'numero;nome;ocasiao;obs',
-      '5511999999999;João Silva;renovação;plano vence dia 15',
-      '5521988887777;Maria Souza;aniversário;cliente VIP com 10% off',
-      '5531977776666;Carlos Lima;retorno;pediu orçamento ontem',
+      'numero;nome;ocasiao;valor_simulado;valor_pedido;onde_parou',
+      '5511999991111;João Silva;simulou;R$ 4.500,00;;checkout',
+      '5521988882222;Maria Souza;pendente;R$ 2.800,00;R$ 290,00;pagamento_pendente',
+      '5531977773333;Carlos Lima;expirou;R$ 6.200,00;R$ 420,00;pagamento_expirado',
     ].join('\n');
-    if (!$('campMessage').value.trim()) {
-      $('campMessage').value = '{Oi|Olá|Salve} {{primeiro_nome}}, {{saudacao}}! Passando rapidinho sobre {{ocasiao}} ({{obs}}). Posso te passar os detalhes?';
-    }
     updateQueuePreview();
+    selectOccasionTab('simulou');
     clearPreviewUI();
-    showToast('Modelo preenchido. Clique em "Gerar prévia" para ver o resultado.', 'ok');
+    showToast('Lista multi-ocasião preenchida. Clique em "Gerar prévia" para conferir cada caso.', 'ok');
   });
 
   $('btnDedup').addEventListener('click', () => {
@@ -1317,7 +1795,7 @@
   });
 
   function clearPreviewUI() {
-    previewState = { items: [], truncated: false, totalParsed: 0, stale: false };
+    previewState = { items: [], truncated: false, totalParsed: 0, stale: false, recentSkippedCount: 0, cooldownHours: getCooldownHours() };
     const panel = $('previewPanel');
     if (panel) panel.style.display = 'none';
     if ($('previewList')) $('previewList').innerHTML = '';
@@ -1330,24 +1808,32 @@
       clearPreviewUI();
       return;
     }
-    const aiCnt = items.filter((i) => i.source === 'ai').length;
-    const editCnt = items.filter((i) => i.source === 'edited').length;
-    const fbCnt = items.filter((i) => i.source === 'fallback').length;
-    $('previewTitle').textContent = `Prévia (${items.length})`;
+    const activeItems = items.filter((i) => !i.skippedRecent);
+    const skippedCnt = items.length - activeItems.length;
+    const aiCnt = activeItems.filter((i) => i.source === 'ai').length;
+    const editCnt = activeItems.filter((i) => i.source === 'edited').length;
+    const fbCnt = activeItems.filter((i) => i.source === 'fallback').length;
+    $('previewTitle').textContent = skippedCnt
+      ? `Prévia (${activeItems.length} prontos · ${skippedCnt} pulado(s))`
+      : `Prévia (${items.length})`;
     const bits = [];
     if (aiCnt) bits.push(`${aiCnt} IA`);
     if (editCnt) bits.push(`${editCnt} editado(s)`);
     if (fbCnt) bits.push(`${fbCnt} fallback`);
-    if (!bits.length) bits.push('variáveis/spintax');
+    if (skippedCnt) bits.push(`${skippedCnt} já enviado(s)`);
+    if (!bits.length) bits.push('modelos por ocasião');
     $('previewMeta').textContent = bits.join(' · ');
 
     const notice = $('previewNotice');
     if (previewState.stale) {
       notice.style.display = '';
-      notice.textContent = 'Lista ou texto mudou — clique em "Re-sortear" para atualizar a prévia antes de iniciar.';
+      notice.textContent = 'Lista, modelos ou filtros mudaram — clique em "Re-sortear" para atualizar a prévia antes de iniciar.';
     } else if (previewState.truncated) {
       notice.style.display = '';
       notice.textContent = `Exibindo amostra dos primeiros ${items.length} de ${previewState.totalParsed} clientes. Ao iniciar, toda a lista será personalizada na fila.`;
+    } else if (skippedCnt > 0) {
+      notice.style.display = '';
+      notice.textContent = `${skippedCnt} cliente(s) já receberam envio OK nas últimas ${previewState.cooldownHours || 24}h e serão pulados (clique em "Incluir" se quiser reenviar).`;
     } else {
       notice.style.display = 'none';
       notice.textContent = '';
@@ -1366,25 +1852,36 @@
     updatePreviewHeaderUI();
 
     const srcLabels = { ai: 'IA', spintax: 'SPINTAX', template: 'VARS', edited: 'EDITADO', fallback: 'FALLBACK', base: 'BASE' };
-    list.innerHTML = previewState.items.map((it, idx) => `
-      <div class="preview-item" data-prev-idx="${idx}">
+    list.innerHTML = previewState.items.map((it, idx) => {
+      const occClass = it.matchedOccasion ? ` occ-${escapeHtml(it.matchedOccasion)}` : '';
+      const skipped = !!it.skippedRecent;
+      const recentBadge = it.recentSentAt
+        ? `<span class="src-tag recent">${skipped ? `enviado há ${fmtAgoMin(it.recentAgoMin)} · pulado` : `enviado há ${fmtAgoMin(it.recentAgoMin)}`}</span>`
+        : '';
+      const skipBtn = it.recentSentAt
+        ? `<button class="preview-mini-btn" type="button" data-prev-skip-toggle="${idx}" title="${skipped ? 'Incluir mesmo assim' : 'Pular este cliente'}">${skipped ? 'Incluir' : 'Pular'}</button>`
+        : '';
+      return `
+      <div class="preview-item${skipped ? ' is-skipped' : ''}" data-prev-idx="${idx}">
         <div class="preview-item-top">
           <div class="preview-who">
             <span class="preview-seq">#${idx + 1}</span>
             ${it.name ? `<span class="preview-name">${escapeHtml(it.name)}</span>` : ''}
             <span class="preview-phone">${escapeHtml(it.phone)}</span>
-            ${it.occasion ? `<span class="preview-occ">${escapeHtml(it.occasion)}</span>` : ''}
+            ${it.occasion ? `<span class="preview-occ${occClass}">${escapeHtml(it.occasion)}</span>` : ''}
           </div>
           <div class="preview-item-controls">
+            ${recentBadge}
             <span class="src-tag ${escapeHtml(it.source || 'base')}">${srcLabels[it.source] || 'BASE'}</span>
+            ${skipBtn}
             <button class="preview-mini-btn" type="button" data-prev-reroll="${idx}" title="Gerar nova variação para este cliente">↻</button>
             <button class="preview-mini-btn is-del" type="button" data-prev-del="${idx}" title="Remover da prévia">✕</button>
           </div>
         </div>
         <textarea class="preview-edit" data-prev-edit="${idx}" rows="2">${escapeHtml(it.message || '')}</textarea>
         ${it.aiError ? `<div class="preview-item-err">Aviso: ${escapeHtml(it.aiError)}</div>` : ''}
-      </div>
-    `).join('');
+      </div>`;
+    }).join('');
 
     list.querySelectorAll('[data-prev-edit]').forEach((ta) => {
       ta.addEventListener('input', () => {
@@ -1393,9 +1890,18 @@
         previewState.items[i].message = ta.value;
         previewState.items[i].source = 'edited';
         const card = ta.closest('.preview-item');
-        const badge = card?.querySelector('.src-tag');
+        const badge = card?.querySelector('.src-tag:not(.recent)');
         if (badge) { badge.className = 'src-tag edited'; badge.textContent = 'EDITADO'; }
         updatePreviewHeaderUI();
+      });
+    });
+
+    list.querySelectorAll('[data-prev-skip-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.dataset.prevSkipToggle);
+        if (!previewState.items[i]) return;
+        previewState.items[i].skippedRecent = !previewState.items[i].skippedRecent;
+        renderPreviewList();
       });
     });
 
@@ -1412,19 +1918,36 @@
         const i = Number(btn.dataset.prevReroll);
         const item = previewState.items[i];
         if (!item) return;
-        const message = $('campMessage').value.trim() || $('message').value.trim();
-        if (!message) { showToast('Preencha o texto-base para re-sortear.', 'err'); return; }
+        const message = getDefaultMessage();
+        const occasionTemplates = collectOccasionTemplates();
+        if (!message && !Object.keys(occasionTemplates).length) {
+          showToast('Preencha um texto-base para re-sortear.', 'err');
+          return;
+        }
         btn.disabled = true;
         btn.textContent = '…';
         try {
           const r = await fetch('/v1/campaign/preview', {
             method: 'POST',
             headers: tokenHeaders(),
-            body: JSON.stringify({ recipients: [item], message, ai: getAiOptions(), limit: 1 }),
+            body: JSON.stringify({
+              recipients: [{ ...item, message: undefined }],
+              message,
+              occasionTemplates,
+              cooldownHours: 0,
+              ai: getAiOptions(),
+              limit: 1,
+            }),
           });
           const data = await r.json();
           if (r.ok && data.ok && data.items?.[0]) {
-            previewState.items[i] = { ...data.items[0], seq: i + 1 };
+            previewState.items[i] = {
+              ...data.items[0],
+              seq: i + 1,
+              recentSentAt: item.recentSentAt || '',
+              recentAgoMin: item.recentAgoMin || 0,
+              skippedRecent: false,
+            };
             renderPreviewList();
           } else {
             showToast(data.error || 'Falha ao re-sortear.', 'err');
@@ -1447,8 +1970,10 @@
       return;
     }
     const phones = $('phones').value.trim();
-    const message = $('campMessage').value.trim() || $('message').value.trim();
-    if (!phones || !message) {
+    const message = getDefaultMessage();
+    const occasionTemplates = collectOccasionTemplates();
+    const cooldownHours = getCooldownHours();
+    if (!phones || (!message && !Object.keys(occasionTemplates).length)) {
       setStatus(campStatus, 'Informe a lista de clientes e o texto-base para gerar prévia.', 'err');
       return;
     }
@@ -1462,7 +1987,7 @@
       const r = await fetch('/v1/campaign/preview', {
         method: 'POST',
         headers: tokenHeaders(),
-        body: JSON.stringify({ phones, message, ai: aiOpts }),
+        body: JSON.stringify({ phones, message, occasionTemplates, cooldownHours, ai: aiOpts }),
       });
       const data = await r.json();
       if (!r.ok || !data.ok) {
@@ -1474,14 +1999,19 @@
         truncated: !!data.truncated,
         totalParsed: Number(data.totalParsed || 0),
         stale: false,
+        recentSkippedCount: Number(data.recentSkippedCount || 0),
+        cooldownHours,
       };
       renderPreviewList();
+      const readyN = previewState.items.filter((i) => !i.skippedRecent).length;
       if (aiOpts.enabled && !data.aiConfigured) {
         showToast('Prévia gerada sem IA (configure a chave para ativar reescrita).', '');
       } else if (data.aiFallbacks > 0) {
         showToast(`Prévia gerada (${data.aiUsed} IA · ${data.aiFallbacks} fallback).`, '');
+      } else if (previewState.recentSkippedCount > 0) {
+        showToast(`Prévia pronta: ${readyN} prontos · ${previewState.recentSkippedCount} pulado(s) pela trava ${cooldownHours}h.`, 'ok');
       } else {
-        showToast(`Prévia pronta para ${previewState.items.length} cliente(s).`, 'ok');
+        showToast(`Prévia pronta para ${readyN} cliente(s).`, 'ok');
       }
     } catch {
       setStatus(campStatus, 'Erro de conexão ao gerar prévia.', 'err');
@@ -1514,6 +2044,12 @@
         if (data.ai.model) aiState.model = data.ai.model;
         if (data.ai.source) aiState.source = data.ai.source;
         renderAiStatusUI();
+      }
+      if (data.tracking) {
+        trackingState.configured = !!data.tracking.configured;
+        if (data.tracking.baseUrl) trackingState.baseUrl = data.tracking.baseUrl;
+        if (data.tracking.source) trackingState.source = data.tracking.source;
+        renderTrackingStatusUI();
       }
 
       if (wa.ready) {
@@ -1912,6 +2448,8 @@
     await refreshHealth();
     await refreshWa();
     await loadAiConfig();
+    await loadTemplates();
+    await loadTrackingConfig();
     await refreshCampaign();
     await loadLogs();
   }
@@ -1973,7 +2511,9 @@
       return;
     }
     const phones = $('phones').value.trim();
-    const message = $('campMessage').value.trim() || $('message').value.trim();
+    const message = getDefaultMessage();
+    const occasionTemplates = collectOccasionTemplates();
+    const cooldownHours = getCooldownHours();
     let interval = Number($('interval').value || 60);
     const unit = $('unit').value;
     if (unit === 'seconds' && interval < 60) interval = 60;
@@ -1984,14 +2524,19 @@
     }
 
     const usePreviewItems = previewState.items.length > 0 && !previewState.truncated && !previewState.stale;
-    if (!usePreviewItems && (!phones || !message)) {
+    const activePreviewItems = usePreviewItems ? previewState.items.filter((i) => !i.skippedRecent) : [];
+    if (usePreviewItems && !activePreviewItems.length) {
+      setStatus(campStatus, 'Todos os clientes da prévia estão pulados. Clique em "Incluir" em ao menos 1 ou desative a trava.', 'err');
+      return;
+    }
+    if (!usePreviewItems && (!phones || (!message && !Object.keys(occasionTemplates).length))) {
       setStatus(campStatus, 'Informe a lista de clientes e a mensagem.', 'err');
       return;
     }
 
     const payload = usePreviewItems
-      ? { recipients: previewState.items, message, interval, intervalMax, unit, ai: getAiOptions() }
-      : { phones, message, interval, intervalMax, unit, ai: getAiOptions() };
+      ? { recipients: activePreviewItems, message, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions() }
+      : { phones, message, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions() };
 
     try {
       const r = await fetch('/v1/campaign/start', {
@@ -2006,7 +2551,13 @@
       }
       lastCampProcessed = -1;
       renderCampaign(data);
-      showToast(usePreviewItems ? `Fila iniciada com ${previewState.items.length} mensagens personalizadas.` : 'Fila iniciada.', 'ok');
+      const skipNote = data.skippedRecentTotal ? ` (${data.skippedRecentTotal} já enviado(s) pulado(s))` : '';
+      showToast(
+        usePreviewItems
+          ? `Fila iniciada com ${activePreviewItems.length} mensagens personalizadas.`
+          : `Fila iniciada${skipNote}.`,
+        'ok'
+      );
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       startCampaignPoll();
     } catch {

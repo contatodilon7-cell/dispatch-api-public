@@ -52,6 +52,228 @@ const CREATIVITY_TEMPS = {
   alta: 0.95,
 };
 
+export const DEFAULT_OCCASION_TEMPLATES = {
+  default: '{Oi|Olá|Salve} {{primeiro_nome|tudo bem}}, {{saudacao}}! Passando rapidinho sobre {{ocasiao|seu atendimento}}.',
+  simulou: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Vi que você fez uma simulação de {{valor_simulado|seu atendimento}} e parou antes de finalizar. Ficou alguma dúvida que eu possa te ajudar?',
+  pendente: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Notei que seu pagamento de {{valor_pedido|valor_simulado|seu pedido}} ainda consta como pendente. Precisa de ajuda ou quer que eu reenvie os dados?',
+  expirou: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Seu pagamento anterior de {{valor_pedido|valor_simulado|seu pedido}} expirou antes de concluir. Se quiser finalizar, consigo gerar um novo agora pra você.',
+  pos_venda: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Passando pra confirmar que está tudo certo com seu pedido. Qualquer dúvida, pode chamar aqui.',
+};
+
+const OCCASION_ALIASES = {
+  simulacao: 'simulou',
+  simulou_sem_gerar: 'simulou',
+  abandonou: 'simulou',
+  checkout: 'simulou',
+  pagamento_pendente: 'pendente',
+  processando: 'pendente',
+  processando_pagamento: 'pendente',
+  aguardando: 'pendente',
+  pending: 'pendente',
+  pagamento_expirado: 'expirou',
+  pagamento_falhou: 'expirou',
+  deixou_de_pagar: 'expirou',
+  falhou: 'expirou',
+  expired: 'expirou',
+  failed: 'expirou',
+  pago: 'pos_venda',
+  aprovado: 'pos_venda',
+  paid: 'pos_venda',
+  cliente: 'pos_venda',
+};
+
+export function canonicalOccasionKey(raw) {
+  const k = normalizeKey(raw);
+  if (!k) return '';
+  return OCCASION_ALIASES[k] || k;
+}
+
+export function resolveOccasionTemplate(recipient = {}, defaultMessage = '', occasionTemplates = null) {
+  const rawOcc = String(recipient.occasion || recipient.vars?.ocasiao || '').trim();
+  const exactKey = normalizeKey(rawOcc);
+  const aliasKey = canonicalOccasionKey(rawOcc);
+
+  if (occasionTemplates && typeof occasionTemplates === 'object') {
+    const map = {};
+    for (const [k, v] of Object.entries(occasionTemplates)) {
+      const nk = normalizeKey(k);
+      const text = String(v || '').trim();
+      if (nk && text) map[nk] = text;
+    }
+    if (exactKey && map[exactKey]) {
+      return { template: map[exactKey], matchedOccasion: exactKey, usedOccasionTemplate: true };
+    }
+    if (aliasKey && map[aliasKey]) {
+      return { template: map[aliasKey], matchedOccasion: aliasKey, usedOccasionTemplate: true };
+    }
+    if (!String(defaultMessage || '').trim() && map.default) {
+      return { template: map.default, matchedOccasion: 'default', usedOccasionTemplate: false };
+    }
+  }
+
+  return {
+    template: String(defaultMessage || '').trim(),
+    matchedOccasion: exactKey || aliasKey || 'default',
+    usedOccasionTemplate: false,
+  };
+}
+
+export function createTemplateStore(filePath) {
+  function readFileSafe() {
+    try {
+      if (!fs.existsSync(filePath)) return null;
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (!parsed || typeof parsed !== 'object') return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function get() {
+    const saved = readFileSafe();
+    const merged = { ...DEFAULT_OCCASION_TEMPLATES };
+    const customKeys = [];
+    if (saved?.templates && typeof saved.templates === 'object') {
+      for (const [k, v] of Object.entries(saved.templates)) {
+        const nk = normalizeKey(k);
+        if (!nk || typeof v !== 'string') continue;
+        const clean = v.trim();
+        if (clean) {
+          merged[nk] = clean;
+          if (!(nk in DEFAULT_OCCASION_TEMPLATES)) customKeys.push(nk);
+        }
+      }
+    }
+    return {
+      templates: merged,
+      defaults: { ...DEFAULT_OCCASION_TEMPLATES },
+      customKeys,
+      savedAt: saved?.updatedAt || '',
+    };
+  }
+
+  function save(incoming) {
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+      throw new Error('Modelos inválidos.');
+    }
+    const prev = readFileSafe()?.templates || {};
+    const next = { ...prev };
+    const entries = Object.entries(incoming).slice(0, 60);
+    for (const [k, v] of entries) {
+      const nk = normalizeKey(k);
+      if (!nk) continue;
+      const clean = String(v ?? '').trim().slice(0, 4000);
+      if (!clean) {
+        delete next[nk];
+      } else {
+        next[nk] = clean;
+      }
+    }
+    const payload = { templates: next, updatedAt: new Date().toISOString() };
+    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), 'utf8');
+    return get();
+  }
+
+  return { get, save };
+}
+
+export function createTrackingConfigStore(filePath) {
+  function readPanelFile() {
+    try {
+      if (!fs.existsSync(filePath)) return null;
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (!raw || typeof raw !== 'object') return null;
+      return raw;
+    } catch {
+      return null;
+    }
+  }
+
+  function cleanBaseUrl(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    try {
+      const u = new URL(s);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      return u.origin;
+    } catch {
+      return '';
+    }
+  }
+
+  function resolve() {
+    const panel = readPanelFile();
+    if (panel && cleanBaseUrl(panel.baseUrl) && String(panel.token || '').trim()) {
+      return {
+        configured: true,
+        source: 'panel',
+        baseUrl: cleanBaseUrl(panel.baseUrl),
+        token: String(panel.token).trim(),
+        updatedAt: panel.updatedAt || '',
+      };
+    }
+    const envUrl = cleanBaseUrl(process.env.TRACKING_BASE_URL || process.env.NOCTRA_BASE_URL || '');
+    const envTok = String(process.env.TRACKING_SYNC_TOKEN || process.env.DISPATCH_SYNC_TOKEN || '').trim();
+    if (envUrl && envTok) {
+      return {
+        configured: true,
+        source: 'env',
+        baseUrl: envUrl,
+        token: envTok,
+        updatedAt: '',
+      };
+    }
+    return {
+      configured: false,
+      source: 'none',
+      baseUrl: cleanBaseUrl(panel?.baseUrl || envUrl || 'https://noctra.yubabahub.online'),
+      token: '',
+      updatedAt: '',
+    };
+  }
+
+  function getPublicStatus() {
+    const cfg = resolve();
+    return {
+      configured: cfg.configured,
+      source: cfg.source,
+      baseUrl: cfg.baseUrl,
+      tokenHint: cfg.configured ? maskSecret(cfg.token) : '',
+      updatedAt: cfg.updatedAt,
+    };
+  }
+
+  function save({ baseUrl, token }) {
+    const prev = readPanelFile() || {};
+    const cleanUrl = cleanBaseUrl(baseUrl || prev.baseUrl || process.env.TRACKING_BASE_URL || '');
+    if (!cleanUrl) {
+      throw new Error('Informe uma URL válida do painel de tracking (https://...).');
+    }
+    const cleanTok =
+      token !== undefined && String(token).trim()
+        ? String(token).trim()
+        : String(prev.token || process.env.TRACKING_SYNC_TOKEN || process.env.DISPATCH_SYNC_TOKEN || '').trim();
+    if (!cleanTok) {
+      throw new Error('Informe o token de sincronização (DISPATCH_SYNC_TOKEN).');
+    }
+    const payload = {
+      baseUrl: cleanUrl,
+      token: cleanTok,
+      updatedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+    return getPublicStatus();
+  }
+
+  function clear() {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    return getPublicStatus();
+  }
+
+  return { resolve, getPublicStatus, save, clear };
+}
+
 export function normalizeKey(str) {
   return String(str || '')
     .normalize('NFD')
@@ -216,6 +438,7 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
 
     const cells = splitCsvLine(line, delim);
 
+    // If no header row and EVERY non-empty cell looks like a phone number (e.g. "5511..., 5521..."), split into multiple recipients
     if (!headers && cells.length > 1 && cells.every((c) => !c || looksLikePhone(c))) {
       for (const c of cells) {
         if (!c) continue;
@@ -323,6 +546,7 @@ export function resolveSpintax(text) {
   let out = String(text || '');
   let usedSpintax = false;
   let guard = 0;
+  // Iteratively resolve innermost {a|b|c} blocks (only when containing at least one '|')
   while (guard < 40) {
     guard++;
     let changed = false;
@@ -390,12 +614,28 @@ export function renderTemplate(template, recipient = {}) {
   };
 
   let usedVars = false;
-  const withVars = String(template || '').replace(/\{\{\s*([^}|]+?)(?:\s*\|\s*([^}]*))?\s*\}\}/g, (_m, rawKey, fallback) => {
+  // Replace {{var}}, {{var1|var2}}, or {{var|fallback text}}
+  const withVars = String(template || '').replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_m, expr) => {
     usedVars = true;
-    const key = normalizeKey(rawKey);
-    const val = lookup[key];
-    if (val && String(val).trim()) return String(val).trim();
-    if (fallback !== undefined) return String(fallback).trim();
+    const parts = String(expr).split('|').map((p) => p.trim()).filter((p) => p.length > 0);
+    if (!parts.length) return '';
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const key = normalizeKey(part);
+      const val = lookup[key];
+      if (val && String(val).trim()) return String(val).trim();
+    }
+    if (parts.length > 1) {
+      const last = parts[parts.length - 1];
+      const lastKey = normalizeKey(last);
+      const KNOWN_EMPTY_VAR_KEYS = new Set([
+        'valor_pedido', 'valor_simulado', 'referencia', 'clabe', 'email',
+        'oferta', 'pedido', 'metodo_pagamento', 'status_pagamento', 'onde_parou', 'moeda',
+      ]);
+      if (!(lastKey in lookup) && !KNOWN_EMPTY_VAR_KEYS.has(lastKey)) {
+        return last;
+      }
+    }
     return '';
   });
 

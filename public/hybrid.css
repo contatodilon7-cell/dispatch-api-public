@@ -343,3 +343,176 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.link-btn.is-accent {
+  color: var(--accent);
+  font-weight: 600;
+}
+.trk-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.trk-dot.ok {
+  background: var(--ok);
+  box-shadow: 0 0 6px rgba(0, 194, 71, 0.7);
+}
+
+.tracking-pull-box {
+  margin-top: 9px;
+  border: 1px solid rgba(var(--accent-rgb), 0.34);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.46);
+  overflow: hidden;
+}
+.tracking-pull-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(var(--accent-rgb), 0.06);
+  flex-wrap: wrap;
+}
+.tracking-pull-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.tracking-pull-title strong {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.tracking-pull-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.tracking-pull-body {
+  padding: 10px 11px;
+}
+.trk-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.trk-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  color: var(--ink-2);
+  cursor: pointer;
+  margin: 0;
+  user-select: none;
+}
+.trk-check input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+}
+.trk-env-select {
+  width: auto;
+  min-width: 74px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  height: 29px;
+}
+
+.occ-label-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.occ-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 7px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.occ-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--ink-2);
+  border-radius: 4px;
+  padding: 3px 8px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.occ-chip .occ-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+}
+.occ-chip.has-tpl .occ-dot { background: var(--ok); }
+.occ-chip .occ-cnt {
+  font-size: 0.65rem;
+  color: var(--ink-3);
+}
+.occ-chip[aria-selected="true"] {
+  border-color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--ink);
+  font-weight: 600;
+}
+.occ-chip[aria-selected="true"] .occ-cnt { color: var(--accent); }
+.occ-chip.is-pendente[aria-selected="true"] { border-color: var(--gold); background: rgba(245, 200, 20, 0.14); }
+.occ-chip.is-expirou[aria-selected="true"] { border-color: rgba(229, 72, 77, 0.7); background: rgba(229, 72, 77, 0.14); }
+
+.cooldown-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 4px 0 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.28);
+}
+.cooldown-hours-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  color: var(--ink-2);
+}
+.cooldown-hours-input {
+  width: 58px;
+  padding: 3px 6px;
+  height: 26px;
+  font-size: 0.76rem;
+  text-align: center;
+}
+
+.preview-item.is-skipped {
+  opacity: 0.56;
+  background: rgba(245, 200, 20, 0.03);
+}
+.preview-occ.occ-simulou { background: rgba(30, 92, 230, 0.2); color: #93C5FD; }
+.preview-occ.occ-pendente { background: rgba(245, 200, 20, 0.14); color: var(--gold); }
+.preview-occ.occ-expirou { background: rgba(229, 72, 77, 0.16); color: #FDA4AF; }
+.preview-occ.occ-pos_venda { background: rgba(0, 194, 71, 0.16); color: var(--ok); }
+.src-tag.recent { background: rgba(245, 200, 20, 0.16); color: var(--gold); }
