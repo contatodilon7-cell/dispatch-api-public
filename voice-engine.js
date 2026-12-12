@@ -1088,58 +1088,63 @@ async function synthesizeWithXttsSpaces({
   let lastError = '';
   try {
     for (const space of XTTS_CPU_SPACES) {
+      const candidates = [];
       try {
-        let refUrl = '';
-        try {
-          const uploadedPath = await uploadToGradioSpace(space, refWavBuffer, hash, '');
-          refUrl = `${space.baseUrl}/gradio_api/file=${uploadedPath}`;
-        } catch (upErr) {
-          if (!panelRefUrl) throw upErr;
-          refUrl = panelRefUrl;
-          lastError = `${space.id}: upload local falhou (${upErr.message}); tentando URL do painel`;
-        }
-
-        // Pass empty example name so the space MUST use our reference URL (never audio_1.wav demo)
-        const payload = [
-          text.slice(0, 420),
-          refUrl,
-          '',                      // example_audio_name — force empty, use ONLY our clone sample
-          xttsLang,
-          0.62,                    // temperature (lower = more stable clone timbre)
-          clampedSpeed,            // speed
-          true,                    // do_sample
-          4.5,                     // repetition_penalty
-          1,                       // length_penalty
-          45,                      // gpt_cond_len (higher = stronger speaker conditioning)
-          40,                      // top_k
-          0.80,                    // top_p
-          true,                    // remove_silence_enabled
-          -45,                     // silence_threshold
-          300,                     // min_silence_len
-          100,                     // keep_silence
-          'Native XTTS splitting',
-          200,                     // max_chars_per_segment
-          false,                   // enable_preprocessing
-        ];
-        const parsed = await runGradioQueueTask(space.baseUrl, 'voice_clone_synthesis', payload, { timeoutMs: 70000 });
-        if (!parsed.ok) {
-          throw new Error(parsed.error);
-        }
-        const audioUrl = parsed.file.url || `${space.baseUrl}/gradio_api/file=${parsed.file.path}`;
-        const dlRes = await fetch(audioUrl, { signal: AbortSignal.timeout(30000) });
-        if (!dlRes.ok) throw new Error(`Download XTTS HTTP ${dlRes.status}`);
-        const buf = Buffer.from(await dlRes.arrayBuffer());
-        if (buf.length < 1024) throw new Error('XTTS retornou áudio vazio.');
-        return {
-          ok: true,
-          buffer: buf,
-          ext: audioUrl.toLowerCase().includes('.wav') ? '.wav' : '.mp3',
-          engine: space.id,
-          engineLabel: `${space.label}`,
-        };
-      } catch (err) {
-        lastError = `${space.id}: ${err?.message || String(err)}`;
+        const uploadedPath = await uploadToGradioSpace(space, refWavBuffer, hash, '');
+        candidates.push(`${space.baseUrl}/gradio_api/file=${uploadedPath}`);
+      } catch (upErr) {
+        lastError = `${space.id}: upload local falhou (${upErr.message})`;
       }
+      if (panelRefUrl) candidates.push(panelRefUrl);
+      if (!candidates.length) continue;
+
+      let spaceError = lastError;
+      for (const refUrl of candidates) {
+        try {
+          // Dropdown is an enum. "" is rejected. null = no demo clip, only our sample.
+          const payload = [
+            text.slice(0, 420),
+            refUrl,
+            null,
+            xttsLang,
+            0.62,
+            clampedSpeed,
+            true,
+            4.5,
+            1,
+            45,
+            40,
+            0.80,
+            true,
+            -45,
+            300,
+            100,
+            'Native XTTS splitting',
+            200,
+            false,
+          ];
+          const parsed = await runGradioQueueTask(space.baseUrl, 'voice_clone_synthesis', payload, { timeoutMs: 90000 });
+          if (!parsed.ok) throw new Error(parsed.error);
+          const audioUrl = parsed.file.url || `${space.baseUrl}/gradio_api/file=${parsed.file.path}`;
+          const dlRes = await fetch(audioUrl, { signal: AbortSignal.timeout(30000) });
+          if (!dlRes.ok) throw new Error(`Download XTTS HTTP ${dlRes.status}`);
+          const buf = Buffer.from(await dlRes.arrayBuffer());
+          if (buf.length < 1024) throw new Error('XTTS retornou áudio vazio.');
+          return {
+            ok: true,
+            buffer: buf,
+            ext: audioUrl.toLowerCase().includes('.wav') ? '.wav' : '.mp3',
+            engine: space.id,
+            engineLabel: `${space.label}`,
+          };
+        } catch (err) {
+          spaceError = `${space.id}: ${err?.message || String(err)}`;
+          const msg = String(err?.message || '');
+          const retryable = /download|reference audio|list of choices|HTTP 4/i.test(msg);
+          if (!retryable) break;
+        }
+      }
+      lastError = spaceError;
     }
     return { ok: false, error: lastError || 'Espelhos XTTS-v2 ocupados no momento.' };
   } finally {
@@ -1566,7 +1571,7 @@ export async function synthesizeVoiceMessage({
       if (!canFallback) {
         throw new Error(
           `Sua voz clonada "${voiceProfile.name}" não pôde ser sintetizada agora (${fallbackNote || 'motores gratuitos ocupados'}). ` +
-          'Tente novamente em alguns segundos, cole um Token HF gratuito ou conecte o Google Colab GPU grátis em Motor Open-Source.'
+          'Cota ZeroGPU do Chatterbox acabou: cole um Token Hugging Face grátis em Motor Open-Source (huggingface.co/settings/tokens) ou tente de novo em alguns minutos. O backup XTTS não usa essa cota.'
         );
       }
       synth = await synthesizeWithEdgeNeural({
