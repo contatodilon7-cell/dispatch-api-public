@@ -281,7 +281,7 @@
   let activeResetToken = '';
   function openForgotModal(step = 'request', token = '') {
     activeResetToken = token || '';
-    if ($('forgotPwModal')) $('forgotPwModal').style.display = 'flex';
+    $('forgotPwModal')?.classList.add('open');
     if ($('forgotStepRequest')) $('forgotStepRequest').style.display = step === 'confirm' ? 'none' : '';
     if ($('forgotStepConfirm')) $('forgotStepConfirm').style.display = step === 'confirm' ? '' : 'none';
     if ($('forgotConfirmEmailWrap')) $('forgotConfirmEmailWrap').style.display = activeResetToken ? 'none' : '';
@@ -296,7 +296,7 @@
   }
   function closeForgotModal() {
     activeResetToken = '';
-    if ($('forgotPwModal')) $('forgotPwModal').style.display = 'none';
+    $('forgotPwModal')?.classList.remove('open');
   }
   $('btnOpenForgotPw')?.addEventListener('click', () => openForgotModal('request'));
   $('btnCloseForgotPw')?.addEventListener('click', closeForgotModal);

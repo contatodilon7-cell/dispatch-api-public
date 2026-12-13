@@ -3189,11 +3189,11 @@
   </div>
 
   <!-- FORGOT PASSWORD MODAL (SELF-SERVICE CODE OR ADMIN LINK) -->
-  <div id="forgotPwModal" class="modal-overlay" style="display:none;z-index:1200" role="dialog" aria-modal="true" aria-labelledby="forgotPwTitle">
-    <div class="modal-card" style="max-width:410px">
-      <div class="panel-box-head" style="margin-bottom:10px">
-        <strong id="forgotPwTitle">Recuperar senha</strong>
-        <button id="btnCloseForgotPw" class="link-btn" type="button">Fechar</button>
+  <div id="forgotPwModal" class="modal-backdrop is-front" style="z-index:1200" role="dialog" aria-modal="true" aria-labelledby="forgotPwTitle">
+    <div class="modal-box" style="max-width:420px">
+      <div class="modal-head">
+        <h3 id="forgotPwTitle">Recuperar senha</h3>
+        <button id="btnCloseForgotPw" class="icon-btn" type="button" aria-label="Fechar">✕</button>
       </div>
       <div id="forgotStepRequest">
         <p class="helper" style="margin:0 0 10px 0">Digite seu e-mail. Enviaremos um código de 6 dígitos no WhatsApp conectado da conta (ou peça o link direto ao suporte).</p>
@@ -3231,7 +3231,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=30" defer></script>
-  <script src="/workspace.js?v=12" defer></script>
+  <script src="/workspace.js?v=13" defer></script>
   <script src="/voice-studio.js?v=3" defer></script>
 </body>
 </html>
