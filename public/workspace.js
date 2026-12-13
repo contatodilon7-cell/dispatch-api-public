@@ -101,8 +101,9 @@
 
   const PLAN_PRESETS = {
     teste: { planName: 'Teste', planCycle: 'weekly', days: 7, monthlySendLimit: 200, maxChannels: 1, aiMonthlyQuota: 50 },
-    semanal: { planName: 'Semanal', planCycle: 'weekly', days: 7, monthlySendLimit: 800, maxChannels: 1, aiMonthlyQuota: 400 },
-    mensal: { planName: 'Mensal', planCycle: 'monthly', days: 30, monthlySendLimit: 4000, maxChannels: 2, aiMonthlyQuota: 2000 },
+    semanal: { planName: 'Semanal', planCycle: 'weekly', days: 7, monthlySendLimit: 1200, maxChannels: 1, aiMonthlyQuota: 400 },
+    mensal: { planName: 'Mensal', planCycle: 'monthly', days: 30, monthlySendLimit: 5000, maxChannels: 2, aiMonthlyQuota: 2000 },
+    pro: { planName: 'Pro', planCycle: 'monthly', days: 30, monthlySendLimit: 15000, maxChannels: 5, aiMonthlyQuota: 5000 },
   };
 
   function quotaLine(sq, ws) {
@@ -162,7 +163,7 @@
     if ($('editPlanCredit')) $('editPlanCredit').value = '0';
     if ($('editPlanCreditNow')) $('editPlanCreditNow').textContent = String(btn.dataset.wsCredits || '0');
     const name = String(btn.dataset.wsPlan || '').toLowerCase();
-    const level = name.includes('teste') ? 'teste' : name.includes('seman') ? 'semanal' : name.includes('mensal') ? 'mensal' : 'manual';
+    const level = name.includes('teste') ? 'teste' : name.includes('seman') ? 'semanal' : name.includes('mensal') ? 'mensal' : name === 'pro' ? 'pro' : 'manual';
     if ($('editPlanLevel')) $('editPlanLevel').value = level;
     setSt($('planModalStatus'), '', '');
     $('planModal')?.classList.add('open');
@@ -235,6 +236,7 @@
       loadBlacklist(),
       loadWebhookConfig(),
       loadWebhookEvents(),
+      loadClientBillingCatalog(),
       isAdmin ? loadAdminWorkspaces() : Promise.resolve(),
       isAdmin ? loadAdminBackups() : Promise.resolve(),
       isAdmin ? loadOpsAlerts() : Promise.resolve(),
@@ -485,6 +487,7 @@
     if ($('accPlanLine')) $('accPlanLine').textContent = quotaLine(authState.sendQuota, ws);
     if ($('accWsName')) $('accWsName').textContent = ws.name || '—';
     if ($('accEmail')) $('accEmail').textContent = u.email || '—';
+    if ($('newEmailInput') && !$('newEmailInput').matches(':focus')) $('newEmailInput').value = u.email || '';
     if ($('accChannels')) $('accChannels').textContent = `${channelsCache.length || 1} / ${ws.maxChannels || 1} chip(s)`;
     if ($('accAiPlan')) {
       if (ws.aiMode === 'included') {
@@ -520,6 +523,28 @@
     $('claimLoginModal')?.classList.add('open');
     $('claimEmail')?.focus();
   }
+
+  $('changeEmailForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = ($('newEmailInput')?.value || '').trim();
+    if (!email || !email.includes('@')) {
+      setSt($('changeEmailStatus'), 'Informe um e-mail válido.', 'err');
+      return;
+    }
+    setSt($('changeEmailStatus'), 'Salvando...', 'warn');
+    const { res, data } = await apiFetch('/v1/auth/update-email', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    if (res.ok && data.ok) {
+      if (authState.user) authState.user.email = data.email;
+      if ($('accEmail')) $('accEmail').textContent = data.email;
+      setSt($('changeEmailStatus'), 'E-mail atualizado!', 'ok');
+      toast('E-mail de login atualizado.', 'ok');
+    } else {
+      setSt($('changeEmailStatus'), data.error || 'Erro ao atualizar e-mail.', 'err');
+    }
+  });
 
   $('claimLoginForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1671,6 +1696,18 @@
   applyNewClientPreset($('newCliPlan')?.value || 'teste');
 
   $('editPlanLevel')?.addEventListener('change', () => applyPresetFields($('editPlanLevel').value, 'edit'));
+  document.querySelectorAll('[data-quick-credit]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const add = Number(btn.dataset.quickCredit || 0);
+      const inp = $('editPlanCredit');
+      if (!inp) return;
+      if (add === 0) {
+        inp.value = '0';
+      } else {
+        inp.value = String((Number(inp.value || 0) || 0) + add);
+      }
+    });
+  });
   $('btnClosePlanModal')?.addEventListener('click', closePlanModal);
   $('btnCancelPlan')?.addEventListener('click', closePlanModal);
   $('btnSavePlan')?.addEventListener('click', async () => {
@@ -1800,19 +1837,39 @@
     }
     const chkBtn = e.target.closest('[data-ws-checkout]');
     if (chkBtn) {
-      const choice = prompt(`Tipo de cobrança para "${chkBtn.dataset.wsName}":\n1 = Mensal (+30d)\n2 = Semanal (+7d)\n3 = Pacote Créditos`, '1');
+      const wsId = chkBtn.dataset.wsCheckout;
+      const wsName = chkBtn.dataset.wsName || 'Conta';
+      const choice = prompt(
+        `Gerar Pix QR Code Mercado Pago para "${wsName}":\n` +
+        `1 = Mensal (30d · 5.000)\n` +
+        `2 = Semanal (7d · 1.200)\n` +
+        `3 = Pro (30d · 15.000)\n` +
+        `4 = Teste (7d · 200)\n` +
+        `5 = +1.000 créditos\n` +
+        `6 = +3.000 créditos\n` +
+        `7 = +5.000 créditos\n` +
+        `(Ou digite S1/S2/S3 para link Stripe)`,
+        '1'
+      );
       if (!choice) return;
-      const kind = choice.trim() === '2' ? 'weekly' : choice.trim() === '3' ? 'credits' : 'monthly';
-      const { res, data } = await apiFetch('/v1/admin/billing/checkout-link', {
-        method: 'POST',
-        body: JSON.stringify({ workspaceId: chkBtn.dataset.wsCheckout, kind }),
-      });
-      if (res.ok && data.ok && data.url) {
-        try { await navigator.clipboard.writeText(data.url); toast('Link de pagamento copiado!', 'ok'); }
-        catch { prompt('Link de pagamento:', data.url); }
-      } else {
-        toast(data.error || 'Configure a Stripe Secret Key em Cobrança Automática.', 'err');
+      const c = choice.trim().toLowerCase();
+      if (c.startsWith('s')) {
+        const kind = c === 's2' ? 'weekly' : c === 's3' ? 'credits' : 'monthly';
+        const { res, data } = await apiFetch('/v1/admin/billing/checkout-link', {
+          method: 'POST',
+          body: JSON.stringify({ workspaceId: wsId, kind }),
+        });
+        if (res.ok && data.ok && data.url) {
+          try { await navigator.clipboard.writeText(data.url); toast('Link Stripe copiado!', 'ok'); }
+          catch { prompt('Link Stripe:', data.url); }
+        } else {
+          toast(data.error || 'Configure a Stripe Secret Key em Cobrança Automática.', 'err');
+        }
+        return;
       }
+      const keyMap = { '1': 'mensal', '2': 'semanal', '3': 'pro', '4': 'teste', '5': 'credits_1', '6': 'credits_2', '7': 'credits_3' };
+      const itemKey = keyMap[c] || 'mensal';
+      await openMpPixCheckout(itemKey, wsId, wsName);
       return;
     }
     const reop = e.target.closest('[data-ws-reopen-key]');
@@ -2022,16 +2079,304 @@
     }
   });
 
-  // ===== ADMIN: AUTOMATIC BILLING (PIX + STRIPE) =====
+  // ===== CLIENT: PLANO, CRÉDITOS PIX (MERCADO PAGO) & GUIA =====
+  let clientCatalogCache = null;
+  let activeMpPaymentId = '';
+  let mpPollTimer = null;
+
+  function fmtBrl(cents) {
+    const val = (Number(cents || 0) / 100).toFixed(2).replace('.', ',');
+    return `R$ ${val}`;
+  }
+
+  function stopMpPixPolling() {
+    if (mpPollTimer) {
+      clearInterval(mpPollTimer);
+      mpPollTimer = null;
+    }
+  }
+
+  function closeMpPixModal() {
+    stopMpPixPolling();
+    activeMpPaymentId = '';
+    $('mpPixModal')?.classList.remove('open');
+  }
+
+  $('btnCloseMpPix')?.addEventListener('click', closeMpPixModal);
+  $('mpPixModal')?.addEventListener('click', (e) => {
+    if (e.target === $('mpPixModal')) closeMpPixModal();
+  });
+
+  $('btnCopyMpPix')?.addEventListener('click', async () => {
+    const code = $('mpPixCodeInput')?.value || '';
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      toast('Código Pix Copia e Cola copiado!', 'ok');
+    } catch {
+      $('mpPixCodeInput')?.select();
+      toast('Selecione e copie o código Pix.', 'warn');
+    }
+  });
+
+  async function checkMpPixPaymentNow(silent = false) {
+    if (!activeMpPaymentId) return;
+    const { res, data } = await apiFetch(`/v1/billing/pix/${encodeURIComponent(activeMpPaymentId)}/status`);
+    if (!res.ok || !data.ok) {
+      if (!silent) toast(data?.error || 'Não foi possível verificar agora.', 'err');
+      return;
+    }
+    if (data.paid || data.status === 'approved') {
+      stopMpPixPolling();
+      if ($('mpPixStatusPill')) {
+        $('mpPixStatusPill').className = 'ai-pill ok';
+        $('mpPixStatusPill').textContent = '✓ Pagamento aprovado! Liberado na hora.';
+      }
+      toast('Pix aprovado! Plano/créditos liberados automaticamente.', 'ok');
+      const me = await apiFetch('/v1/auth/me');
+      if (me.res.ok && me.data?.authenticated) {
+        authState.workspace = me.data.workspace;
+        authState.sendQuota = me.data.sendQuota;
+        authState.aiQuota = me.data.aiQuota;
+        fillAccountModal();
+        syncWelcomeStrip(me.data);
+      }
+      await loadClientBillingCatalog();
+      if (authState.user?.role === 'admin') {
+        await Promise.all([loadAdminWorkspaces(), loadAdminBilling()]);
+      }
+    } else if (!silent) {
+      toast(`Status atual: ${data.status || 'aguardando pagamento'}.`, 'warn');
+    }
+  }
+
+  $('btnCheckMpPixNow')?.addEventListener('click', () => checkMpPixPaymentNow(false));
+
+  async function openMpPixCheckout(itemKey, targetWorkspaceId = '', targetWorkspaceName = '') {
+    toast('Gerando QR Code Pix no Mercado Pago...', 'ok');
+    const body = { itemKey };
+    if (targetWorkspaceId) body.workspaceId = targetWorkspaceId;
+    const { res, data } = await apiFetch('/v1/billing/pix/create', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    if (!res.ok || !data.ok) {
+      const wa = clientCatalogCache?.supportWhatsapp || '';
+      if (wa && !targetWorkspaceId) {
+        const msg = encodeURIComponent(`Olá! Quero ativar/recarregar "${itemKey}" na minha conta Dispatch (${authState.workspace?.name || ''}).`);
+        window.open(`https://wa.me/${wa}?text=${msg}`, '_blank', 'noopener');
+        toast('Abrindo WhatsApp comercial para concluir o Pix.', 'warn');
+        return;
+      }
+      toast(data?.error || 'Configure o Access Token do Mercado Pago em Contas → Cobrança.', 'err');
+      return;
+    }
+    activeMpPaymentId = data.paymentId;
+    if ($('mpPixItemLabel')) {
+      const label = data.item?.kind === 'credits'
+        ? `Recarga ${data.item.name}`
+        : `Plano ${data.item?.name || itemKey} · ${data.item?.days || 30} dias`;
+      $('mpPixItemLabel').textContent = targetWorkspaceName ? `${label} (${targetWorkspaceName})` : label;
+    }
+    if ($('mpPixAmountLabel')) $('mpPixAmountLabel').textContent = fmtBrl(data.amountCents);
+    if ($('mpPixCodeInput')) $('mpPixCodeInput').value = data.qrCode || '';
+    if ($('mpPixQrFrame') && $('mpPixQrImg')) {
+      if (data.qrCodeBase64) {
+        $('mpPixQrImg').src = `data:image/png;base64,${data.qrCodeBase64}`;
+        $('mpPixQrFrame').style.display = 'inline-flex';
+      } else {
+        $('mpPixQrFrame').style.display = 'none';
+      }
+    }
+    if ($('mpPixTicketLink')) {
+      if (data.ticketUrl) {
+        $('mpPixTicketLink').href = data.ticketUrl;
+        $('mpPixTicketLink').style.display = '';
+      } else {
+        $('mpPixTicketLink').style.display = 'none';
+      }
+    }
+    if ($('mpPixStatusPill')) {
+      $('mpPixStatusPill').className = 'ai-pill warn';
+      $('mpPixStatusPill').textContent = 'Aguardando pagamento Pix... (checagem automática 5s)';
+    }
+    $('mpPixModal')?.classList.add('open');
+    stopMpPixPolling();
+    mpPollTimer = setInterval(() => {
+      if (activeMpPaymentId) checkMpPixPaymentNow(true).catch(() => {});
+    }, 5000);
+    await loadClientBillingCatalog();
+  }
+
+  function switchPlanoSub(sub) {
+    document.querySelectorAll('[data-plano-sub]').forEach((b) => {
+      b.setAttribute('aria-selected', String(b.dataset.planoSub === sub));
+    });
+    if ($('planoPanePlanos')) $('planoPanePlanos').style.display = sub === 'planos' ? '' : 'none';
+    if ($('planoPaneGuia')) $('planoPaneGuia').style.display = sub === 'guia' ? '' : 'none';
+  }
+
+  document.querySelectorAll('[data-plano-sub]').forEach((btn) => {
+    btn.addEventListener('click', () => switchPlanoSub(btn.dataset.planoSub || 'planos'));
+  });
+  document.querySelectorAll('[data-plano-jump]').forEach((btn) => {
+    btn.addEventListener('click', () => switchPlanoSub(btn.dataset.planoJump || 'planos'));
+  });
+  document.querySelectorAll('[data-jump-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => core()?.switchTab?.(btn.dataset.jumpTab));
+  });
+
+  function renderClientBillingCatalog(data) {
+    clientCatalogCache = data;
+    const ws = data.workspace || authState.workspace || {};
+    const sq = data.sendQuota || authState.sendQuota || {};
+    const aq = data.aiQuota || authState.aiQuota || {};
+
+    if ($('cliPlanName')) $('cliPlanName').textContent = ws.planName || sq.planName || 'Ativo';
+    if ($('cliPlanExp')) {
+      $('cliPlanExp').textContent = ws.planExpiresAt ? `Vence em ${ws.planExpiresAt}` : 'Sem vencimento fixo';
+    }
+    if ($('cliPlanCycleLeft')) {
+      $('cliPlanCycleLeft').textContent = sq.unlimited ? 'Ilimitado' : `${Number(sq.planRemaining ?? sq.remaining ?? 0).toLocaleString('pt-BR')}`;
+    }
+    if ($('cliPlanCycleMeta')) {
+      const cyc = (sq.cycle || ws.planCycle) === 'weekly' ? 'Semanal' : 'Mensal';
+      $('cliPlanCycleMeta').textContent = sq.unlimited ? 'Conta sem trava de cota' : `${cyc} · usado ${Number(sq.used || 0).toLocaleString('pt-BR')} / ${Number(sq.limit || 0).toLocaleString('pt-BR')}`;
+    }
+    if ($('cliCreditsBal')) $('cliCreditsBal').textContent = Number(sq.credits ?? ws.creditBalance ?? 0).toLocaleString('pt-BR');
+    if ($('cliMaxChips')) $('cliMaxChips').textContent = `${channelsCache.length || 1} / ${ws.maxChannels || 1}`;
+    if ($('cliAiQuotaMeta')) {
+      $('cliAiQuotaMeta').textContent = aq.unlimited ? 'IA ilimitada' : `IA: ${Number(aq.used || 0)}/${Number(aq.quota || 0)}`;
+    }
+    if ($('cliMpPill')) {
+      $('cliMpPill').className = 'ai-pill ' + (data.mpEnabled ? 'ok' : 'warn');
+      $('cliMpPill').textContent = data.mpEnabled ? 'Pix QR Automático' : (data.supportWhatsapp ? 'Pix via WhatsApp' : 'Em configuração');
+    }
+
+    const ctaText = data.mpEnabled ? 'Gerar Pix QR Code' : (data.supportWhatsapp ? 'Solicitar via WhatsApp' : 'Gerar Pix QR Code');
+    const plansGrid = $('clientPlansGrid');
+    if (plansGrid) {
+      const plans = data.catalog?.plans || [];
+      plansGrid.innerHTML = plans.map((p) => `
+        <div class="plan-card${p.featured ? ' is-featured' : ''}">
+          <div class="plan-card-head">
+            <span class="plan-card-name">${esc(p.name)}</span>
+            <span class="plan-card-badge">${esc(p.badge || '')}</span>
+          </div>
+          <div class="plan-card-price">${esc(fmtBrl(p.priceCents))} <span>/ ${p.days} dias</span></div>
+          <p class="plan-card-desc">${esc(p.desc || '')}</p>
+          <ul class="plan-card-specs">
+            <li><strong>${Number(p.sendLimit || 0).toLocaleString('pt-BR')}</strong> disparos no ciclo</li>
+            <li>Até <strong>${p.maxChannels}</strong> chip(s) WhatsApp</li>
+            <li>Validação WA + Modo Chip Novo</li>
+            <li>Cota IA: ${Number(p.aiQuota || 0).toLocaleString('pt-BR')}/mês</li>
+          </ul>
+          <div class="plan-card-cta">
+            <button class="btn ${p.featured ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(p.key)}">${esc(ctaText)}</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    const creditsGrid = $('clientCreditsGrid');
+    if (creditsGrid) {
+      const packs = data.catalog?.creditPacks || [];
+      creditsGrid.innerHTML = packs.map((k) => {
+        const perThousand = k.credits > 0 ? Math.round((k.priceCents / k.credits) * 1000) : 0;
+        return `
+          <div class="plan-card${k.featured ? ' is-featured' : ''}">
+            <div class="plan-card-head">
+              <span class="plan-card-name">${esc(k.name)}</span>
+              ${k.badge ? `<span class="plan-card-badge">${esc(k.badge)}</span>` : ''}
+            </div>
+            <div class="plan-card-price">${esc(fmtBrl(k.priceCents))} <span>(${esc(fmtBrl(perThousand))}/mil)</span></div>
+            <p class="plan-card-desc">${esc(k.desc || '')}</p>
+            <div class="plan-card-cta">
+              <button class="btn ${k.featured ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(k.key)}">${esc(ctaText)}</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    const ordersBox = $('clientOrdersList');
+    if (ordersBox) {
+      const orders = data.recentOrders || [];
+      if (!orders.length) {
+        ordersBox.innerHTML = '<div class="stage-feed-empty">Nenhum pedido Pix gerado ainda.</div>';
+      } else {
+        ordersBox.innerHTML = orders.map((o) => {
+          const stClass = o.status === 'approved' ? 'ok' : (o.status === 'pending' ? 'warn' : 'err');
+          const stLabel = o.status === 'approved' ? 'APROVADO' : (o.status === 'pending' ? 'PENDENTE' : String(o.status || '').toUpperCase());
+          const desc = o.itemKind === 'credits'
+            ? `+${Number(o.creditsAdded || 0).toLocaleString('pt-BR')} créditos`
+            : `Plano ${o.planName || o.itemKey} (+${o.daysAdded}d)`;
+          return `
+            <div class="item-row">
+              <div class="item-row-main">
+                <div class="item-row-title">
+                  <strong>${esc(desc)}</strong>
+                  <span class="mini-tag ${stClass}">${esc(stLabel)}</span>
+                  <span class="mini-tag">${esc(fmtBrl(o.amountCents))}</span>
+                </div>
+                <div class="item-row-meta">${esc(fmtT(o.createdAt))} · MP #${esc(o.mpPaymentId)}</div>
+              </div>
+              ${o.status === 'pending' ? `<div class="item-row-actions"><button class="btn btn-secondary btn-sm" type="button" data-check-order="${esc(o.mpPaymentId)}">Verificar</button></div>` : ''}
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  async function loadClientBillingCatalog() {
+    const { res, data } = await apiFetch('/v1/billing/catalog');
+    if (res.ok && data.ok) renderClientBillingCatalog(data);
+  }
+
+  $('btnReloadPlano')?.addEventListener('click', () => {
+    loadClientBillingCatalog();
+    toast('Plano e créditos atualizados.', 'ok');
+  });
+
+  $('view-plano')?.addEventListener('click', async (e) => {
+    const buyBtn = e.target.closest('[data-buy-pix]');
+    if (buyBtn) {
+      buyBtn.disabled = true;
+      try {
+        await openMpPixCheckout(buyBtn.dataset.buyPix);
+      } finally {
+        buyBtn.disabled = false;
+      }
+      return;
+    }
+    const chkBtn = e.target.closest('[data-check-order]');
+    if (chkBtn) {
+      activeMpPaymentId = chkBtn.dataset.checkOrder;
+      await checkMpPixPaymentNow(false);
+    }
+  });
+
+  // ===== ADMIN: AUTOMATIC BILLING (MERCADO PAGO PIX + STRIPE) =====
   function renderAdminBilling(data) {
     const c = data?.config;
     if (c) {
+      if ($('billingMpUrl')) $('billingMpUrl').textContent = c.mpWebhookUrl || '/v1/billing/webhook/mercadopago';
       if ($('billingPixUrl')) $('billingPixUrl').textContent = c.pixWebhookUrl || '/v1/billing/webhook/pix';
       if ($('billingPixSecret')) $('billingPixSecret').textContent = c.webhookSecret || '';
       if ($('billingStripeUrl')) $('billingStripeUrl').textContent = c.stripeWebhookUrl || '/v1/billing/webhook/stripe';
+      if ($('billMpToken') && !$('billMpToken').matches(':focus')) {
+        $('billMpToken').value = '';
+        $('billMpToken').placeholder = c.hasMpAccessToken ? `Ativo (${c.mpAccessTokenMasked}) · vazio mantém` : 'APP_USR-...';
+      }
+      if ($('billSupportWa') && !$('billSupportWa').matches(':focus')) $('billSupportWa').value = c.supportWhatsapp || '';
+      if ($('billTestPrice') && !$('billTestPrice').matches(':focus')) $('billTestPrice').value = ((c.testPriceCents || 3700) / 100).toFixed(2);
       if ($('billWeeklyPrice') && !$('billWeeklyPrice').matches(':focus')) $('billWeeklyPrice').value = (c.weeklyPriceCents / 100).toFixed(2);
       if ($('billMonthlyPrice') && !$('billMonthlyPrice').matches(':focus')) $('billMonthlyPrice').value = (c.monthlyPriceCents / 100).toFixed(2);
-      if ($('billCreditPrice') && !$('billCreditPrice').matches(':focus')) $('billCreditPrice').value = (c.creditPackPriceCents / 100).toFixed(2);
+      if ($('billProPrice') && !$('billProPrice').matches(':focus')) $('billProPrice').value = ((c.proPriceCents || 59700) / 100).toFixed(2);
+      if ($('billCreditPrice') && !$('billCreditPrice').matches(':focus')) $('billCreditPrice').value = ((c.creditPack1PriceCents || c.creditPackPriceCents || 7900) / 100).toFixed(2);
+      if ($('billCredit2Price') && !$('billCredit2Price').matches(':focus')) $('billCredit2Price').value = ((c.creditPack2PriceCents || 18900) / 100).toFixed(2);
+      if ($('billCredit3Price') && !$('billCredit3Price').matches(':focus')) $('billCredit3Price').value = ((c.creditPack3PriceCents || 27900) / 100).toFixed(2);
       if ($('billStripeKey') && !$('billStripeKey').matches(':focus')) {
         $('billStripeKey').value = '';
         $('billStripeKey').placeholder = c.hasStripeSecretKey ? `Ativa (${c.stripeSecretKeyMasked || 'env'}) · vazio mantém` : 'sk_live_...';
@@ -2041,8 +2386,10 @@
         $('billStripeWhSec').placeholder = c.hasStripeWebhookSecret ? `Ativo (${c.stripeWebhookSecretMasked}) · vazio mantém` : 'whsec_...';
       }
       if ($('adminBillingPill')) {
-        $('adminBillingPill').className = 'ai-pill ' + (c.enabled ? 'ok' : 'warn');
-        $('adminBillingPill').textContent = c.hasStripeSecretKey ? 'Pix + Stripe' : 'Pix pronto';
+        $('adminBillingPill').className = 'ai-pill ' + (c.hasMpAccessToken ? 'ok' : 'warn');
+        $('adminBillingPill').textContent = c.hasMpAccessToken
+          ? (c.hasStripeSecretKey ? 'MP Pix + Stripe' : 'Mercado Pago Ativo')
+          : 'Cole Token MP';
       }
     }
     const list = data?.events || [];
@@ -2075,22 +2422,30 @@
 
   $('btnSaveBilling')?.addEventListener('click', async () => {
     setSt($('adminBillingStatus'), 'Salvando...', 'warn');
+    const mpTok = ($('billMpToken')?.value || '').trim();
     const sk = ($('billStripeKey')?.value || '').trim();
     const wh = ($('billStripeWhSec')?.value || '').trim();
     const { res, data } = await apiFetch('/v1/admin/billing/config', {
       method: 'POST',
       body: JSON.stringify({
+        mpAccessToken: mpTok || '__KEEP__',
+        supportWhatsapp: ($('billSupportWa')?.value || '').trim(),
+        testPriceCents: Math.round((Number($('billTestPrice')?.value || 37) || 37) * 100),
         weeklyPriceCents: Math.round((Number($('billWeeklyPrice')?.value || 97) || 97) * 100),
         monthlyPriceCents: Math.round((Number($('billMonthlyPrice')?.value || 297) || 297) * 100),
-        creditPackPriceCents: Math.round((Number($('billCreditPrice')?.value || 79) || 79) * 100),
+        proPriceCents: Math.round((Number($('billProPrice')?.value || 597) || 597) * 100),
+        creditPack1PriceCents: Math.round((Number($('billCreditPrice')?.value || 79) || 79) * 100),
+        creditPack2PriceCents: Math.round((Number($('billCredit2Price')?.value || 189) || 189) * 100),
+        creditPack3PriceCents: Math.round((Number($('billCredit3Price')?.value || 279) || 279) * 100),
         stripeSecretKey: sk || '__KEEP__',
         stripeWebhookSecret: wh || '__KEEP__',
       }),
     });
     if (res.ok && data.ok) {
       renderAdminBilling(data);
-      setSt($('adminBillingStatus'), 'Cobrança salva.', 'ok');
-      toast('Cobrança automática atualizada.', 'ok');
+      await loadClientBillingCatalog();
+      setSt($('adminBillingStatus'), 'Preços & Mercado Pago salvos!', 'ok');
+      toast('Cobrança e tabela de preços atualizadas.', 'ok');
     } else {
       setSt($('adminBillingStatus'), data.error || 'Erro ao salvar.', 'err');
     }

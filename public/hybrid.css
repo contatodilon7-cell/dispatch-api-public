@@ -2411,3 +2411,217 @@ html[data-font="brutal"] .panel-box-head strong {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ===== PLANOS, CRÉDITOS PIX MERCADO PAGO & GUIA ===== */
+.plan-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.credit-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+@media (max-width: 560px) {
+  .plan-cards-grid,
+  .credit-cards-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.plan-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  transition: border-color 160ms ease, transform 160ms var(--ease-out), background-color 160ms ease;
+}
+.plan-card.is-featured {
+  border-color: rgba(var(--gold-rgb), 0.55);
+  background: linear-gradient(180deg, rgba(var(--gold-rgb), 0.09) 0%, rgba(255, 255, 255, 0.02) 100%);
+  box-shadow: 0 0 0 1px rgba(var(--gold-rgb), 0.16) inset;
+}
+.plan-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.plan-card-name {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.plan-card-badge {
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.04);
+}
+.plan-card.is-featured .plan-card-badge {
+  border-color: rgba(var(--gold-rgb), 0.45);
+  color: var(--gold);
+  background: rgba(var(--gold-rgb), 0.14);
+}
+.plan-card-price {
+  font-family: var(--font-mono);
+  font-size: 1.32rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.15;
+}
+.plan-card-price span {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.plan-card-desc {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.plan-card-specs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--ink);
+}
+.plan-card-specs li::before {
+  content: "✓ ";
+  color: var(--ok, #4ade80);
+  font-weight: 700;
+}
+.plan-card-cta {
+  margin-top: auto;
+  padding-top: 6px;
+}
+.plan-card-cta .btn {
+  width: 100%;
+  justify-content: center;
+}
+.quick-credit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px 0;
+}
+.pix-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 10px 0 4px 0;
+}
+.pix-qr-frame {
+  padding: 10px;
+  border-radius: 10px;
+  background: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+}
+.pix-qr-frame img {
+  width: 210px;
+  height: 210px;
+  display: block;
+}
+.pix-copy-row {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+.pix-copy-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.guide-step {
+  display: flex;
+  gap: 11px;
+  align-items: flex-start;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+}
+.guide-step-num {
+  flex: 0 0 26px;
+  height: 26px;
+  border-radius: 99px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gold);
+  background: rgba(var(--gold-rgb), 0.14);
+  border: 1px solid rgba(var(--gold-rgb), 0.42);
+}
+.guide-step-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.guide-step-body strong {
+  display: block;
+  font-size: 0.84rem;
+  color: var(--ink);
+  margin-bottom: 3px;
+}
+.guide-step-body p {
+  margin: 0;
+  font-size: 0.77rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.guide-rules-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+@media (max-width: 520px) {
+  .guide-rules-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.guide-rule-card {
+  padding: 10px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.02);
+}
+.guide-rule-card strong {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--gold);
+  margin-bottom: 4px;
+}
+.guide-rule-card p {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.42;
+  color: var(--ink-2);
+}

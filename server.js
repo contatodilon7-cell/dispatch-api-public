@@ -53,8 +53,12 @@ import {
 } from './cloud-backup.js';
 import {
   DEFAULT_BILLING_CONFIG,
+  buildBillingCatalog,
+  createMercadoPagoPixPayment,
   createOpsAlertEngine,
   createStripeCheckoutSession,
+  findCatalogItem,
+  getMercadoPagoPayment,
   verifyStripeWebhookSignature,
 } from './ops-billing.js';
 import {
@@ -2391,6 +2395,17 @@ app.post('/v1/sec/beacon', requireAuth, (req, res) => {
     actionTaken: 'logged',
   });
   return res.json({ ok: true });
+});
+
+app.post('/v1/auth/update-email', requireAuth, (req, res) => {
+  try {
+    const newEmail = String(req.body?.email || '').trim().toLowerCase();
+    const updated = store.updateUserEmail(req.ctx.user.id, newEmail);
+    audit(req, 'EMAIL_UPDATED', updated, 'E-mail de login atualizado pelo usuário');
+    return res.json({ ok: true, email: updated });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Erro ao atualizar e-mail.' });
+  }
 });
 
 // Password Recovery (self-service 6-digit code via own connected WhatsApp / admin alert + reset token)
@@ -4848,22 +4863,290 @@ function getBillingConfig() {
 function getPublicBillingConfig(req) {
   const c = getBillingConfig();
   const base = resolvePublicBaseUrl(req) || '';
+  const mpTok = String(c.mpAccessToken || process.env.MP_ACCESS_TOKEN || '').trim();
   return {
     enabled: Boolean(c.enabled),
     webhookSecret: c.webhookSecret,
+    hasMpAccessToken: Boolean(mpTok),
+    mpAccessTokenMasked: mpTok ? `${mpTok.slice(0, 10)}••••${mpTok.slice(-4)}` : '',
+    supportWhatsapp: String(c.supportWhatsapp || '').trim(),
     hasStripeSecretKey: Boolean(c.stripeSecretKey || process.env.STRIPE_SECRET_KEY),
     stripeSecretKeyMasked: c.stripeSecretKey ? `${c.stripeSecretKey.slice(0, 7)}••••${c.stripeSecretKey.slice(-4)}` : '',
     hasStripeWebhookSecret: Boolean(c.stripeWebhookSecret),
     stripeWebhookSecretMasked: c.stripeWebhookSecret ? `${c.stripeWebhookSecret.slice(0, 8)}••••${c.stripeWebhookSecret.slice(-4)}` : '',
+    testPriceCents: Number(c.testPriceCents || 3700),
     weeklyPriceCents: Number(c.weeklyPriceCents || 9700),
     monthlyPriceCents: Number(c.monthlyPriceCents || 29700),
-    creditPackAmount: Number(c.creditPackAmount || 1000),
-    creditPackPriceCents: Number(c.creditPackPriceCents || 7900),
+    proPriceCents: Number(c.proPriceCents || 59700),
+    creditPack1Amount: Number(c.creditPack1Amount || c.creditPackAmount || 1000),
+    creditPack1PriceCents: Number(c.creditPack1PriceCents || c.creditPackPriceCents || 7900),
+    creditPack2Amount: Number(c.creditPack2Amount || 3000),
+    creditPack2PriceCents: Number(c.creditPack2PriceCents || 18900),
+    creditPack3Amount: Number(c.creditPack3Amount || 5000),
+    creditPack3PriceCents: Number(c.creditPack3PriceCents || 27900),
+    creditPackAmount: Number(c.creditPack1Amount || c.creditPackAmount || 1000),
+    creditPackPriceCents: Number(c.creditPack1PriceCents || c.creditPackPriceCents || 7900),
     currency: c.currency || 'brl',
+    catalog: buildBillingCatalog(c),
+    mpWebhookUrl: `${base}/v1/billing/webhook/mercadopago`,
     pixWebhookUrl: `${base}/v1/billing/webhook/pix`,
     stripeWebhookUrl: `${base}/v1/billing/webhook/stripe`,
   };
 }
+
+async function reconcileMercadoPagoPayment(mpPayment, fallbackOrder = null) {
+  const paymentId = String(mpPayment?.paymentId || '').trim();
+  if (!paymentId) return { applied: false, status: 'unknown' };
+  const status = String(mpPayment.status || 'pending').toLowerCase();
+  const order = fallbackOrder || store.getBillingOrderByPaymentId(paymentId);
+
+  if (status !== 'approved') {
+    if (order && order.status !== status) {
+      store.markBillingOrderStatus(paymentId, status);
+    }
+    return { applied: false, status, order };
+  }
+
+  let wsId = order?.workspaceId || '';
+  let planName = order?.planName || '';
+  let planCycle = order?.planCycle || '';
+  let daysAdded = Number(order?.daysAdded || 0);
+  let creditsAdded = Number(order?.creditsAdded || 0);
+  let monthlySendLimit = Number(order?.sendLimit || 0);
+  let maxChannels = Number(order?.maxChannels || 0);
+  let aiMonthlyQuota = Number(order?.aiQuota || 0);
+  const amountCents = Number(mpPayment.amountCents || order?.amountCents || 0);
+
+  if (!wsId && mpPayment.externalReference) {
+    const parts = String(mpPayment.externalReference).split('|');
+    if (parts.length >= 2) {
+      wsId = parts[0];
+      const item = findCatalogItem(getBillingConfig(), parts[1]);
+      if (item) {
+        if (item.kind === 'credits') {
+          creditsAdded = item.credits;
+        } else {
+          planName = item.name;
+          planCycle = item.cycle;
+          daysAdded = item.days;
+          monthlySendLimit = item.sendLimit;
+          maxChannels = item.maxChannels;
+          aiMonthlyQuota = item.aiQuota;
+        }
+      }
+    }
+  }
+  if (!wsId) {
+    return { applied: false, status: 'approved', error: 'Conta não vinculada ao pagamento.' };
+  }
+
+  const applied = store.applyWorkspaceRenewal({
+    workspaceId: wsId,
+    provider: 'mercadopago',
+    externalEventId: `mp_${paymentId}`,
+    eventType: 'mercadopago.pix.approved',
+    amountCents,
+    planName,
+    planCycle,
+    daysAdded,
+    creditsAdded,
+    monthlySendLimit,
+    maxChannels,
+    aiMonthlyQuota,
+    rawJson: mpPayment.raw || mpPayment,
+  });
+
+  if (order) {
+    store.markBillingOrderStatus(paymentId, 'approved', mpPayment.dateApproved || new Date().toISOString());
+  }
+
+  const opsCfg = opsAlerts.getConfig();
+  if (!applied.duplicate && opsCfg.onPaymentReceived) {
+    opsAlerts.sendAlert({
+      title: 'Pix Mercado Pago Aprovado',
+      body: `Conta: ${applied.workspace?.name || wsId}\nValor: R$ ${(amountCents / 100).toFixed(2)}\n${daysAdded ? `Plano ${planName} (+${daysAdded} dias)` : ''}${creditsAdded ? `+${creditsAdded} créditos de disparo` : ''}\nVencimento: ${applied.workspace?.planExpiresAt || '—'} · Saldo créditos: ${applied.workspace?.creditBalance || 0}`,
+      throttleKey: `pay:mp_${paymentId}`,
+      force: true,
+    }).catch(() => {});
+  }
+
+  return {
+    applied: true,
+    duplicate: Boolean(applied.duplicate),
+    status: 'approved',
+    workspace: applied.workspace,
+    order: store.getBillingOrderByPaymentId(paymentId) || order,
+  };
+}
+
+app.get('/v1/billing/catalog', requireAuth, (req, res) => {
+  const cfg = getBillingConfig();
+  const ws = store.getWorkspaceById(req.ctx.workspace.id) || req.ctx.workspace;
+  const mpTok = String(cfg.mpAccessToken || process.env.MP_ACCESS_TOKEN || '').trim();
+  const stripeTok = String(cfg.stripeSecretKey || process.env.STRIPE_SECRET_KEY || '').trim();
+  return res.json({
+    ok: true,
+    mpEnabled: Boolean(mpTok),
+    stripeEnabled: Boolean(stripeTok),
+    supportWhatsapp: String(cfg.supportWhatsapp || '').trim(),
+    catalog: buildBillingCatalog(cfg),
+    workspace: publicWorkspaceSummary(ws),
+    sendQuota: store.getSendQuotaState(ws.id),
+    aiQuota: store.getAiQuotaState(ws.id),
+    recentOrders: store.listWorkspaceBillingOrders(ws.id, 10),
+  });
+});
+
+app.post('/v1/billing/pix/create', requireAuth, async (req, res) => {
+  try {
+    const cfg = getBillingConfig();
+    const itemKey = String(req.body?.itemKey || '').trim().toLowerCase();
+    const item = findCatalogItem(cfg, itemKey);
+    if (!item) return res.status(400).json({ ok: false, error: 'Plano ou pacote de créditos inválido.' });
+
+    let targetWs = req.ctx.workspace;
+    let payerEmail = req.ctx.user?.email || '';
+    let payerName = targetWs.name || req.ctx.user?.name || 'Cliente';
+    if (req.ctx.user?.role === 'admin' && req.body?.workspaceId) {
+      const ws = store.getWorkspaceById(String(req.body.workspaceId).trim());
+      if (!ws) return res.status(404).json({ ok: false, error: 'Conta não encontrada.' });
+      targetWs = ws;
+      const list = store.listWorkspacesForAdmin();
+      payerEmail = list.find((x) => x.id === ws.id)?.ownerEmail || payerEmail;
+      payerName = ws.name;
+    }
+
+    const base = resolvePublicBaseUrl(req) || '';
+    const notificationUrl = base && /^https:\/\//i.test(base)
+      ? `${base}/v1/billing/webhook/mercadopago?secret=${encodeURIComponent(cfg.webhookSecret || '')}`
+      : '';
+    const description = item.kind === 'credits'
+      ? `DispatchBrazil · ${item.name} (${targetWs.name})`
+      : `DispatchBrazil · Plano ${item.name} ${item.days}d (${targetWs.name})`;
+
+    const mp = await createMercadoPagoPixPayment({
+      accessToken: cfg.mpAccessToken,
+      amountCents: item.priceCents,
+      description,
+      payerEmail,
+      payerName,
+      externalReference: `${targetWs.id}|${item.key}`,
+      notificationUrl,
+      expirationMinutes: 30,
+    });
+
+    const order = store.createBillingOrder({
+      workspaceId: targetWs.id,
+      provider: 'mercadopago',
+      mpPaymentId: mp.paymentId,
+      itemKey: item.key,
+      itemKind: item.kind,
+      planName: item.kind === 'plan' ? item.name : (targetWs.planName || ''),
+      planCycle: item.kind === 'plan' ? item.cycle : '',
+      daysAdded: item.kind === 'plan' ? item.days : 0,
+      creditsAdded: item.kind === 'credits' ? item.credits : 0,
+      sendLimit: item.kind === 'plan' ? item.sendLimit : 0,
+      maxChannels: item.kind === 'plan' ? item.maxChannels : 0,
+      aiQuota: item.kind === 'plan' ? item.aiQuota : 0,
+      amountCents: item.priceCents,
+      status: mp.status,
+      qrCode: mp.qrCode,
+      qrCodeBase64: mp.qrCodeBase64,
+      ticketUrl: mp.ticketUrl,
+      expiresAt: mp.expiresAt,
+    });
+
+    audit(req, 'MP_PIX_CREATED', targetWs.name, `Pix ${item.name} · R$ ${(item.priceCents / 100).toFixed(2)} · MP #${mp.paymentId}`);
+    return res.json({
+      ok: true,
+      orderId: order.id,
+      paymentId: mp.paymentId,
+      status: mp.status,
+      qrCode: mp.qrCode,
+      qrCodeBase64: mp.qrCodeBase64,
+      ticketUrl: mp.ticketUrl,
+      expiresAt: mp.expiresAt,
+      amountCents: item.priceCents,
+      item,
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Falha ao gerar QR Code Pix no Mercado Pago.' });
+  }
+});
+
+app.get('/v1/billing/pix/:paymentId/status', requireAuth, async (req, res) => {
+  try {
+    const paymentId = String(req.params.paymentId || '').trim();
+    const order = store.getBillingOrderByPaymentId(paymentId);
+    if (!order) return res.status(404).json({ ok: false, error: 'Pedido Pix não encontrado.' });
+    if (req.ctx.user?.role !== 'admin' && order.workspaceId !== req.ctx.workspace.id) {
+      return res.status(403).json({ ok: false, error: 'Acesso negado.' });
+    }
+    if (order.status === 'approved') {
+      const ws = store.getWorkspaceById(order.workspaceId);
+      return res.json({
+        ok: true,
+        paymentId,
+        status: 'approved',
+        paid: true,
+        workspace: ws ? publicWorkspaceSummary(ws) : null,
+        sendQuota: store.getSendQuotaState(order.workspaceId),
+        aiQuota: store.getAiQuotaState(order.workspaceId),
+      });
+    }
+    const cfg = getBillingConfig();
+    const mp = await getMercadoPagoPayment({ accessToken: cfg.mpAccessToken, paymentId });
+    const rec = await reconcileMercadoPagoPayment(mp, order);
+    const ws = store.getWorkspaceById(order.workspaceId);
+    return res.json({
+      ok: true,
+      paymentId,
+      status: rec.status,
+      paid: rec.status === 'approved',
+      workspace: ws ? publicWorkspaceSummary(ws) : null,
+      sendQuota: store.getSendQuotaState(order.workspaceId),
+      aiQuota: store.getAiQuotaState(order.workspaceId),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Falha ao consultar status Pix.' });
+  }
+});
+
+app.get('/v1/billing/webhook/mercadopago', (req, res) => {
+  return res.json({ ok: true, service: 'dispatch-mercadopago-webhook' });
+});
+
+app.post('/v1/billing/webhook/mercadopago', async (req, res) => {
+  try {
+    const cfg = getBillingConfig();
+    if (!cfg.enabled) return res.status(200).json({ ok: true, ignored: true });
+    const mpTok = String(cfg.mpAccessToken || process.env.MP_ACCESS_TOKEN || '').trim();
+    if (!mpTok) return res.status(200).json({ ok: true, ignored: true, reason: 'no_mp_token' });
+
+    const b = req.body || {};
+    const topic = String(b.type || b.topic || req.query?.topic || req.query?.type || '').toLowerCase();
+    const paymentId = String(
+      b.data?.id ||
+      (topic === 'payment' ? (b.id || req.query?.id || req.query?.['data.id']) : '') ||
+      req.query?.['data.id'] ||
+      ''
+    ).trim();
+
+    if (!paymentId) {
+      return res.status(200).json({ ok: true, ignored: true, reason: 'no_payment_id' });
+    }
+    if (topic && !topic.includes('payment')) {
+      return res.status(200).json({ ok: true, ignored: true, reason: `topic_${topic}` });
+    }
+
+    // Always verify live status directly with Mercado Pago API (prevents spoofed webhooks)
+    const mp = await getMercadoPagoPayment({ accessToken: mpTok, paymentId });
+    const rec = await reconcileMercadoPagoPayment(mp);
+    return res.status(200).json({ ok: true, paymentId, status: rec.status, applied: Boolean(rec.applied) });
+  } catch (err) {
+    return res.status(200).json({ ok: false, error: err.message || 'mp_webhook_error' });
+  }
+});
 
 app.get('/v1/admin/billing', requireAuth, requireAdmin, (req, res) => {
   return res.json({
@@ -4876,26 +5159,47 @@ app.get('/v1/admin/billing', requireAuth, requireAdmin, (req, res) => {
 app.post('/v1/admin/billing/config', requireAuth, requireAdmin, (req, res) => {
   const cur = getBillingConfig();
   const b = req.body || {};
+  const p1Amt = b.creditPack1Amount !== undefined
+    ? Math.max(50, Math.round(Number(b.creditPack1Amount) || 1000))
+    : (b.creditPackAmount !== undefined ? Math.max(50, Math.round(Number(b.creditPackAmount) || 1000)) : (cur.creditPack1Amount || cur.creditPackAmount || 1000));
+  const p1Price = b.creditPack1PriceCents !== undefined
+    ? Math.max(100, Math.round(Number(b.creditPack1PriceCents) || 7900))
+    : (b.creditPackPriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPackPriceCents) || 7900)) : (cur.creditPack1PriceCents || cur.creditPackPriceCents || 7900));
+
   const next = {
     ...cur,
     enabled: b.enabled !== undefined ? Boolean(b.enabled) : cur.enabled,
     webhookSecret: b.rotateSecret
       ? 'bilsec_' + crypto.randomBytes(18).toString('hex')
       : (b.webhookSecret !== undefined && b.webhookSecret !== '__KEEP__' ? String(b.webhookSecret).trim().slice(0, 120) || cur.webhookSecret : cur.webhookSecret),
+    mpAccessToken: b.mpAccessToken !== undefined && b.mpAccessToken !== '__KEEP__'
+      ? String(b.mpAccessToken || '').trim().slice(0, 240)
+      : (cur.mpAccessToken || ''),
+    supportWhatsapp: b.supportWhatsapp !== undefined
+      ? String(b.supportWhatsapp || '').replace(/\D/g, '').slice(0, 20)
+      : (cur.supportWhatsapp || ''),
     stripeSecretKey: b.stripeSecretKey !== undefined && b.stripeSecretKey !== '__KEEP__'
       ? String(b.stripeSecretKey || '').trim().slice(0, 200)
       : cur.stripeSecretKey,
     stripeWebhookSecret: b.stripeWebhookSecret !== undefined && b.stripeWebhookSecret !== '__KEEP__'
       ? String(b.stripeWebhookSecret || '').trim().slice(0, 200)
       : cur.stripeWebhookSecret,
+    testPriceCents: b.testPriceCents !== undefined ? Math.max(100, Math.round(Number(b.testPriceCents) || 3700)) : (cur.testPriceCents || 3700),
     weeklyPriceCents: b.weeklyPriceCents !== undefined ? Math.max(100, Math.round(Number(b.weeklyPriceCents) || 9700)) : cur.weeklyPriceCents,
     monthlyPriceCents: b.monthlyPriceCents !== undefined ? Math.max(100, Math.round(Number(b.monthlyPriceCents) || 29700)) : cur.monthlyPriceCents,
-    creditPackAmount: b.creditPackAmount !== undefined ? Math.max(50, Math.round(Number(b.creditPackAmount) || 1000)) : cur.creditPackAmount,
-    creditPackPriceCents: b.creditPackPriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPackPriceCents) || 7900)) : cur.creditPackPriceCents,
+    proPriceCents: b.proPriceCents !== undefined ? Math.max(100, Math.round(Number(b.proPriceCents) || 59700)) : (cur.proPriceCents || 59700),
+    creditPack1Amount: p1Amt,
+    creditPack1PriceCents: p1Price,
+    creditPack2Amount: b.creditPack2Amount !== undefined ? Math.max(50, Math.round(Number(b.creditPack2Amount) || 3000)) : (cur.creditPack2Amount || 3000),
+    creditPack2PriceCents: b.creditPack2PriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPack2PriceCents) || 18900)) : (cur.creditPack2PriceCents || 18900),
+    creditPack3Amount: b.creditPack3Amount !== undefined ? Math.max(50, Math.round(Number(b.creditPack3Amount) || 5000)) : (cur.creditPack3Amount || 5000),
+    creditPack3PriceCents: b.creditPack3PriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPack3PriceCents) || 27900)) : (cur.creditPack3PriceCents || 27900),
+    creditPackAmount: p1Amt,
+    creditPackPriceCents: p1Price,
     currency: String(b.currency || cur.currency || 'brl').toLowerCase().slice(0, 6),
   };
   store.platformSet('billing_config', next);
-  audit(req, 'BILLING_CONFIG_UPDATED', 'billing', `enabled=${next.enabled}, stripe=${Boolean(next.stripeSecretKey)}`);
+  audit(req, 'BILLING_CONFIG_UPDATED', 'billing', `enabled=${next.enabled}, mp=${Boolean(next.mpAccessToken)}, stripe=${Boolean(next.stripeSecretKey)}`);
   return res.json({ ok: true, config: getPublicBillingConfig(req), events: store.listBillingEvents(30) });
 });
 

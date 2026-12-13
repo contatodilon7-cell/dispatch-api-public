@@ -548,6 +548,31 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_billing_ws ON billing_events(workspace_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS billing_orders (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL DEFAULT 'mercadopago',
+      mp_payment_id TEXT UNIQUE NOT NULL,
+      item_key TEXT NOT NULL,
+      item_kind TEXT NOT NULL DEFAULT 'plan',
+      plan_name TEXT NOT NULL DEFAULT '',
+      plan_cycle TEXT NOT NULL DEFAULT '',
+      days_added INTEGER NOT NULL DEFAULT 0,
+      credits_added INTEGER NOT NULL DEFAULT 0,
+      send_limit INTEGER NOT NULL DEFAULT 0,
+      max_channels INTEGER NOT NULL DEFAULT 0,
+      ai_quota INTEGER NOT NULL DEFAULT 0,
+      amount_cents INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'pending',
+      qr_code TEXT NOT NULL DEFAULT '',
+      qr_code_base64 TEXT NOT NULL DEFAULT '',
+      ticket_url TEXT NOT NULL DEFAULT '',
+      expires_at TEXT NOT NULL DEFAULT '',
+      paid_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_billing_orders_ws ON billing_orders(workspace_id, created_at DESC);
   `);
 
   // Safe schema migrations for existing SQLite databases (preserves live sessions & data)
@@ -4352,6 +4377,107 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       if (!u) return null;
       return getWorkspaceById(u.workspace_id);
     },
+    updateUserEmail(userId, newEmail) {
+      const clean = String(newEmail || '').trim().toLowerCase();
+      if (!clean || !clean.includes('@') || clean.length > 140) {
+        throw new Error('Informe um e-mail válido.');
+      }
+      const existing = db.prepare('SELECT id FROM users WHERE LOWER(email) = ? AND id != ?').get(clean, userId);
+      if (existing) throw new Error('Este e-mail já está em uso por outra conta.');
+      db.prepare('UPDATE users SET email = ? WHERE id = ?').run(clean, userId);
+      return clean;
+    },
+    createBillingOrder(order = {}) {
+      const id = 'ord_' + crypto.randomBytes(6).toString('hex');
+      const now = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO billing_orders (
+          id, workspace_id, provider, mp_payment_id, item_key, item_kind,
+          plan_name, plan_cycle, days_added, credits_added, send_limit, max_channels, ai_quota,
+          amount_cents, status, qr_code, qr_code_base64, ticket_url, expires_at, paid_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+      `).run(
+        id,
+        order.workspaceId,
+        String(order.provider || 'mercadopago').slice(0, 32),
+        String(order.mpPaymentId || '').trim(),
+        String(order.itemKey || '').slice(0, 40),
+        String(order.itemKind || 'plan').slice(0, 20),
+        String(order.planName || '').slice(0, 40),
+        String(order.planCycle || '').slice(0, 20),
+        Math.max(0, Math.round(Number(order.daysAdded) || 0)),
+        Math.max(0, Math.round(Number(order.creditsAdded) || 0)),
+        Math.max(0, Math.round(Number(order.sendLimit) || 0)),
+        Math.max(0, Math.round(Number(order.maxChannels) || 0)),
+        Math.max(0, Math.round(Number(order.aiQuota) || 0)),
+        Math.max(0, Math.round(Number(order.amountCents) || 0)),
+        String(order.status || 'pending').slice(0, 24),
+        String(order.qrCode || ''),
+        String(order.qrCodeBase64 || ''),
+        String(order.ticketUrl || ''),
+        String(order.expiresAt || ''),
+        now
+      );
+      return { id, ...order, createdAt: now };
+    },
+    getBillingOrderByPaymentId(mpPaymentId) {
+      const r = db.prepare('SELECT * FROM billing_orders WHERE mp_payment_id = ?').get(String(mpPaymentId || '').trim());
+      if (!r) return null;
+      return {
+        id: r.id,
+        workspaceId: r.workspace_id,
+        provider: r.provider,
+        mpPaymentId: r.mp_payment_id,
+        itemKey: r.item_key,
+        itemKind: r.item_kind,
+        planName: r.plan_name,
+        planCycle: r.plan_cycle,
+        daysAdded: Number(r.days_added || 0),
+        creditsAdded: Number(r.credits_added || 0),
+        sendLimit: Number(r.send_limit || 0),
+        maxChannels: Number(r.max_channels || 0),
+        aiQuota: Number(r.ai_quota || 0),
+        amountCents: Number(r.amount_cents || 0),
+        status: r.status,
+        qrCode: r.qr_code,
+        qrCodeBase64: r.qr_code_base64,
+        ticketUrl: r.ticket_url,
+        expiresAt: r.expires_at,
+        paidAt: r.paid_at,
+        createdAt: r.created_at,
+      };
+    },
+    markBillingOrderStatus(mpPaymentId, status, paidAt = '') {
+      const st = String(status || 'pending').slice(0, 24);
+      db.prepare('UPDATE billing_orders SET status = ?, paid_at = CASE WHEN ? != \'\' THEN ? ELSE paid_at END WHERE mp_payment_id = ?')
+        .run(st, String(paidAt || ''), String(paidAt || ''), String(mpPaymentId || '').trim());
+    },
+    listWorkspaceBillingOrders(workspaceId, limit = 12) {
+      const lim = Math.max(1, Math.min(50, Number(limit) || 12));
+      return db.prepare(`
+        SELECT id, workspace_id, provider, mp_payment_id, item_key, item_kind, plan_name,
+               days_added, credits_added, amount_cents, status, expires_at, paid_at, created_at
+        FROM billing_orders
+        WHERE workspace_id = ?
+        ORDER BY created_at DESC
+        LIMIT ?
+      `).all(workspaceId, lim).map((r) => ({
+        id: r.id,
+        workspaceId: r.workspace_id,
+        provider: r.provider,
+        mpPaymentId: r.mp_payment_id,
+        itemKey: r.item_key,
+        itemKind: r.item_kind,
+        planName: r.plan_name,
+        daysAdded: Number(r.days_added || 0),
+        creditsAdded: Number(r.credits_added || 0),
+        amountCents: Number(r.amount_cents || 0),
+        status: r.status,
+        expiresAt: r.expires_at,
+        paidAt: r.paid_at,
+        createdAt: r.created_at,
+      }));
+    },
     applyWorkspaceRenewal({
       workspaceId,
       provider = 'pix',
@@ -4359,8 +4485,12 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       eventType = 'payment.paid',
       amountCents = 0,
       planName = '',
+      planCycle = '',
       daysAdded = 0,
       creditsAdded = 0,
+      monthlySendLimit = 0,
+      maxChannels = 0,
+      aiMonthlyQuota = 0,
       rawJson = '{}',
     }) {
       const extId = String(externalEventId || '').trim() || `evt_${crypto.randomBytes(8).toString('hex')}`;
@@ -4384,12 +4514,24 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       }
       const nextCredits = Number(ws.creditBalance || 0) + creds;
       const nextPlanName = String(planName || ws.planName || 'Mensal').trim().slice(0, 40);
-      const nextCycle = days > 0 && days <= 10 ? 'weekly' : (days >= 25 ? 'monthly' : ws.planCycle);
+      const nextCycle = planCycle === 'weekly' || planCycle === 'monthly'
+        ? planCycle
+        : (days > 0 && days <= 10 ? 'weekly' : (days >= 25 ? 'monthly' : ws.planCycle));
+      const nextLimit = Number(monthlySendLimit) > 0 ? Math.round(Number(monthlySendLimit)) : Number(ws.monthlySendLimit || 0);
+      const nextMaxCh = Number(maxChannels) > 0 ? Math.max(1, Math.min(20, Math.round(Number(maxChannels)))) : Number(ws.maxChannels || 1);
+      const nextAiQuota = Number(aiMonthlyQuota) > 0 ? Math.round(Number(aiMonthlyQuota)) : Number(ws.aiMonthlyQuota || 0);
       db.prepare(`
         UPDATE workspaces
-        SET status = 'active', plan_expires_at = ?, credit_balance = ?, plan_name = ?, plan_cycle = ?
+        SET status = 'active',
+            plan_expires_at = ?,
+            credit_balance = ?,
+            plan_name = ?,
+            plan_cycle = ?,
+            monthly_send_limit = ?,
+            max_channels = ?,
+            ai_monthly_quota = ?
         WHERE id = ?
-      `).run(nextExpires, nextCredits, nextPlanName, nextCycle, ws.id);
+      `).run(nextExpires, nextCredits, nextPlanName, nextCycle, nextLimit, nextMaxCh, nextAiQuota, ws.id);
 
       const id = 'bil_' + crypto.randomBytes(6).toString('hex');
       const now = new Date().toISOString();

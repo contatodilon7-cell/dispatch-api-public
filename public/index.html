@@ -224,6 +224,18 @@
         </div>
       </div>
 
+      <form id="changeEmailForm" class="panel-box" style="margin-bottom:12px">
+        <div class="panel-box-head"><strong>Alterar e-mail de login</strong></div>
+        <div class="field" style="margin-bottom:10px">
+          <label for="newEmailInput">Novo e-mail</label>
+          <input id="newEmailInput" type="email" autocomplete="email" placeholder="seuemail@dominio.com" required />
+        </div>
+        <div class="btn-row">
+          <button id="btnChangeEmail" class="btn btn-secondary btn-sm" type="submit">Salvar e-mail</button>
+          <span id="changeEmailStatus" class="inline-status"></span>
+        </div>
+      </form>
+
       <form id="changePassForm" class="panel-box" style="margin-bottom:12px">
         <div class="panel-box-head"><strong>Alterar senha</strong></div>
         <div class="field" style="margin-bottom:8px">
@@ -493,6 +505,9 @@
         <button class="tab-btn" role="tab" id="tab-canal" aria-controls="view-canal" aria-selected="false" data-tab="canal" type="button">
           <span class="tab-ico" data-sym="canal" aria-hidden="true"></span>
           <span>Canal</span> <span class="tab-dot-alert" id="tabCanalDot"></span>
+        </button>
+        <button class="tab-btn" role="tab" id="tab-plano" aria-controls="view-plano" aria-selected="false" data-tab="plano" type="button">
+          <span>Plano &amp; Guia</span>
         </button>
         <button class="tab-btn is-hidden" role="tab" id="tab-contas" aria-controls="view-contas" aria-selected="false" data-tab="contas" type="button">
           <span>Contas</span>
@@ -2297,6 +2312,154 @@
           </details>
         </div>
 
+        <!-- VIEW: PLANO, CRÉDITOS PIX & INSTRUÇÕES (CLIENTES E ADMIN) -->
+        <div id="view-plano" class="view" role="tabpanel" aria-labelledby="tab-plano">
+          <div class="section-head">
+            <div class="section-title-wrap">
+              <h2>Plano, Créditos &amp; Instruções</h2>
+            </div>
+            <button id="btnReloadPlano" class="link-btn" type="button">Atualizar</button>
+          </div>
+
+          <div class="sec-sub-tabs" role="tablist" aria-label="Subseções de plano e guia" style="margin-bottom:12px">
+            <button class="sub-tab-btn" type="button" data-plano-sub="planos" aria-selected="true">Planos &amp; Créditos Pix</button>
+            <button class="sub-tab-btn" type="button" data-plano-sub="guia" aria-selected="false">Instruções (Guia Rápido)</button>
+          </div>
+
+          <!-- SUB-PANE 1: MEU PLANO & RECARGA PIX -->
+          <div id="planoPanePlanos">
+            <div class="sec-kpi-grid" style="margin-bottom:12px">
+              <div class="sec-kpi-card">
+                <span class="sec-kpi-label">Plano atual</span>
+                <strong id="cliPlanName" class="sec-kpi-val">—</strong>
+                <span id="cliPlanExp" class="sec-kpi-sub">Vencimento: —</span>
+              </div>
+              <div class="sec-kpi-card">
+                <span class="sec-kpi-label">Cota do ciclo</span>
+                <strong id="cliPlanCycleLeft" class="sec-kpi-val">—</strong>
+                <span id="cliPlanCycleMeta" class="sec-kpi-sub">Disparos restantes</span>
+              </div>
+              <div class="sec-kpi-card">
+                <span class="sec-kpi-label">Créditos extras</span>
+                <strong id="cliCreditsBal" class="sec-kpi-val">0</strong>
+                <span class="sec-kpi-sub">Não expiram</span>
+              </div>
+              <div class="sec-kpi-card">
+                <span class="sec-kpi-label">Chips ativos</span>
+                <strong id="cliMaxChips" class="sec-kpi-val">1</strong>
+                <span id="cliAiQuotaMeta" class="sec-kpi-sub">IA: —</span>
+              </div>
+            </div>
+
+            <div class="panel-box" style="margin-bottom:12px">
+              <div class="panel-box-head">
+                <strong>Planos (Renovação / Upgrade via Pix QR Code)</strong>
+                <span id="cliMpPill" class="ai-pill ok">Pix Mercado Pago</span>
+              </div>
+              <p class="helper" style="margin:0 0 10px 0">Pagamento via QR Code Pix com liberação automática na hora. Se já tiver dias restantes, os novos dias somam ao seu vencimento atual.</p>
+              <div id="clientPlansGrid" class="plan-cards-grid">
+                <div class="stage-feed-empty">Carregando planos...</div>
+              </div>
+            </div>
+
+            <div class="panel-box" style="margin-bottom:12px">
+              <div class="panel-box-head">
+                <strong>Adicionar Créditos de Disparo (Recarga Avulsa)</strong>
+                <span class="field-meta">Sem prazo de validade</span>
+              </div>
+              <p class="helper" style="margin:0 0 10px 0">Precisa disparar mais antes do plano virar? Os créditos entram na hora após o Pix e só são consumidos quando a cota do ciclo acabar.</p>
+              <div id="clientCreditsGrid" class="credit-cards-grid">
+                <div class="stage-feed-empty">Carregando pacotes...</div>
+              </div>
+            </div>
+
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Últimos pedidos Pix desta conta</strong>
+              </div>
+              <div id="clientOrdersList" class="item-list">
+                <div class="stage-feed-empty">Nenhum pedido Pix gerado ainda.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUB-PANE 2: INSTRUÇÕES / GUIA RÁPIDO -->
+          <div id="planoPaneGuia" style="display:none">
+            <div class="panel-box" style="margin-bottom:12px">
+              <div class="panel-box-head">
+                <strong>Guia Rápido · Do zero ao 1º disparo seguro</strong>
+                <span class="ai-pill ok">5 passos</span>
+              </div>
+              <div class="guide-steps">
+                <div class="guide-step">
+                  <span class="guide-step-num">1</span>
+                  <div class="guide-step-body">
+                    <strong>Conecte seu chip na aba Canal</strong>
+                    <p>Abra <strong>Canal</strong>, escaneie o QR Code no WhatsApp do celular e aguarde o selo verde <em>Conectado</em>. Se o chip tiver menos de 15 dias de uso, ligue o <strong>Modo Chip Novo</strong> (rampa automática de 20 → 250 envios/dia).</p>
+                  </div>
+                </div>
+                <div class="guide-step">
+                  <span class="guide-step-num">2</span>
+                  <div class="guide-step-body">
+                    <strong>Mande 1 teste pro seu próprio número</strong>
+                    <p>Antes de soltar qualquer campanha, clique em <strong>Enviar 1 teste pro meu número</strong> na aba <strong>Canal</strong> para confirmar que o chip está entregando liso.</p>
+                  </div>
+                </div>
+                <div class="guide-step">
+                  <span class="guide-step-num">3</span>
+                  <div class="guide-step-body">
+                    <strong>Suba sua lista ou puxe direto do Tracking (aba Fila)</strong>
+                    <p>Cole no formato <code class="inline-code">nome;numero;email;documento;valor;etapa</code>, suba um <code class="inline-code">.CSV</code> ou clique em <strong>Tracking</strong>. Mantenha <strong>Validar WhatsApp antes de enviar</strong> ativado: números sem WhatsApp são pulados sem gastar sua cota.</p>
+                  </div>
+                </div>
+                <div class="guide-step">
+                  <span class="guide-step-num">4</span>
+                  <div class="guide-step-body">
+                    <strong>Deixe cada mensagem única com variáveis + spintax</strong>
+                    <p>Use <code class="inline-code">{{primeiro_nome}}</code>, <code class="inline-code">{{saudacao}}</code> e variações como <code class="inline-code">{Oi|Olá|Tudo bem}</code>. Isso evita texto repetido e reduz drasticamente bloqueios.</p>
+                  </div>
+                </div>
+                <div class="guide-step">
+                  <span class="guide-step-num">5</span>
+                  <div class="guide-step-body">
+                    <strong>Dispare com cadência humana e acompanhe no Rastro</strong>
+                    <p>Trabalhe com intervalo entre <strong>60s e 90s</strong> (ou aleatório). Se ocorrerem 5 falhas seguidas no chip, o Dispatch pausa a fila automaticamente para proteger seu número.</p>
+                  </div>
+                </div>
+              </div>
+              <div class="btn-row" style="margin-top:10px">
+                <button class="btn btn-primary btn-sm" type="button" data-jump-tab="canal">Ir para Canal (QR)</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-jump-tab="fila">Ir para Fila</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-plano-jump="planos">Ver Planos &amp; Créditos</button>
+              </div>
+            </div>
+
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Regras de Ouro · Créditos &amp; Blindagem de Chip</strong>
+              </div>
+              <div class="guide-rules-grid">
+                <div class="guide-rule-card">
+                  <strong>Ordem de consumo dos disparos</strong>
+                  <p>O sistema consome primeiro a cota do seu plano (Semanal/Mensal). Só depois que a cota do ciclo zera é que ele puxa dos seus <strong>créditos extras</strong> (que nunca vencem).</p>
+                </div>
+                <div class="guide-rule-card">
+                  <strong>Número inválido não gasta cota</strong>
+                  <p>Com a validação prévia ligada na Fila, números que não têm WhatsApp são filtrados automaticamente sem descontar envio do seu saldo.</p>
+                </div>
+                <div class="guide-rule-card">
+                  <strong>Chip novo x Chip aquecido</strong>
+                  <p>Chip zerado: comece em 20–35/dia (Modo Chip Novo). Chip aquecido: 150–300/dia por chip. Precisa escalar? Suba para o Mensal (2 chips) ou Pro (5 chips) com proxy por chip.</p>
+                </div>
+                <div class="guide-rule-card">
+                  <strong>Renovação instantânea via Pix</strong>
+                  <p>Pagou o QR Code Mercado Pago na aba <strong>Planos &amp; Créditos</strong>? Em poucos segundos o plano/crédito libera automático sem precisar mandar comprovante.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- VIEW: CONTAS (ADMIN ONLY) -->
         <div id="view-contas" class="view is-admin-hidden" role="tabpanel" aria-labelledby="tab-contas">
           <div class="section-head">
@@ -2386,8 +2549,9 @@
                 <label for="newCliPlan">Nível</label>
                 <select id="newCliPlan">
                   <option value="teste" selected>Teste · 7 dias · 200</option>
-                  <option value="semanal">Semanal · 7 dias · 800</option>
-                  <option value="mensal">Mensal · 30 dias · 4000</option>
+                  <option value="semanal">Semanal · 7 dias · 1200</option>
+                  <option value="mensal">Mensal · 30 dias · 5000</option>
+                  <option value="pro">Pro · 30 dias · 15000</option>
                   <option value="manual">Manual</option>
                 </select>
               </div>
@@ -2546,49 +2710,98 @@
 
           <div class="panel-box" style="margin-top:12px">
             <div class="panel-box-head">
-              <strong>Cobrança &amp; Renovação Automática (Pix / Stripe)</strong>
-              <span id="adminBillingPill" class="ai-pill ok">pronto</span>
+              <strong>Cobrança &amp; Pix QR Code Automático (Mercado Pago)</strong>
+              <span id="adminBillingPill" class="ai-pill warn">configurar MP</span>
             </div>
-            <p class="helper" style="margin:0 0 8px 0">Qualquer gateway Pix (Mercado Pago, Asaas, Kiwify, Kirvano, Cakto, OpenPix, PushinPay) ou Stripe renova o vencimento e soma créditos sozinho.</p>
-            <div class="code-line" style="margin-bottom:6px">
-              <span id="billingPixUrl" class="mono" style="font-size:0.72rem">POST /v1/billing/webhook/pix</span>
-              <button class="link-btn" type="button" data-copy-target="billingPixUrl">Copiar Pix</button>
-            </div>
-            <div class="code-line" style="margin-bottom:6px">
-              <span id="billingPixSecret" class="mono" style="font-size:0.72rem">X-Billing-Secret: ...</span>
-              <button class="link-btn" type="button" data-copy-target="billingPixSecret">Copiar Secret</button>
+            <p class="helper" style="margin:0 0 8px 0">Cole seu <strong>Access Token de Produção</strong> do Mercado Pago para gerar QR Code Pix nativo dentro do painel do cliente e liberar planos/créditos automaticamente na hora.</p>
+            <div class="grid-2">
+              <div class="field" style="margin-bottom:6px">
+                <label for="billMpToken">Mercado Pago Access Token (APP_USR-...)</label>
+                <input id="billMpToken" class="mono" type="password" placeholder="APP_USR-... (vazio mantém atual)" autocomplete="off" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billSupportWa">WhatsApp Comercial / Suporte (com DDI)</label>
+                <input id="billSupportWa" class="mono" type="text" placeholder="5511999999999 (opcional)" autocomplete="off" />
+              </div>
             </div>
             <div class="code-line" style="margin-bottom:8px">
-              <span id="billingStripeUrl" class="mono" style="font-size:0.72rem">POST /v1/billing/webhook/stripe</span>
-              <button class="link-btn" type="button" data-copy-target="billingStripeUrl">Copiar Stripe</button>
+              <span id="billingMpUrl" class="mono" style="font-size:0.72rem">POST /v1/billing/webhook/mercadopago</span>
+              <button class="link-btn" type="button" data-copy-target="billingMpUrl">Copiar Webhook MP</button>
             </div>
-            <div class="grid-3">
-              <div class="field" style="margin-bottom:6px">
-                <label for="billWeeklyPrice">Semanal (R$)</label>
-                <input id="billWeeklyPrice" class="mono" type="number" step="0.01" min="1" value="97" />
-              </div>
-              <div class="field" style="margin-bottom:6px">
-                <label for="billMonthlyPrice">Mensal (R$)</label>
-                <input id="billMonthlyPrice" class="mono" type="number" step="0.01" min="1" value="297" />
-              </div>
-              <div class="field" style="margin-bottom:6px">
-                <label for="billCreditPrice">Pacote +1000 créd. (R$)</label>
-                <input id="billCreditPrice" class="mono" type="number" step="0.01" min="1" value="79" />
-              </div>
+
+            <div class="panel-box-head" style="margin-top:6px;margin-bottom:6px">
+              <strong style="font-size:0.8rem">Tabela de Preços · Planos (R$)</strong>
+              <span class="field-meta">Reflete na aba Plano &amp; Guia</span>
             </div>
             <div class="grid-2">
               <div class="field" style="margin-bottom:6px">
-                <label for="billStripeKey">Stripe Secret Key (opcional)</label>
-                <input id="billStripeKey" class="mono" type="password" placeholder="sk_live_... (vazio mantém atual)" autocomplete="off" />
+                <label for="billTestPrice">Teste · 7d · 200 envios (R$)</label>
+                <input id="billTestPrice" class="mono" type="number" step="0.01" min="1" value="37" />
               </div>
               <div class="field" style="margin-bottom:6px">
-                <label for="billStripeWhSec">Stripe Webhook Secret (whsec_...)</label>
-                <input id="billStripeWhSec" class="mono" type="password" placeholder="whsec_... (vazio mantém atual)" autocomplete="off" />
+                <label for="billWeeklyPrice">Semanal · 7d · 1.200 envios (R$)</label>
+                <input id="billWeeklyPrice" class="mono" type="number" step="0.01" min="1" value="97" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billMonthlyPrice">Mensal · 30d · 5.000 envios (R$)</label>
+                <input id="billMonthlyPrice" class="mono" type="number" step="0.01" min="1" value="297" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billProPrice">Pro · 30d · 15.000 envios (R$)</label>
+                <input id="billProPrice" class="mono" type="number" step="0.01" min="1" value="597" />
               </div>
             </div>
+
+            <div class="panel-box-head" style="margin-top:6px;margin-bottom:6px">
+              <strong style="font-size:0.8rem">Tabela de Preços · Créditos Extras (R$)</strong>
+              <span class="field-meta">Recarga avulsa sem validade</span>
+            </div>
+            <div class="grid-3">
+              <div class="field" style="margin-bottom:6px">
+                <label for="billCreditPrice">+1.000 disparos (R$)</label>
+                <input id="billCreditPrice" class="mono" type="number" step="0.01" min="1" value="79" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billCredit2Price">+3.000 disparos (R$)</label>
+                <input id="billCredit2Price" class="mono" type="number" step="0.01" min="1" value="189" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billCredit3Price">+5.000 disparos (R$)</label>
+                <input id="billCredit3Price" class="mono" type="number" step="0.01" min="1" value="279" />
+              </div>
+            </div>
+
+            <details class="api-ref" style="margin:6px 0 8px 0">
+              <summary>Outros gateways (Webhook Pix genérico / Stripe)</summary>
+              <div class="api-ref-body" style="padding-top:8px">
+                <div class="code-line" style="margin-bottom:6px">
+                  <span id="billingPixUrl" class="mono" style="font-size:0.72rem">POST /v1/billing/webhook/pix</span>
+                  <button class="link-btn" type="button" data-copy-target="billingPixUrl">Copiar Pix</button>
+                </div>
+                <div class="code-line" style="margin-bottom:6px">
+                  <span id="billingPixSecret" class="mono" style="font-size:0.72rem">X-Billing-Secret: ...</span>
+                  <button class="link-btn" type="button" data-copy-target="billingPixSecret">Copiar Secret</button>
+                </div>
+                <div class="code-line" style="margin-bottom:8px">
+                  <span id="billingStripeUrl" class="mono" style="font-size:0.72rem">POST /v1/billing/webhook/stripe</span>
+                  <button class="link-btn" type="button" data-copy-target="billingStripeUrl">Copiar Stripe</button>
+                </div>
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="billStripeKey">Stripe Secret Key (opcional)</label>
+                    <input id="billStripeKey" class="mono" type="password" placeholder="sk_live_... (vazio mantém atual)" autocomplete="off" />
+                  </div>
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="billStripeWhSec">Stripe Webhook Secret (whsec_...)</label>
+                    <input id="billStripeWhSec" class="mono" type="password" placeholder="whsec_... (vazio mantém atual)" autocomplete="off" />
+                  </div>
+                </div>
+              </div>
+            </details>
+
             <div class="btn-row" style="margin-bottom:8px">
-              <button id="btnSaveBilling" class="btn btn-primary btn-sm" type="button">Salvar cobrança</button>
-              <button id="btnRotateBillingSecret" class="btn btn-secondary btn-sm" type="button">Girar secret Pix</button>
+              <button id="btnSaveBilling" class="btn btn-primary btn-sm" type="button">Salvar preços &amp; Mercado Pago</button>
+              <button id="btnRotateBillingSecret" class="btn btn-secondary btn-sm" type="button">Girar secret</button>
               <span id="adminBillingStatus" class="inline-status"></span>
             </div>
             <div id="adminBillingEventsList" class="item-list">
@@ -3143,8 +3356,9 @@
           <label for="editPlanLevel">Nível</label>
           <select id="editPlanLevel">
             <option value="teste">Teste · 7 dias · 200</option>
-            <option value="semanal">Semanal · 7 dias · 800</option>
-            <option value="mensal">Mensal · 30 dias · 4000</option>
+            <option value="semanal">Semanal · 7 dias · 1200</option>
+            <option value="mensal">Mensal · 30 dias · 5000</option>
+            <option value="pro">Pro · 30 dias · 15000</option>
             <option value="manual">Manual</option>
           </select>
         </div>
@@ -3172,18 +3386,54 @@
       </div>
       <div class="grid-2">
         <div class="field" style="margin-bottom:8px">
-          <label for="editPlanCredit">Adicionar crédito</label>
+          <label for="editPlanCredit">Adicionar créditos (+)</label>
           <input id="editPlanCredit" class="mono" type="number" value="0" />
         </div>
         <div class="field" style="margin-bottom:8px">
-          <label>Saldo atual</label>
+          <label>Saldo atual de créditos</label>
           <strong id="editPlanCreditNow" style="display:block;padding-top:8px">0</strong>
         </div>
       </div>
+      <div class="quick-credit-bar" aria-label="Atalhos para adicionar créditos">
+        <button class="btn btn-secondary btn-sm" type="button" data-quick-credit="500">+500</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-quick-credit="1000">+1.000</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-quick-credit="3000">+3.000</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-quick-credit="5000">+5.000</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-quick-credit="0">Zerar</button>
+      </div>
       <div class="btn-row">
-        <button id="btnSavePlan" class="btn btn-primary btn-sm" type="button">Salvar plano</button>
+        <button id="btnSavePlan" class="btn btn-primary btn-sm" type="button">Salvar plano &amp; créditos</button>
         <button id="btnCancelPlan" class="btn btn-secondary btn-sm" type="button">Cancelar</button>
         <span id="planModalStatus" class="inline-status"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- MERCADO PAGO PIX QR CODE MODAL -->
+  <div id="mpPixModal" class="modal-backdrop is-front" style="z-index:1250" role="dialog" aria-modal="true" aria-labelledby="mpPixTitle">
+    <div class="modal-box" style="max-width:430px">
+      <div class="modal-head">
+        <h3 id="mpPixTitle">Pagar com Pix · Mercado Pago</h3>
+        <button id="btnCloseMpPix" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+      </div>
+      <div class="pix-qr-box">
+        <div style="display:flex;flex-direction:column;gap:2px;align-items:center">
+          <strong id="mpPixItemLabel" style="font-size:0.95rem">—</strong>
+          <span id="mpPixAmountLabel" class="mono" style="font-size:1.15rem;color:var(--gold);font-weight:700">R$ 0,00</span>
+          <span id="mpPixMetaLabel" class="helper" style="margin:0">Escaneie o QR Code no app do seu banco ou copie o código Pix abaixo.</span>
+        </div>
+        <div id="mpPixQrFrame" class="pix-qr-frame" style="display:none">
+          <img id="mpPixQrImg" alt="QR Code Pix Mercado Pago" />
+        </div>
+        <div class="pix-copy-row">
+          <input id="mpPixCodeInput" class="mono" type="text" readonly placeholder="Código Pix Copia e Cola..." />
+          <button id="btnCopyMpPix" class="btn btn-primary btn-sm" type="button">Copiar Pix</button>
+        </div>
+        <span id="mpPixStatusPill" class="ai-pill warn">Aguardando pagamento Pix...</span>
+        <div class="btn-row" style="justify-content:center;width:100%">
+          <button id="btnCheckMpPixNow" class="btn btn-secondary btn-sm" type="button">Já paguei · Verificar</button>
+          <a id="mpPixTicketLink" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener" style="display:none">Abrir recibo MP</a>
+        </div>
       </div>
     </div>
   </div>
