@@ -864,7 +864,18 @@ const OFFICIAL_ART = {
 function lockClientPanelTheme(cfg) {
   const base = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
   const bg = CLIENT_ARTS.includes(base.bgSrc) ? base.bgSrc : OFFICIAL_ART.bgSrc;
-  return { ...base, ...OFFICIAL_ART, bgSrc: bg };
+  const layout = base.layout === 'full' || base.layout === 'wide' || base.layout === 'split' ? base.layout : 'split';
+  let consoleWidth = Number(base.consoleWidth);
+  if (!Number.isFinite(consoleWidth)) consoleWidth = 0;
+  consoleWidth = Math.max(0, Math.min(1120, Math.round(consoleWidth)));
+  return {
+    ...base,
+    ...OFFICIAL_ART,
+    bgSrc: bg,
+    layout,
+    consoleWidth,
+    consoleAutoHover: base.consoleAutoHover === true,
+  };
 }
 
 async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, channelId = '') {
@@ -1867,7 +1878,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.3.7',
+    version: '3.3.8',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),

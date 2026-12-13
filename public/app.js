@@ -505,7 +505,10 @@
     const pane = $('consoleMain');
     const bounds = getConsoleBounds();
     if (!shell || !pane || !isConsoleResizableActive()) {
-      if (commitSaved) applyTheme({ ...themeCfg, consoleWidth: targetPx > 0 ? targetPx : 0 });
+      if (commitSaved) {
+        applyTheme({ ...themeCfg, consoleWidth: targetPx > 0 ? targetPx : 0 });
+        scheduleClientThemeSave();
+      }
       return;
     }
 
@@ -519,6 +522,7 @@
       themeCfg = sanitizeTheme({ ...themeCfg, consoleWidth: targetPx > 0 ? endPx : 0 });
       themeCfg.updatedAt = Date.now();
       try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+      scheduleClientThemeSave();
     }
 
     shell.classList.remove('is-console-animating');
@@ -541,12 +545,59 @@
     });
   }
 
+  function clientThemeView(stored) {
+    const clientBg = CLIENT_ARTS.has(stored.bgSrc) ? stored.bgSrc : OFFICIAL_ART.bgSrc;
+    const layout = stored.layout === 'full' || stored.layout === 'wide' || stored.layout === 'split'
+      ? stored.layout
+      : 'split';
+    let consoleWidth = Number(stored.consoleWidth);
+    if (!Number.isFinite(consoleWidth)) consoleWidth = 0;
+    consoleWidth = Math.max(0, Math.min(1120, Math.round(consoleWidth)));
+    return {
+      ...stored,
+      ...OFFICIAL_ART,
+      bgSrc: clientBg,
+      layout,
+      consoleWidth,
+      consoleAutoHover: stored.consoleAutoHover === true,
+    };
+  }
+
+  let clientThemeSaveTimer = null;
+  async function saveClientThemeNow(okMsg) {
+    if (!sessionAuthed || themeOwner) return false;
+    clearTimeout(clientThemeSaveTimer);
+    themeCfg.updatedAt = Date.now();
+    try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+    try {
+      const r = await fetch('/v1/panel-config', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({ config: themeCfg }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (r.ok && data.ok) {
+        if (okMsg) showToast(okMsg, 'ok');
+        return true;
+      }
+      showToast(data.error || 'Não salvou nesta conta.', 'err');
+      return false;
+    } catch {
+      showToast('Sem conexão com o servidor.', 'err');
+      return false;
+    }
+  }
+  function scheduleClientThemeSave() {
+    if (!sessionAuthed || themeOwner) return;
+    clearTimeout(clientThemeSaveTimer);
+    clientThemeSaveTimer = setTimeout(() => { saveClientThemeNow(''); }, 450);
+  }
+
   function applyTheme(cfg, persistLocal = true) {
     const prevLayout = themeCfg.layout;
     const prevWidth = Number(themeCfg.consoleWidth || 0);
     const stored = sanitizeTheme(cfg);
-    const clientBg = CLIENT_ARTS.has(stored.bgSrc) ? stored.bgSrc : OFFICIAL_ART.bgSrc;
-    const view = themeOwner ? stored : { ...stored, ...OFFICIAL_ART, bgSrc: clientBg };
+    const view = themeOwner ? stored : clientThemeView(stored);
     themeCfg = view;
     const root = document.documentElement;
     root.setAttribute('data-theme', themeCfg.theme);
@@ -881,6 +932,7 @@
         themeCfg.updatedAt = Date.now();
         try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
         syncConsoleWidthState();
+        scheduleClientThemeSave();
       };
 
       rail.addEventListener('pointermove', onMove);
@@ -919,6 +971,7 @@
       clearTimeout(leaveTimer);
       consoleHoverExpanded = false;
       applyTheme({ ...themeCfg, consoleAutoHover: Boolean(enabled) }, true);
+      scheduleClientThemeSave();
       if (notify) {
         showToast(
           enabled
@@ -989,6 +1042,7 @@
     $('rngConsoleWidth')?.addEventListener('input', (e) => {
       consoleHoverExpanded = false;
       applyTheme({ ...themeCfg, consoleWidth: Number(e.target.value) }, true);
+      scheduleClientThemeSave();
     });
     $('btnResetConsoleWidth')?.addEventListener('click', () => {
       consoleHoverExpanded = false;
@@ -1086,30 +1140,19 @@
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, bgSrc: btn.dataset.bgPreset }));
   });
   document.querySelectorAll('[data-client-bg]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    btn.addEventListener('click', () => {
       applyTheme({ ...themeCfg, bgSrc: btn.dataset.clientBg });
-      if (!sessionAuthed || themeOwner) return;
-      themeCfg.updatedAt = Date.now();
-      try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
-      try {
-        const r = await fetch('/v1/panel-config', {
-          method: 'POST',
-          headers: tokenHeaders(),
-          body: JSON.stringify({ config: themeCfg }),
-        });
-        const data = await r.json();
-        if (r.ok && data.ok) showToast('Arte salva nesta conta.', 'ok');
-        else showToast(data.error || 'Não salvou a arte.', 'err');
-      } catch {
-        showToast('Sem conexão com o servidor.', 'err');
-      }
+      saveClientThemeNow('Arte salva nesta conta.');
     });
   });
   document.querySelectorAll('[data-fit-opt]').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, fit: btn.dataset.fitOpt }));
   });
   document.querySelectorAll('[data-layout-opt]').forEach((btn) => {
-    btn.addEventListener('click', () => applyTheme({ ...themeCfg, layout: btn.dataset.layoutOpt }));
+    btn.addEventListener('click', () => {
+      applyTheme({ ...themeCfg, layout: btn.dataset.layoutOpt });
+      saveClientThemeNow('Modo de tela salvo nesta conta.');
+    });
   });
   document.querySelectorAll('[data-theme-opt]').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, theme: btn.dataset.themeOpt, customAccent: '' }));
