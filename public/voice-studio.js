@@ -934,12 +934,19 @@
 
   function revealInConsole(el) {
     const body = document.querySelector('.console-body');
+    const pane = document.querySelector('.console-pane');
+    if (pane && pane.scrollTop) pane.scrollTop = 0;
     if (!body || !el) return;
-    const br = body.getBoundingClientRect();
-    const er = el.getBoundingClientRect();
-    if (er.bottom > br.bottom - 8 || er.top < br.top + 4) {
-      body.scrollTop += er.top - br.top - 10;
-    }
+    requestAnimationFrame(() => {
+      if (pane && pane.scrollTop) pane.scrollTop = 0;
+      const br = body.getBoundingClientRect();
+      const er = el.getBoundingClientRect();
+      if (er.bottom > br.bottom - 12) {
+        body.scrollTop += (er.bottom - br.bottom) + 18;
+      } else if (er.top < br.top + 8) {
+        body.scrollTop -= (br.top - er.top) + 12;
+      }
+    });
   }
 
   // ---- Direct Dispatch Voice Controls ----

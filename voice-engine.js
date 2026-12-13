@@ -635,7 +635,10 @@ export function extractAndStripUrls(text) {
 
 export function detectTextLanguage(text) {
   const s = ` ${String(text || '').toLowerCase()} `;
-  if (/[¿¡]|\b(hola|gracias|pago|pendiente|puedo|ayudar|quieres|cuenta|pedido|préstamo|prestamo|pesos|spei|avísame|avisame|todavía|todavia)\b/i.test(s)) {
+  if (/[ãõç]|r\$|\b(você|voce|olá|nao|não|está|tudo bem|boa tarde|boa noite|bom dia|obrigado|obrigada|pra|dúvida|duvida|simulação|simulacao|passando|chamar aqui|possa|te ajudar|seu pedido|seu pagamento)\b/i.test(s)) {
+    return 'pt-BR';
+  }
+  if (/[¿¡ñ]|\b(hola|gracias|pendiente|puedo|ayudar|quieres|cuenta|préstamo|prestamo|pesos|spei|avísame|avisame|todavía|todavia|buenos días|buenas tardes)\b/i.test(s)) {
     return 'es-MX';
   }
   if (/\b(hello|hey|hi there|your order|payment|pending|please|let me know|check out|thanks|would you)\b/i.test(s)) {
@@ -644,7 +647,7 @@ export function detectTextLanguage(text) {
   if (/\b(bonjour|salut|paiement|commande|merci|besoin|pouvez)\b/i.test(s)) {
     return 'fr-FR';
   }
-  if (/\b(ciao|salve|pagamento|ordine|grazie|posso|aiutare)\b/i.test(s)) {
+  if (/\b(ciao|ordine|grazie|aiutare|buongiorno|buonasera|vorrei)\b/i.test(s)) {
     return 'it-IT';
   }
   if (/\b(hallo|zahlung|bestellung|danke|bitte|kann ich)\b/i.test(s)) {
