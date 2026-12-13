@@ -2355,18 +2355,30 @@ app.post('/v1/auth/register', (req, res) => {
       planHint: req.body?.planHint,
     });
     capturePublicBaseUrl(req);
-    const meta = buildSessionMeta(req, 'register');
-    const sess = store.createSession(created.user, meta);
+    const ua = String(req.headers['user-agent'] || '');
+    const geo = store.getIpIntelCache(ip);
+    const sess = store.createSession(created.user, {
+      ip,
+      userAgent: ua,
+      deviceLabel: parseDeviceLabel(ua),
+      uaFamily: extractUaFamily(ua),
+      country: String(req.headers['cf-ipcountry'] || geo?.countryCode || geo?.country || ''),
+      asn: String(geo?.asn || ''),
+      authMethod: 'register',
+    });
     setSessionCookie(req, res, sess.token);
 
-    store.recordAudit({
-      workspaceId: created.workspace.id,
-      userEmail: created.user.email,
-      action: 'PUBLIC_SIGNUP',
-      target: created.workspace.name,
-      details: `Aguardando Pix · WA ${created.workspace.ownerPhone || '—'}${created.workspace.signupPlanHint ? ` · plano ${created.workspace.signupPlanHint}` : ''}`,
-      ip,
-    });
+    try {
+      store.appendAuditLog({
+        workspaceId: created.workspace.id,
+        actorEmail: created.user.email,
+        actorRole: 'client',
+        action: 'PUBLIC_SIGNUP',
+        target: created.workspace.name,
+        detail: `Aguardando Pix · WA ${created.workspace.ownerPhone || '—'}${created.workspace.signupPlanHint ? ` · plano ${created.workspace.signupPlanHint}` : ''}`,
+        ip,
+      });
+    } catch {}
 
     opsAlerts.sendAlert({
       title: 'Novo Cadastro (Aguardando Pix)',
