@@ -680,7 +680,7 @@
       $('stageSigilMotto').innerHTML = '';
       $('stageRibbonMotto').innerHTML = '';
     }
-    document.title = sessionAuthed ? (motto ? `${t} — ${motto}` : t) : 'Dispatch · J & Yuba';
+    document.title = 'DispatchBrazil';
 
     renderLogoVisuals();
     renderSymbols();
@@ -3716,7 +3716,7 @@
         lastCampaign = null;
         selectedWaChannelId = '';
         renderLogs();
-        document.title = 'Dispatch · J & Yuba';
+        document.title = 'DispatchBrazil';
         updateFaviconFromLogo();
         themeOwner = false;
         document.body.classList.remove('is-theme-owner');
