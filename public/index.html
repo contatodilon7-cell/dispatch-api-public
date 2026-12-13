@@ -507,7 +507,10 @@
           <span>Canal</span> <span class="tab-dot-alert" id="tabCanalDot"></span>
         </button>
         <button class="tab-btn" role="tab" id="tab-plano" aria-controls="view-plano" aria-selected="false" data-tab="plano" type="button">
-          <span>Plano &amp; Guia</span>
+          <span>Planos</span>
+        </button>
+        <button class="tab-btn" role="tab" id="tab-pacotes" aria-controls="view-pacotes" aria-selected="false" data-tab="pacotes" type="button">
+          <span>Pacotes</span>
         </button>
         <button class="tab-btn is-hidden" role="tab" id="tab-contas" aria-controls="view-contas" aria-selected="false" data-tab="contas" type="button">
           <span>Contas</span>
@@ -2312,21 +2315,24 @@
           </details>
         </div>
 
-        <!-- VIEW: PLANO, CRÉDITOS PIX & INSTRUÇÕES (CLIENTES E ADMIN) -->
+        <!-- VIEW: PLANOS & INSTRUÇÕES (CLIENTES E ADMIN) -->
         <div id="view-plano" class="view" role="tabpanel" aria-labelledby="tab-plano">
           <div class="section-head">
             <div class="section-title-wrap">
-              <h2>Plano, Créditos &amp; Instruções</h2>
+              <h2>Planos &amp; Instruções</h2>
             </div>
-            <button id="btnReloadPlano" class="link-btn" type="button">Atualizar</button>
+            <div class="occ-label-actions">
+              <button class="link-btn is-accent" type="button" data-jump-tab="pacotes">+ Pacotes de créditos</button>
+              <button id="btnReloadPlano" class="link-btn" type="button">Atualizar</button>
+            </div>
           </div>
 
-          <div class="sec-sub-tabs" role="tablist" aria-label="Subseções de plano e guia" style="margin-bottom:12px">
-            <button class="sub-tab-btn" type="button" data-plano-sub="planos" aria-selected="true">Planos &amp; Créditos Pix</button>
+          <div class="sec-sub-tabs" role="tablist" aria-label="Subseções de planos e guia" style="margin-bottom:12px">
+            <button class="sub-tab-btn" type="button" data-plano-sub="planos" aria-selected="true">Assinaturas (Planos)</button>
             <button class="sub-tab-btn" type="button" data-plano-sub="guia" aria-selected="false">Instruções (Guia Rápido)</button>
           </div>
 
-          <!-- SUB-PANE 1: MEU PLANO & RECARGA PIX -->
+          <!-- SUB-PANE 1: PLANOS -->
           <div id="planoPanePlanos">
             <div class="sec-kpi-grid" style="margin-bottom:12px">
               <div class="sec-kpi-card">
@@ -2353,32 +2359,25 @@
 
             <div class="panel-box" style="margin-bottom:12px">
               <div class="panel-box-head">
-                <strong>Planos (Renovação / Upgrade via Pix QR Code)</strong>
+                <strong>Escolha ou renove seu Plano (Pix QR Code)</strong>
                 <span id="cliMpPill" class="ai-pill ok">Pix Mercado Pago</span>
               </div>
-              <p class="helper" style="margin:0 0 10px 0">Pagamento via QR Code Pix com liberação automática na hora. Se já tiver dias restantes, os novos dias somam ao seu vencimento atual.</p>
+              <p class="helper" style="margin:0 0 10px 0">Liberação automática assim que o Pix confirma. Se já tiver dias ativos, os novos dias somam ao seu vencimento atual.</p>
               <div id="clientPlansGrid" class="plan-cards-grid">
                 <div class="stage-feed-empty">Carregando planos...</div>
               </div>
-            </div>
-
-            <div class="panel-box" style="margin-bottom:12px">
-              <div class="panel-box-head">
-                <strong>Adicionar Créditos de Disparo (Recarga Avulsa)</strong>
-                <span class="field-meta">Sem prazo de validade</span>
-              </div>
-              <p class="helper" style="margin:0 0 10px 0">Precisa disparar mais antes do plano virar? Os créditos entram na hora após o Pix e só são consumidos quando a cota do ciclo acabar.</p>
-              <div id="clientCreditsGrid" class="credit-cards-grid">
-                <div class="stage-feed-empty">Carregando pacotes...</div>
+              <div class="btn-row" style="margin-top:4px;justify-content:space-between;align-items:center">
+                <span class="helper" style="margin:0">Precisa só de disparos avulsos sem trocar de plano?</span>
+                <button class="btn btn-secondary btn-sm" type="button" data-jump-tab="pacotes">Ir para Pacotes de Créditos →</button>
               </div>
             </div>
 
             <div class="panel-box">
               <div class="panel-box-head">
-                <strong>Últimos pedidos Pix desta conta</strong>
+                <strong>Últimos pedidos de Plano (Pix)</strong>
               </div>
               <div id="clientOrdersList" class="item-list">
-                <div class="stage-feed-empty">Nenhum pedido Pix gerado ainda.</div>
+                <div class="stage-feed-empty">Nenhum pedido de plano gerado ainda.</div>
               </div>
             </div>
           </div>
@@ -2430,7 +2429,8 @@
               <div class="btn-row" style="margin-top:10px">
                 <button class="btn btn-primary btn-sm" type="button" data-jump-tab="canal">Ir para Canal (QR)</button>
                 <button class="btn btn-secondary btn-sm" type="button" data-jump-tab="fila">Ir para Fila</button>
-                <button class="btn btn-secondary btn-sm" type="button" data-plano-jump="planos">Ver Planos &amp; Créditos</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-plano-jump="planos">Ver Planos</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-jump-tab="pacotes">Ver Pacotes</button>
               </div>
             </div>
 
@@ -2453,9 +2453,69 @@
                 </div>
                 <div class="guide-rule-card">
                   <strong>Renovação instantânea via Pix</strong>
-                  <p>Pagou o QR Code Mercado Pago na aba <strong>Planos &amp; Créditos</strong>? Em poucos segundos o plano/crédito libera automático sem precisar mandar comprovante.</p>
+                  <p>Pagou o QR Code Mercado Pago em <strong>Planos</strong> ou <strong>Pacotes</strong>? Em poucos segundos o saldo libera automático sem precisar mandar comprovante.</p>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW: PACOTES DE CRÉDITOS DE DISPARO (SEPARADO) -->
+        <div id="view-pacotes" class="view" role="tabpanel" aria-labelledby="tab-pacotes">
+          <div class="section-head">
+            <div class="section-title-wrap">
+              <h2>Pacotes de Créditos</h2>
+            </div>
+            <div class="occ-label-actions">
+              <button class="link-btn is-accent" type="button" data-jump-tab="plano">Ver Planos</button>
+              <button id="btnReloadPacotes" class="link-btn" type="button">Atualizar</button>
+            </div>
+          </div>
+
+          <div class="sec-kpi-grid" style="margin-bottom:12px">
+            <div class="sec-kpi-card">
+              <span class="sec-kpi-label">Saldo de créditos</span>
+              <strong id="pkgCreditsBal" class="sec-kpi-val">0</strong>
+              <span class="sec-kpi-sub">Nunca expiram</span>
+            </div>
+            <div class="sec-kpi-card">
+              <span class="sec-kpi-label">Restante do plano</span>
+              <strong id="pkgCycleLeft" class="sec-kpi-val">—</strong>
+              <span id="pkgCycleMeta" class="sec-kpi-sub">Cota do ciclo atual</span>
+            </div>
+            <div class="sec-kpi-card">
+              <span class="sec-kpi-label">Total disponível</span>
+              <strong id="pkgTotalAvail" class="sec-kpi-val">—</strong>
+              <span class="sec-kpi-sub">Plano + créditos extras</span>
+            </div>
+            <div class="sec-kpi-card">
+              <span class="sec-kpi-label">Ordem de uso</span>
+              <strong class="sec-kpi-val" style="font-size:0.86rem">1º Plano</strong>
+              <span class="sec-kpi-sub">2º Créditos extras</span>
+            </div>
+          </div>
+
+          <div class="panel-box" style="margin-bottom:12px">
+            <div class="panel-box-head">
+              <strong>Adicionar Créditos de Disparo (Recarga Avulsa via Pix)</strong>
+              <span id="pkgMpPill" class="ai-pill ok">Pix Mercado Pago</span>
+            </div>
+            <p class="helper" style="margin:0 0 10px 0">Compre disparos extras quando precisar acelerar sem esperar virar o plano. Os créditos entram na hora após o pagamento Pix e <strong>não têm prazo de validade</strong>.</p>
+            <div id="clientCreditsGrid" class="credit-cards-grid">
+              <div class="stage-feed-empty">Carregando pacotes...</div>
+            </div>
+            <div class="btn-row" style="margin-top:4px;justify-content:space-between;align-items:center">
+              <span class="helper" style="margin:0">Dispara todo mês? Um plano mensal/Pro sai ainda mais barato por milhar.</span>
+              <button class="btn btn-secondary btn-sm" type="button" data-jump-tab="plano">Comparar Planos →</button>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <div class="panel-box-head">
+              <strong>Histórico de recargas de pacotes (Pix)</strong>
+            </div>
+            <div id="clientPkgOrdersList" class="item-list">
+              <div class="stage-feed-empty">Nenhuma recarga de pacote gerada ainda.</div>
             </div>
           </div>
         </div>
@@ -2753,20 +2813,32 @@
             </div>
 
             <div class="panel-box-head" style="margin-top:6px;margin-bottom:6px">
-              <strong style="font-size:0.8rem">Tabela de Preços · Créditos Extras (R$)</strong>
-              <span class="field-meta">Recarga avulsa sem validade</span>
+              <strong style="font-size:0.8rem">Pacotes de Créditos Avulsos (Qtd &amp; R$)</strong>
+              <span class="field-meta">Reflete na aba Pacotes</span>
             </div>
-            <div class="grid-3">
+            <div class="grid-2">
               <div class="field" style="margin-bottom:6px">
-                <label for="billCreditPrice">+1.000 disparos (R$)</label>
+                <label for="billCredit1Amt">Pacote 1 · Qtd disparos</label>
+                <input id="billCredit1Amt" class="mono" type="number" step="50" min="50" value="1000" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billCreditPrice">Pacote 1 · Preço (R$)</label>
                 <input id="billCreditPrice" class="mono" type="number" step="0.01" min="1" value="79" />
               </div>
               <div class="field" style="margin-bottom:6px">
-                <label for="billCredit2Price">+3.000 disparos (R$)</label>
+                <label for="billCredit2Amt">Pacote 2 · Qtd disparos</label>
+                <input id="billCredit2Amt" class="mono" type="number" step="50" min="50" value="3000" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billCredit2Price">Pacote 2 · Preço (R$)</label>
                 <input id="billCredit2Price" class="mono" type="number" step="0.01" min="1" value="189" />
               </div>
               <div class="field" style="margin-bottom:6px">
-                <label for="billCredit3Price">+5.000 disparos (R$)</label>
+                <label for="billCredit3Amt">Pacote 3 · Qtd disparos</label>
+                <input id="billCredit3Amt" class="mono" type="number" step="50" min="50" value="5000" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billCredit3Price">Pacote 3 · Preço (R$)</label>
                 <input id="billCredit3Price" class="mono" type="number" step="0.01" min="1" value="279" />
               </div>
             </div>

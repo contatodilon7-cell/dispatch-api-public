@@ -2232,25 +2232,44 @@
     const sq = data.sendQuota || authState.sendQuota || {};
     const aq = data.aiQuota || authState.aiQuota || {};
 
+    const credBal = Number(sq.credits ?? ws.creditBalance ?? 0);
+    const planRem = Number(sq.planRemaining ?? sq.remaining ?? 0);
+    const cyc = (sq.cycle || ws.planCycle) === 'weekly' ? 'Semanal' : 'Mensal';
+    const mpPillClass = 'ai-pill ' + (data.mpEnabled ? 'ok' : 'warn');
+    const mpPillText = data.mpEnabled ? 'Pix QR Automático' : (data.supportWhatsapp ? 'Pix via WhatsApp' : 'Em configuração');
+
     if ($('cliPlanName')) $('cliPlanName').textContent = ws.planName || sq.planName || 'Ativo';
     if ($('cliPlanExp')) {
       $('cliPlanExp').textContent = ws.planExpiresAt ? `Vence em ${ws.planExpiresAt}` : 'Sem vencimento fixo';
     }
     if ($('cliPlanCycleLeft')) {
-      $('cliPlanCycleLeft').textContent = sq.unlimited ? 'Ilimitado' : `${Number(sq.planRemaining ?? sq.remaining ?? 0).toLocaleString('pt-BR')}`;
+      $('cliPlanCycleLeft').textContent = sq.unlimited ? 'Ilimitado' : planRem.toLocaleString('pt-BR');
     }
     if ($('cliPlanCycleMeta')) {
-      const cyc = (sq.cycle || ws.planCycle) === 'weekly' ? 'Semanal' : 'Mensal';
       $('cliPlanCycleMeta').textContent = sq.unlimited ? 'Conta sem trava de cota' : `${cyc} · usado ${Number(sq.used || 0).toLocaleString('pt-BR')} / ${Number(sq.limit || 0).toLocaleString('pt-BR')}`;
     }
-    if ($('cliCreditsBal')) $('cliCreditsBal').textContent = Number(sq.credits ?? ws.creditBalance ?? 0).toLocaleString('pt-BR');
+    if ($('cliCreditsBal')) $('cliCreditsBal').textContent = credBal.toLocaleString('pt-BR');
     if ($('cliMaxChips')) $('cliMaxChips').textContent = `${channelsCache.length || 1} / ${ws.maxChannels || 1}`;
     if ($('cliAiQuotaMeta')) {
       $('cliAiQuotaMeta').textContent = aq.unlimited ? 'IA ilimitada' : `IA: ${Number(aq.used || 0)}/${Number(aq.quota || 0)}`;
     }
     if ($('cliMpPill')) {
-      $('cliMpPill').className = 'ai-pill ' + (data.mpEnabled ? 'ok' : 'warn');
-      $('cliMpPill').textContent = data.mpEnabled ? 'Pix QR Automático' : (data.supportWhatsapp ? 'Pix via WhatsApp' : 'Em configuração');
+      $('cliMpPill').className = mpPillClass;
+      $('cliMpPill').textContent = mpPillText;
+    }
+
+    // Pacotes view KPIs
+    if ($('pkgCreditsBal')) $('pkgCreditsBal').textContent = credBal.toLocaleString('pt-BR');
+    if ($('pkgCycleLeft')) $('pkgCycleLeft').textContent = sq.unlimited ? 'Ilimitado' : planRem.toLocaleString('pt-BR');
+    if ($('pkgCycleMeta')) {
+      $('pkgCycleMeta').textContent = sq.unlimited ? 'Sem trava de ciclo' : `${ws.planName || 'Plano'} (${cyc})`;
+    }
+    if ($('pkgTotalAvail')) {
+      $('pkgTotalAvail').textContent = sq.unlimited ? 'Ilimitado' : (planRem + credBal).toLocaleString('pt-BR');
+    }
+    if ($('pkgMpPill')) {
+      $('pkgMpPill').className = mpPillClass;
+      $('pkgMpPill').textContent = mpPillText;
     }
 
     const ctaText = data.mpEnabled ? 'Gerar Pix QR Code' : (data.supportWhatsapp ? 'Solicitar via WhatsApp' : 'Gerar Pix QR Code');
@@ -2299,34 +2318,36 @@
       }).join('');
     }
 
-    const ordersBox = $('clientOrdersList');
-    if (ordersBox) {
-      const orders = data.recentOrders || [];
+    const renderOrdersInto = (box, orders, emptyText) => {
+      if (!box) return;
       if (!orders.length) {
-        ordersBox.innerHTML = '<div class="stage-feed-empty">Nenhum pedido Pix gerado ainda.</div>';
-      } else {
-        ordersBox.innerHTML = orders.map((o) => {
-          const stClass = o.status === 'approved' ? 'ok' : (o.status === 'pending' ? 'warn' : 'err');
-          const stLabel = o.status === 'approved' ? 'APROVADO' : (o.status === 'pending' ? 'PENDENTE' : String(o.status || '').toUpperCase());
-          const desc = o.itemKind === 'credits'
-            ? `+${Number(o.creditsAdded || 0).toLocaleString('pt-BR')} créditos`
-            : `Plano ${o.planName || o.itemKey} (+${o.daysAdded}d)`;
-          return `
-            <div class="item-row">
-              <div class="item-row-main">
-                <div class="item-row-title">
-                  <strong>${esc(desc)}</strong>
-                  <span class="mini-tag ${stClass}">${esc(stLabel)}</span>
-                  <span class="mini-tag">${esc(fmtBrl(o.amountCents))}</span>
-                </div>
-                <div class="item-row-meta">${esc(fmtT(o.createdAt))} · MP #${esc(o.mpPaymentId)}</div>
-              </div>
-              ${o.status === 'pending' ? `<div class="item-row-actions"><button class="btn btn-secondary btn-sm" type="button" data-check-order="${esc(o.mpPaymentId)}">Verificar</button></div>` : ''}
-            </div>
-          `;
-        }).join('');
+        box.innerHTML = `<div class="stage-feed-empty">${esc(emptyText)}</div>`;
+        return;
       }
-    }
+      box.innerHTML = orders.map((o) => {
+        const stClass = o.status === 'approved' ? 'ok' : (o.status === 'pending' ? 'warn' : 'err');
+        const stLabel = o.status === 'approved' ? 'APROVADO' : (o.status === 'pending' ? 'PENDENTE' : String(o.status || '').toUpperCase());
+        const desc = o.itemKind === 'credits'
+          ? `+${Number(o.creditsAdded || 0).toLocaleString('pt-BR')} créditos`
+          : `Plano ${o.planName || o.itemKey} (+${o.daysAdded}d)`;
+        return `
+          <div class="item-row">
+            <div class="item-row-main">
+              <div class="item-row-title">
+                <strong>${esc(desc)}</strong>
+                <span class="mini-tag ${stClass}">${esc(stLabel)}</span>
+                <span class="mini-tag">${esc(fmtBrl(o.amountCents))}</span>
+              </div>
+              <div class="item-row-meta">${esc(fmtT(o.createdAt))} · MP #${esc(o.mpPaymentId)}</div>
+            </div>
+            ${o.status === 'pending' ? `<div class="item-row-actions"><button class="btn btn-secondary btn-sm" type="button" data-check-order="${esc(o.mpPaymentId)}">Verificar</button></div>` : ''}
+          </div>
+        `;
+      }).join('');
+    };
+    const allOrders = data.recentOrders || [];
+    renderOrdersInto($('clientOrdersList'), allOrders.filter((o) => o.itemKind !== 'credits'), 'Nenhum pedido de plano gerado ainda.');
+    renderOrdersInto($('clientPkgOrdersList'), allOrders.filter((o) => o.itemKind === 'credits'), 'Nenhuma recarga de pacote gerada ainda.');
   }
 
   async function loadClientBillingCatalog() {
@@ -2336,10 +2357,14 @@
 
   $('btnReloadPlano')?.addEventListener('click', () => {
     loadClientBillingCatalog();
-    toast('Plano e créditos atualizados.', 'ok');
+    toast('Planos atualizados.', 'ok');
+  });
+  $('btnReloadPacotes')?.addEventListener('click', () => {
+    loadClientBillingCatalog();
+    toast('Pacotes e saldo atualizados.', 'ok');
   });
 
-  $('view-plano')?.addEventListener('click', async (e) => {
+  async function handleBillingContainerClick(e) {
     const buyBtn = e.target.closest('[data-buy-pix]');
     if (buyBtn) {
       buyBtn.disabled = true;
@@ -2355,7 +2380,9 @@
       activeMpPaymentId = chkBtn.dataset.checkOrder;
       await checkMpPixPaymentNow(false);
     }
-  });
+  }
+  $('view-plano')?.addEventListener('click', handleBillingContainerClick);
+  $('view-pacotes')?.addEventListener('click', handleBillingContainerClick);
 
   // ===== ADMIN: AUTOMATIC BILLING (MERCADO PAGO PIX + STRIPE) =====
   function renderAdminBilling(data) {
@@ -2374,8 +2401,11 @@
       if ($('billWeeklyPrice') && !$('billWeeklyPrice').matches(':focus')) $('billWeeklyPrice').value = (c.weeklyPriceCents / 100).toFixed(2);
       if ($('billMonthlyPrice') && !$('billMonthlyPrice').matches(':focus')) $('billMonthlyPrice').value = (c.monthlyPriceCents / 100).toFixed(2);
       if ($('billProPrice') && !$('billProPrice').matches(':focus')) $('billProPrice').value = ((c.proPriceCents || 59700) / 100).toFixed(2);
+      if ($('billCredit1Amt') && !$('billCredit1Amt').matches(':focus')) $('billCredit1Amt').value = String(c.creditPack1Amount || c.creditPackAmount || 1000);
       if ($('billCreditPrice') && !$('billCreditPrice').matches(':focus')) $('billCreditPrice').value = ((c.creditPack1PriceCents || c.creditPackPriceCents || 7900) / 100).toFixed(2);
+      if ($('billCredit2Amt') && !$('billCredit2Amt').matches(':focus')) $('billCredit2Amt').value = String(c.creditPack2Amount || 3000);
       if ($('billCredit2Price') && !$('billCredit2Price').matches(':focus')) $('billCredit2Price').value = ((c.creditPack2PriceCents || 18900) / 100).toFixed(2);
+      if ($('billCredit3Amt') && !$('billCredit3Amt').matches(':focus')) $('billCredit3Amt').value = String(c.creditPack3Amount || 5000);
       if ($('billCredit3Price') && !$('billCredit3Price').matches(':focus')) $('billCredit3Price').value = ((c.creditPack3PriceCents || 27900) / 100).toFixed(2);
       if ($('billStripeKey') && !$('billStripeKey').matches(':focus')) {
         $('billStripeKey').value = '';
@@ -2434,8 +2464,11 @@
         weeklyPriceCents: Math.round((Number($('billWeeklyPrice')?.value || 97) || 97) * 100),
         monthlyPriceCents: Math.round((Number($('billMonthlyPrice')?.value || 297) || 297) * 100),
         proPriceCents: Math.round((Number($('billProPrice')?.value || 597) || 597) * 100),
+        creditPack1Amount: Math.max(50, Math.round(Number($('billCredit1Amt')?.value || 1000) || 1000)),
         creditPack1PriceCents: Math.round((Number($('billCreditPrice')?.value || 79) || 79) * 100),
+        creditPack2Amount: Math.max(50, Math.round(Number($('billCredit2Amt')?.value || 3000) || 3000)),
         creditPack2PriceCents: Math.round((Number($('billCredit2Price')?.value || 189) || 189) * 100),
+        creditPack3Amount: Math.max(50, Math.round(Number($('billCredit3Amt')?.value || 5000) || 5000)),
         creditPack3PriceCents: Math.round((Number($('billCredit3Price')?.value || 279) || 279) * 100),
         stripeSecretKey: sk || '__KEEP__',
         stripeWebhookSecret: wh || '__KEEP__',
