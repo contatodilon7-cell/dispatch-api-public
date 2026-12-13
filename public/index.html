@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=18" />
-  <link rel="stylesheet" href="/hybrid.css?v=27" />
+  <link rel="stylesheet" href="/hybrid.css?v=28" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -1231,10 +1231,57 @@
             <div class="field-row">
               <label id="campMsgLabel" for="campMessage">Texto-base (variáveis + spintax)</label>
               <div class="occ-label-actions">
+                <button id="btnCopyGenToggle" class="link-btn is-ai-spark" type="button" aria-expanded="false" aria-controls="copyGenDock" title="Ler uma URL de página/oferta ou briefing e gerar copy de alta conversão com IA">✦ Gerar Copy IA</button>
                 <button id="btnCampMediaToggle" class="link-btn is-accent" type="button" title="Anexar áudio gravado PTT, imagem ou PDF na fila">+ Mídia / PTT</button>
                 <button id="btnToggleOccLibrary" class="link-btn" type="button" title="Abrir modelos por ocasião">Modelos ▾</button>
                 <button id="btnSaveTemplates" class="link-btn is-accent" type="button" style="display:none" title="Salvar modelos de ocasião na VPS">Salvar modelos</button>
               </div>
+            </div>
+            <div id="copyGenDock" class="copy-gen-dock" style="display:none">
+              <div class="copy-gen-head">
+                <div class="copy-gen-title">
+                  <strong>Gerador de Copy IA · Leitor de Página / Oferta</strong>
+                  <span>Lê a URL da página (ou texto livre) e escreve copy pronta usando suas variáveis</span>
+                </div>
+                <button id="btnCopyGenClose" class="link-btn" type="button" aria-label="Fechar gerador">Fechar</button>
+              </div>
+              <div class="copy-gen-grid">
+                <div class="field" style="margin-bottom:0">
+                  <label for="copyGenUrl">URL da página / oferta / checkout (opcional)</label>
+                  <input id="copyGenUrl" class="mono" type="url" placeholder="https://sua-oferta.com/pagina" autocomplete="off" />
+                </div>
+                <div class="field" style="margin-bottom:0">
+                  <label for="copyGenContext">Ou cole o texto, detalhes da oferta, preço, bônus ou ângulo</label>
+                  <textarea id="copyGenContext" rows="2" placeholder="Ex.: Empréstimo aprovado na hora sem consulta, liberação via SPEI/Pix, reforçar segurança e quebrar objeção de golpe..."></textarea>
+                </div>
+              </div>
+              <div class="grid-2 copy-gen-opts">
+                <div class="field" style="margin-bottom:0">
+                  <label for="copyGenStyle">Estilo / Ângulo da copy</label>
+                  <select id="copyGenStyle">
+                    <option value="direto_conversao" selected>Conversão Direta (X1 WhatsApp)</option>
+                    <option value="consultivo_autoridade">Consultivo / Especialista</option>
+                    <option value="urgencia_escassez">Urgência / Última Chamada</option>
+                    <option value="audio_roteiro">Roteiro p/ Áudio PTT (falado)</option>
+                    <option value="curto_impacto">Curto &amp; Cirúrgico (alta resposta)</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:0">
+                  <label for="copyGenLang">Idioma da copy</label>
+                  <select id="copyGenLang">
+                    <option value="auto" selected>Automático (página / lista)</option>
+                    <option value="pt-BR">Português (BR)</option>
+                    <option value="es">Español (MX / LATAM)</option>
+                    <option value="en">English</option>
+                  </select>
+                </div>
+              </div>
+              <div class="copy-gen-actions">
+                <button id="btnCopyGenSingle" class="btn btn-primary btn-sm" type="button">Gerar copy p/ esta aba</button>
+                <button id="btnCopyGenAll" class="btn btn-secondary btn-sm" type="button" title="Gera modelos completos para Padrão, simulou, pendente, expirou e pos_venda de uma vez">Gerar todas as ocasiões</button>
+                <span id="copyGenMeta" class="copy-gen-meta"></span>
+              </div>
+              <div id="copyGenStatus" class="copy-gen-status" style="display:none"></div>
             </div>
             <div id="occasionBar" class="occ-bar" style="display:none" role="tablist" aria-label="Modelos por ocasião"></div>
             <div id="varChipsBar" class="var-chips" aria-label="Inserir variável ou variação">
@@ -1286,6 +1333,7 @@
                   <label for="aiTone">Tom da mensagem</label>
                   <select id="aiTone">
                     <option value="natural" selected>Natural / Humano</option>
+                    <option value="persuasivo">Persuasivo / Alta Conversão</option>
                     <option value="comercial">Direto / Comercial</option>
                     <option value="amigavel">Amigável / Próximo</option>
                     <option value="formal">Formal / Executivo</option>
@@ -3665,7 +3713,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=33" defer></script>
+  <script src="/app.js?v=34" defer></script>
   <script src="/workspace.js?v=16" defer></script>
   <script src="/voice-studio.js?v=4" defer></script>
 </body>

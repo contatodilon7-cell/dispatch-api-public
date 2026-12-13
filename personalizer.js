@@ -1,5 +1,7 @@
-// language: Node 18+ ESM | Hybrid personalization engine (CSV/TXT vars + nested spintax + multi-provider AI rewrite)
+// language: Node 18+ ESM | Hybrid personalization engine (CSV/TXT vars + nested spintax + multi-provider AI rewrite + URL/Offer Copy Architect)
 import fs from 'fs';
+import dns from 'dns/promises';
+import net from 'net';
 
 export const AI_PROVIDERS = {
   openai: {
@@ -40,10 +42,34 @@ export const AI_PROVIDERS = {
 };
 
 export const TONE_PRESETS = {
-  natural: 'Conversa humana de WhatsApp, natural, direta e educada, sem cara de robô ou disparo em massa.',
-  comercial: 'Comercial consultivo e objetivo, gera confiança e convida resposta rápida sem soar spam.',
-  amigavel: 'Próximo, leve e simpático, como um atendimento humano que já conhece o cliente.',
-  formal: 'Educado, claro e profissional, sem gírias, mantendo objetividade.',
+  natural: 'Conversa real de WhatsApp entre humanos: natural, específica, persuasiva sem parecer anúncio nem robô, frases limpas e ritmo fluido.',
+  comercial: 'Closer consultivo de WhatsApp: direto ao ponto, destaca o benefício concreto da oferta, quebra objeção com naturalidade e fecha com pergunta de resposta rápida.',
+  amigavel: 'Próximo, humano e confiante, como um especialista que já acompanha o cliente e resolve a pendência na hora.',
+  formal: 'Executivo, claro e de alta autoridade: objetivo, respeitoso, sem gírias, transmitindo credibilidade imediata.',
+  persuasivo: 'Resposta direta de alta conversão: gancho forte ligado à oferta/etapa, benefício tangível, leve senso de urgência real e CTA cirúrgico.',
+};
+
+export const COPY_STYLES = {
+  direto_conversao: {
+    label: 'Conversão Direta (X1)',
+    guide: 'Copy de WhatsApp X1 de alta conversão: abertura natural (zero clichê), gancho conectado exatamente ao que o lead fez + benefício/mecanismo real extraído da oferta/página, quebra sutil da principal objeção e 1 pergunta fechada de baixo atrito para puxar resposta imediata. Use 2 a 4 parágrafos curtos (estilo WhatsApp real, fácil de ler no celular).',
+  },
+  consultivo_autoridade: {
+    label: 'Consultivo / Especialista',
+    guide: 'Postura de especialista/consultor real que analisou o caso do cliente: mencione detalhes específicos da oferta (nome, proposta de valor, diferencial ou garantia extraídos da página), transmita segurança e conduza o cliente ao próximo passo com clareza.',
+  },
+  urgencia_escassez: {
+    label: 'Urgência / Última Chamada',
+    guide: 'Copy focada em destravar decisão agora: destaque o que o cliente está deixando na mesa ou a condição/prazo/pagamento que precisa ser concluído, reforce o benefício central da página e finalize com CTA imediato e direto.',
+  },
+  audio_roteiro: {
+    label: 'Roteiro p/ Áudio PTT',
+    guide: 'Roteiro 100% FALADO para gravação/síntese de áudio PTT no WhatsApp (15 a 25 segundos). Escreva exatamente como uma pessoa fala em voz alta: frases curtas, pausas naturais com vírgulas e reticências, ritmo conversacional, ZERO emojis, ZERO asteriscos, ZERO bullet points, ZERO links escritos.',
+  },
+  curto_impacto: {
+    label: 'Curto & Cirúrgico',
+    guide: 'Mensagem ultra-enxuta de altíssima taxa de resposta (máximo 2 a 3 linhas curtas): pattern interrupt específico da oferta, benefício concreto em 1 frase e uma pergunta curta impossível de ignorar.',
+  },
 };
 
 const CREATIVITY_TEMPS = {
@@ -851,6 +877,689 @@ function stripWrappingQuotes(s) {
   return out;
 }
 
+function isPrivateIpAddress(ip) {
+  const clean = String(ip || '').trim().toLowerCase();
+  if (!clean) return true;
+  if (net.isIPv4(clean)) {
+    const parts = clean.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (net.isIPv6(clean)) {
+    if (clean === '::1' || clean === '::') return true;
+    if (clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80')) return true;
+    if (clean.startsWith('::ffff:')) return isPrivateIpAddress(clean.slice(7));
+    return false;
+  }
+  return true;
+}
+
+function decodeHtmlEntities(str) {
+  const named = {
+    amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+    mdash: '—', ndash: '–', hellip: '...', bull: '•', middot: '·',
+    copy: '©', reg: '®', trade: '™',
+    aacute: 'á', aacuteU: 'Á', agrave: 'à', atilde: 'ã', acirc: 'â',
+    eacute: 'é', ecirc: 'ê', iacute: 'í', oacute: 'ó', otilde: 'õ', ocirc: 'ô',
+    uacute: 'ú', ccedil: 'ç', ntilde: 'ñ', iquest: '¿', iexcl: '¡',
+  };
+  return String(str || '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' ';
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' ';
+    })
+    .replace(/&([a-zA-Z]+);/g, (m, k) => {
+      if (named[k]) return named[k];
+      const low = k.toLowerCase();
+      if (named[low]) return k[0] === k[0].toUpperCase() ? named[low].toUpperCase() : named[low];
+      return m;
+    });
+}
+
+function cleanTextFragment(s, maxLen = 240) {
+  return decodeHtmlEntities(String(s || '').replace(/<[^>]+>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function detectDominantLang(text) {
+  const sample = ` ${String(text || '').toLowerCase()} `;
+  let pt = 0;
+  let es = 0;
+  let en = 0;
+  const ptTokens = [' você ', ' para ', ' com ', ' não ', ' seu ', ' sua ', ' mais ', ' pagamento ', ' pix ', ' simulação ', ' oferta ', ' acesso ', ' agora ', ' grátis ', ' garantia ', ' r$ ', ' whatsapp '];
+  const esTokens = [' usted ', ' para ', ' con ', ' tu ', ' tus ', ' más ', ' pago ', ' préstamo ', ' crédito ', ' solicitud ', ' ahora ', ' gratis ', ' garantía ', ' mxn ', ' clabe ', ' spei ', ' pesos ', ' envía ', ' obtén '];
+  const enTokens = [' the ', ' your ', ' with ', ' get ', ' now ', ' free ', ' order ', ' checkout ', ' payment ', ' access ', ' guarantee ', ' instant ', ' today ', ' start ', ' usd ', ' this ', ' for ', ' more '];
+  for (const t of ptTokens) if (sample.includes(t)) pt += 1;
+  for (const t of esTokens) if (sample.includes(t)) es += 1;
+  for (const t of enTokens) if (sample.includes(t)) en += 1;
+  if (/[ãõç]/.test(sample)) pt += 3;
+  if (/[ñ¿¡]/.test(sample)) es += 3;
+  if (es > pt && es >= en && es >= 2) return 'es';
+  if (en > pt && en > es && en >= 2) return 'en';
+  return 'pt-BR';
+}
+
+function extractMetaContent(html, attrName, attrVal) {
+  const rx1 = new RegExp(`<meta[^>]*${attrName}=["']${attrVal}["'][^>]*content=["']([^"']+)["'][^>]*>`, 'i');
+  const rx2 = new RegExp(`<meta[^>]*content=["']([^"']+)["'][^>]*${attrName}=["']${attrVal}["'][^>]*>`, 'i');
+  const m = html.match(rx1) || html.match(rx2);
+  return m ? cleanTextFragment(m[1], 360) : '';
+}
+
+function extractJsonLdSummary(html) {
+  const out = [];
+  const rx = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  while ((m = rx.exec(html)) && out.length < 4) {
+    try {
+      const raw = JSON.parse(m[1].trim());
+      const list = Array.isArray(raw) ? raw : (Array.isArray(raw['@graph']) ? raw['@graph'] : [raw]);
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        const name = cleanTextFragment(item.name || item.headline || '', 140);
+        const desc = cleanTextFragment(item.description || '', 260);
+        const offer = Array.isArray(item.offers) ? item.offers[0] : item.offers;
+        const price = offer?.price ? `${offer.priceCurrency || ''} ${offer.price}`.trim() : '';
+        if (name || desc || price) {
+          out.push([name, price ? `(${price})` : '', desc].filter(Boolean).join(' — '));
+        }
+      }
+    } catch {}
+  }
+  return out.slice(0, 4);
+}
+
+async function fetchLimitedText(url, headers, timeoutMs, maxBytes = 650000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: controller.signal,
+      headers,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+    const reader = res.body?.getReader?.();
+    let text = '';
+    if (reader) {
+      const dec = new TextDecoder('utf-8', { fatal: false });
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        received += value.byteLength;
+        text += dec.decode(value, { stream: true });
+        if (received >= maxBytes) {
+          try { await reader.cancel(); } catch {}
+          break;
+        }
+      }
+      text += dec.decode();
+    } else {
+      text = (await res.text()).slice(0, maxBytes);
+    }
+    return { text, contentType, finalUrl: res.url || url };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchAndExtractPageBrief(rawUrl, timeoutMs = 13000) {
+  const started = Date.now();
+  let urlStr = String(rawUrl || '').trim();
+  if (!urlStr) return { ok: false, error: 'Informe uma URL válida.' };
+  if (!/^https?:\/\//i.test(urlStr)) urlStr = `https://${urlStr}`;
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(urlStr);
+  } catch {
+    return { ok: false, error: 'URL inválida. Use o formato https://exemplo.com/pagina' };
+  }
+  if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+    return { ok: false, error: 'Apenas URLs http:// ou https:// são permitidas.' };
+  }
+  const host = parsedUrl.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localhost') ||
+    (net.isIP(host) && isPrivateIpAddress(host))
+  ) {
+    return { ok: false, error: 'Endereço local ou privado bloqueado por segurança.' };
+  }
+  try {
+    const addrs = await dns.lookup(host, { all: true });
+    if (!addrs.length || addrs.some((a) => isPrivateIpAddress(a.address))) {
+      return { ok: false, error: 'Host resolve para rede privada (bloqueado).' };
+    }
+  } catch {
+    return { ok: false, error: `Não foi possível resolver o domínio "${host}".` };
+  }
+
+  const browserHeaders = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5',
+    'Accept-Language': 'pt-BR,pt;q=0.9,es-MX;q=0.8,es;q=0.7,en;q=0.6',
+    'Cache-Control': 'no-cache',
+  };
+
+  let fetched;
+  let source = 'html';
+  try {
+    fetched = await fetchLimitedText(parsedUrl.toString(), browserHeaders, timeoutMs);
+  } catch (err) {
+    // Fallback via Jina Reader when direct fetch is blocked by Cloudflare/WAF
+    try {
+      const jina = await fetchLimitedText(`https://r.jina.ai/${parsedUrl.toString()}`, {
+        'User-Agent': browserHeaders['User-Agent'],
+        Accept: 'text/plain, text/markdown',
+      }, 10000, 120000);
+      const md = String(jina.text || '').trim();
+      if (md.length >= 120) {
+        const titleLine = (md.match(/^Title:\s*(.+)$/m)?.[1] || '').trim();
+        const bodyClean = md.replace(/^Title:.*\n?/m, '').replace(/^URL Source:.*\n?/m, '').replace(/^Markdown Content:\s*/m, '').trim().slice(0, 4600);
+        const prices = Array.from(new Set((bodyClean.match(/(?:R\$|MXN|USD|US\$|\$)\s?\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?(?:\s?(?:MXN|BRL|USD|pesos|reais))?/gi) || []).map((p) => p.trim()))).slice(0, 10);
+        return {
+          ok: true,
+          url: parsedUrl.toString(),
+          finalUrl: parsedUrl.toString(),
+          title: titleLine || host,
+          siteName: host,
+          description: bodyClean.slice(0, 260),
+          headings: [],
+          bullets: [],
+          ctas: [],
+          prices,
+          jsonLd: [],
+          text: bodyClean,
+          language: detectDominantLang(`${titleLine} ${bodyClean}`),
+          source: 'reader',
+          charCount: bodyClean.length,
+          fetchMs: Date.now() - started,
+        };
+      }
+    } catch {}
+    const reason = err?.name === 'AbortError' ? 'tempo limite esgotado' : (err?.message || 'falha na conexão');
+    return { ok: false, error: `Não consegui ler "${host}" (${reason}).` };
+  }
+
+  const raw = String(fetched.text || '');
+  const isPlain = fetched.contentType.includes('text/plain') || fetched.contentType.includes('application/json');
+  if (isPlain) {
+    const clean = raw.replace(/\s+/g, ' ').trim().slice(0, 4600);
+    return {
+      ok: true,
+      url: parsedUrl.toString(),
+      finalUrl: fetched.finalUrl,
+      title: host,
+      siteName: host,
+      description: clean.slice(0, 260),
+      headings: [],
+      bullets: [],
+      ctas: [],
+      prices: [],
+      jsonLd: [],
+      text: clean,
+      language: detectDominantLang(clean),
+      source: 'plain',
+      charCount: clean.length,
+      fetchMs: Date.now() - started,
+    };
+  }
+
+  const titleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = cleanTextFragment(titleMatch ? titleMatch[1] : '', 180)
+    || extractMetaContent(raw, 'property', 'og:title')
+    || extractMetaContent(raw, 'name', 'twitter:title')
+    || host;
+  const siteName = extractMetaContent(raw, 'property', 'og:site_name') || host;
+  const description = extractMetaContent(raw, 'name', 'description')
+    || extractMetaContent(raw, 'property', 'og:description')
+    || extractMetaContent(raw, 'name', 'twitter:description')
+    || '';
+  const jsonLd = extractJsonLdSummary(raw);
+
+  // Strip non-content tags
+  let bodyHtml = raw
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ');
+
+  const headings = [];
+  const seenH = new Set();
+  const hRx = /<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi;
+  let hm;
+  while ((hm = hRx.exec(bodyHtml)) && headings.length < 18) {
+    const t = cleanTextFragment(hm[1], 180);
+    const k = t.toLowerCase();
+    if (t.length >= 4 && !seenH.has(k)) {
+      seenH.add(k);
+      headings.push(t);
+    }
+  }
+
+  const bullets = [];
+  const seenB = new Set();
+  const liRx = /<li[^>]*>([\s\S]*?)<\/li>/gi;
+  let lm;
+  while ((lm = liRx.exec(bodyHtml)) && bullets.length < 16) {
+    const t = cleanTextFragment(lm[1], 180);
+    const k = t.toLowerCase();
+    if (t.length >= 8 && t.length <= 170 && !seenB.has(k)) {
+      seenB.add(k);
+      bullets.push(t);
+    }
+  }
+
+  const ctas = [];
+  const seenC = new Set();
+  const ctaRx = /<(?:button|a)[^>]*>([\s\S]*?)<\/(?:button|a)>/gi;
+  let cm;
+  while ((cm = ctaRx.exec(bodyHtml)) && ctas.length < 10) {
+    const t = cleanTextFragment(cm[1], 70);
+    const k = t.toLowerCase();
+    if (t.length >= 4 && t.length <= 55 && !seenC.has(k) && !/^(menu|login|entrar|fechar|home|início|contato|sobre|termos|privacidade)$/i.test(t)) {
+      seenC.add(k);
+      ctas.push(t);
+    }
+  }
+
+  // Strip nav/footer for main body text
+  const mainHtml = bodyHtml
+    .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, ' ')
+    .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, ' ');
+  let text = decodeHtmlEntities(
+    mainHtml
+      .replace(/<\/?(?:p|div|section|article|br|li|tr|h[1-6])[^>]*>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+  )
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length >= 3)
+    .join('\n')
+    .slice(0, 4400);
+
+  // If SPA produced almost empty HTML, try rendered markdown via Jina Reader
+  if (text.length < 280) {
+    try {
+      const jina = await fetchLimitedText(`https://r.jina.ai/${fetched.finalUrl || parsedUrl.toString()}`, {
+        'User-Agent': browserHeaders['User-Agent'],
+        Accept: 'text/plain, text/markdown',
+      }, 9000, 120000);
+      const md = String(jina.text || '').replace(/^Title:.*\n?/m, '').replace(/^URL Source:.*\n?/m, '').replace(/^Markdown Content:\s*/m, '').trim();
+      if (md.length > text.length + 120) {
+        text = md.slice(0, 4600);
+        source = 'html+reader';
+      }
+    } catch {}
+  }
+
+  const pricePool = `${title} ${description} ${headings.join(' ')} ${text}`;
+  const prices = Array.from(
+    new Set(
+      (pricePool.match(/(?:R\$|MXN|USD|US\$|\$)\s?\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?(?:\s?(?:MXN|BRL|USD|pesos|reais))?/gi) || [])
+        .map((p) => p.trim())
+    )
+  ).slice(0, 10);
+
+  const lang = detectDominantLang(`${title} ${description} ${headings.slice(0, 5).join(' ')} ${text.slice(0, 1400)}`);
+
+  return {
+    ok: true,
+    url: parsedUrl.toString(),
+    finalUrl: fetched.finalUrl,
+    title,
+    siteName,
+    description,
+    headings,
+    bullets,
+    ctas,
+    prices,
+    jsonLd,
+    text,
+    language: lang,
+    source,
+    charCount: text.length,
+    fetchMs: Date.now() - started,
+  };
+}
+
+async function callAiCompletion({
+  aiConfig,
+  systemPrompt,
+  userPrompt,
+  temperature = 0.75,
+  maxTokens = 650,
+  timeoutMs = 20000,
+  jsonMode = false,
+}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const started = Date.now();
+  const prov = aiConfig.provider;
+  const model = aiConfig.model;
+
+  try {
+    let text = '';
+    if (prov === 'gemini') {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const genConfig = {
+        temperature,
+        maxOutputTokens: maxTokens,
+      };
+      if (jsonMode) genConfig.responseMimeType = 'application/json';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': aiConfig.apiKey,
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: genConfig,
+        }),
+      });
+      const raw = await res.text();
+      if (!res.ok) {
+        let detail = raw.slice(0, 240);
+        try { detail = JSON.parse(raw)?.error?.message || detail; } catch {}
+        return { ok: false, error: `Gemini HTTP ${res.status}: ${detail}` };
+      }
+      const parsed = JSON.parse(raw);
+      const parts = parsed?.candidates?.[0]?.content?.parts || [];
+      text = parts.map((p) => p.text || '').join('').trim();
+    } else {
+      const endpoint = aiConfig.baseUrl || AI_PROVIDERS[prov]?.baseUrl;
+      const headers = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${aiConfig.apiKey}`,
+      };
+      if (prov === 'openrouter') {
+        headers['HTTP-Referer'] = 'https://dispatch-api.local';
+        headers['X-Title'] = 'Dispatch API';
+      }
+      const payload = {
+        model,
+        temperature,
+        max_tokens: maxTokens,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      };
+      if (jsonMode && (prov === 'openai' || prov === 'groq')) {
+        payload.response_format = { type: 'json_object' };
+      }
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify(payload),
+      });
+      const raw = await res.text();
+      if (!res.ok) {
+        let detail = raw.slice(0, 240);
+        try { detail = JSON.parse(raw)?.error?.message || detail; } catch {}
+        return { ok: false, error: `${prov} HTTP ${res.status}: ${detail}` };
+      }
+      const parsed = JSON.parse(raw);
+      text = String(parsed?.choices?.[0]?.message?.content || '').trim();
+    }
+
+    if (!text) return { ok: false, error: 'IA retornou resposta vazia' };
+    return { ok: true, text, provider: prov, model, latencyMs: Date.now() - started };
+  } catch (err) {
+    const msg = err?.name === 'AbortError'
+      ? `Tempo limite da IA excedido (${Math.round(timeoutMs / 1000)}s)`
+      : (err?.message || String(err));
+    return { ok: false, error: msg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseJsonLoose(raw) {
+  let s = String(raw || '').trim();
+  const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) s = fenced[1].trim();
+  const firstBrace = s.indexOf('{');
+  const lastBrace = s.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    s = s.slice(firstBrace, lastBrace + 1);
+  }
+  return JSON.parse(s);
+}
+
+export async function generateCampaignCopyWithAI({
+  aiConfig,
+  pageBrief = null,
+  userBrief = '',
+  occasion = 'default',
+  mode = 'single',
+  style = 'direto_conversao',
+  language = 'auto',
+  availableVars = [],
+  sampleLead = null,
+  currentCopy = '',
+  timeoutMs = 32000,
+}) {
+  if (!aiConfig || !aiConfig.configured || !aiConfig.apiKey) {
+    return { ok: false, error: 'IA não configurada. Conecte uma chave de IA ou ative sua cota.' };
+  }
+
+  const styleObj = COPY_STYLES[style] || COPY_STYLES.direto_conversao;
+  const cleanVars = Array.from(
+    new Set(
+      (Array.isArray(availableVars) ? availableVars : [])
+        .map((v) => String(v || '').replace(/[{}]/g, '').trim())
+        .filter((v) => v && !['phone', 'telefone', 'numero'].includes(v.toLowerCase()))
+    )
+  ).slice(0, 18);
+
+  const sampleContextText = sampleLead && typeof sampleLead === 'object'
+    ? Object.entries(sampleLead)
+        .filter(([k, v]) => v && !['phone', 'telefone', 'numero'].includes(k.toLowerCase()))
+        .map(([k, v]) => `${k}=${String(v).slice(0, 80)}`)
+        .join(' | ')
+    : '';
+
+  // Resolve target language automatically if 'auto'
+  let targetLang = language;
+  if (!targetLang || targetLang === 'auto') {
+    const langSeed = `${userBrief || ''} ${pageBrief?.title || ''} ${pageBrief?.description || ''} ${(pageBrief?.text || '').slice(0, 800)} ${sampleContextText}`;
+    targetLang = detectDominantLang(langSeed);
+  }
+  const langInstruction = targetLang === 'es'
+    ? 'Español natural de México/LATAM (cercano, humano, sin sonar robot ni traductor).'
+    : targetLang === 'en'
+      ? 'Natural conversational English for WhatsApp (direct, human, high-converting).'
+      : 'Português do Brasil natural de WhatsApp (humano, direto, persuasivo, zero robotização).';
+
+  const briefParts = [];
+  if (pageBrief && pageBrief.ok) {
+    briefParts.push(`=== PÁGINA / OFERTA LIDA (${pageBrief.url}) ===`);
+    if (pageBrief.title) briefParts.push(`Título: ${pageBrief.title}`);
+    if (pageBrief.siteName) briefParts.push(`Marca/Site: ${pageBrief.siteName}`);
+    if (pageBrief.description) briefParts.push(`Descrição: ${pageBrief.description}`);
+    if (pageBrief.prices?.length) briefParts.push(`Valores/Preços encontrados: ${pageBrief.prices.join(' | ')}`);
+    if (pageBrief.headings?.length) briefParts.push(`Manchetes/Seções:\n- ${pageBrief.headings.slice(0, 12).join('\n- ')}`);
+    if (pageBrief.bullets?.length) briefParts.push(`Benefícios/Pontos:\n- ${pageBrief.bullets.slice(0, 12).join('\n- ')}`);
+    if (pageBrief.ctas?.length) briefParts.push(`CTAs da página: ${pageBrief.ctas.slice(0, 6).join(' | ')}`);
+    if (pageBrief.jsonLd?.length) briefParts.push(`Dados estruturados:\n- ${pageBrief.jsonLd.join('\n- ')}`);
+    if (pageBrief.text) briefParts.push(`Conteúdo principal extraído:\n${pageBrief.text.slice(0, 3400)}`);
+  }
+  if (String(userBrief || '').trim()) {
+    briefParts.push(`=== CONTEXTO / INSTRUÇÕES DO OPERADOR ===\n${String(userBrief).trim().slice(0, 2600)}`);
+  }
+  if (!briefParts.length && String(currentCopy || '').trim()) {
+    briefParts.push(`=== TEXTO ATUAL PARA TURBINAR ===\n${String(currentCopy).trim().slice(0, 1200)}`);
+  }
+
+  const occGuides = {
+    default: 'Abordagem geral de alta conversão baseada na oferta para leads sem estágio específico.',
+    simulou: 'Lead que SIMULOU / iniciou cadastro ou carrinho na oferta, mas parou antes de gerar o pagamento. Reacenda o interesse citando o benefício real da página + o valor/etapa onde parou e puxe resposta.',
+    pendente: 'Lead que JÁ GEROU o pagamento (Pix / SPEI / pedido), mas ainda não concluiu. Ajude a destravar agora com clareza, segurança e senso de conclusão rápida.',
+    expirou: 'Lead cujo pagamento/link EXPIROU antes de pagar. Retome sem pressão agressiva, lembre o benefício real que ele ia garantir e ofereça gerar um novo acesso/pagamento em segundos.',
+    pos_venda: 'Cliente que JÁ PAGOU / APROVOU. Boas-vindas com autoridade, confirmação de ativação e abertura natural para suporte ou próximo passo/upsell.',
+  };
+
+  const isAll = mode === 'all';
+  const occKey = String(occasion || 'default').trim().toLowerCase() || 'default';
+  const currentOccDesc = occGuides[occKey] || `Lead na ocasião "${occKey}". Crie copy sob medida para esse momento exato do funil.`;
+
+  const systemPrompt = [
+    'Você é um copywriter sênior especialista em resposta direta e fechamento X1 no WhatsApp.',
+    'Sua missão é transformar o conteúdo real de uma página/oferta (ou briefing) em mensagens de WhatsApp de ALTÍSSIMA CONVERSÃO — humanas, específicas, persuasivas e prontas para disparo.',
+    '',
+    `Idioma obrigatório das copys: ${langInstruction}`,
+    `Estilo escolhido (${styleObj.label}): ${styleObj.guide}`,
+    '',
+    'REGRAS INEGOCIÁVEIS DE QUALIDADE:',
+    '1. PROIBIDO gerar mensagens genéricas ou preguiçosas do tipo "Passando rapidinho", "Espero que esteja bem", "Ficou alguma dúvida?", "Estamos à disposição". Traga elementos REAIS da oferta/página lida (nome da oferta/produto, promessa concreta, benefício tangível, diferencial, garantia ou mecanismo).',
+    '2. USE as variáveis dinâmicas da lista do operador de forma ORGÂNICA dentro da frase (usando fallback com pipe quando útil, ex.: {{primeiro_nome|tudo bem}}, {{valor_simulado|seu valor}}, {{valor_pedido|seu pedido}}). NUNCA empilhe variáveis soltas no final da mensagem.',
+    '3. INCLUA spintax leve e natural (ex.: {Oi|Olá|Fala} ou {tudo bem|tudo certo}) em 2 ou 3 pontos da mensagem para variar cada disparo sem quebrar a leitura.',
+    '4. NÃO invente preços, porcentagens, prazos ou bônus que não estejam na página/briefing ou nas variáveis da lista.',
+    '5. Formate com quebras de linha curtas de WhatsApp real (1 a 3 frases curtas por parágrafo), exceto se o estilo for Roteiro p/ Áudio PTT (texto corrido falado, sem emojis e sem asteriscos).',
+    '6. Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown em volta, sem comentários).',
+  ].join('\n');
+
+  const varsInfo = cleanVars.length
+    ? `Variáveis disponíveis na lista carregada: ${cleanVars.map((v) => `{{${v}}}`).join(', ')}`
+    : 'Variáveis padrão disponíveis: {{primeiro_nome}}, {{saudacao}}, {{valor_simulado}}, {{valor_pedido}}, {{etapa}}, {{obs}}';
+
+  const outputSpec = isAll
+    ? [
+        'Retorne JSON exatamente neste formato:',
+        '{',
+        '  "summary": "Resumo curto (1-2 frases em PT-BR) do que foi identificado na página/oferta (nome, proposta, diferencial/preço).",',
+        '  "templates": {',
+        '    "default": "copy pronta geral",',
+        '    "simulou": "copy pronta para quem simulou / abandonou antes de pagar",',
+        '    "pendente": "copy pronta para pagamento gerado e pendente",',
+        '    "expirou": "copy pronta para pagamento expirado",',
+        '    "pos_venda": "copy pronta para pós-venda / cliente aprovado"',
+        '  }',
+        '}',
+      ].join('\n')
+    : [
+        `Ocasião alvo: ${occKey} — ${currentOccDesc}`,
+        'Retorne JSON exatamente neste formato:',
+        '{',
+        '  "summary": "Resumo curto (1-2 frases em PT-BR) do que foi identificado na página/oferta (nome, proposta, diferencial/preço).",',
+        '  "copy": "copy completa pronta para colar no WhatsApp com variáveis e spintax"',
+        '}',
+      ].join('\n');
+
+  const userPrompt = [
+    briefParts.join('\n\n'),
+    varsInfo,
+    sampleContextText ? `Exemplo real de 1 lead da fila (use só para entender o formato dos dados/moeda, NÃO fixe o nome desse lead no modelo): ${sampleContextText}` : '',
+    outputSpec,
+  ].filter(Boolean).join('\n\n');
+
+  const aiRes = await callAiCompletion({
+    aiConfig,
+    systemPrompt,
+    userPrompt,
+    temperature: 0.78,
+    maxTokens: isAll ? 2200 : 900,
+    timeoutMs,
+    jsonMode: true,
+  });
+
+  if (!aiRes.ok) return { ok: false, error: aiRes.error };
+
+  try {
+    const parsed = parseJsonLoose(aiRes.text);
+    const summary = String(parsed?.summary || '').trim();
+    if (isAll) {
+      const t = parsed?.templates || parsed || {};
+      const templates = {};
+      for (const k of ['default', 'simulou', 'pendente', 'expirou', 'pos_venda']) {
+        const val = stripWrappingQuotes(t[k] || '');
+        if (val) templates[k] = val;
+      }
+      if (!Object.keys(templates).length) {
+        return { ok: false, error: 'A IA não retornou modelos válidos. Tente novamente.' };
+      }
+      return {
+        ok: true,
+        mode: 'all',
+        occasion: occKey,
+        summary,
+        templates,
+        copy: templates[occKey] || templates.default || Object.values(templates)[0],
+        language: targetLang,
+        style,
+        provider: aiRes.provider,
+        model: aiRes.model,
+        latencyMs: aiRes.latencyMs,
+      };
+    }
+
+    const copy = stripWrappingQuotes(parsed?.copy || parsed?.message || parsed?.text || '');
+    if (!copy) {
+      return { ok: false, error: 'A IA retornou copy vazia. Tente novamente.' };
+    }
+    return {
+      ok: true,
+      mode: 'single',
+      occasion: occKey,
+      summary,
+      copy,
+      language: targetLang,
+      style,
+      provider: aiRes.provider,
+      model: aiRes.model,
+      latencyMs: aiRes.latencyMs,
+    };
+  } catch {
+    // Graceful fallback if provider returned plain text instead of JSON in single mode
+    const rawClean = stripWrappingQuotes(aiRes.text.replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?/gi, '').replace(/```/g, '')));
+    if (!isAll && rawClean.length >= 20) {
+      return {
+        ok: true,
+        mode: 'single',
+        occasion: occKey,
+        summary: pageBrief?.title ? `Baseado em "${pageBrief.title}"` : 'Copy gerada pelo motor IA',
+        copy: rawClean,
+        language: targetLang,
+        style,
+        provider: aiRes.provider,
+        model: aiRes.model,
+        latencyMs: aiRes.latencyMs,
+      };
+    }
+    return { ok: false, error: 'Resposta da IA veio fora do padrão JSON. Tente clicar em gerar novamente.' };
+  }
+}
+
 export async function rewriteWithAI({
   aiConfig,
   baseMessage,
@@ -880,15 +1589,16 @@ export async function rewriteWithAI({
   }
 
   const systemPrompt = [
-    'Você é um redator especialista em mensagens individuais de WhatsApp.',
-    'Reescreva a mensagem-base para este cliente específico de forma humana, natural e única (evitando cara de disparo repetitivo).',
+    'Você é um closer e copywriter especialista em conversas individuais de WhatsApp de alta conversão.',
+    'Reescreva a mensagem-base para este cliente específico de forma humana, afiada e única (nunca parecendo robô nem disparo em massa).',
     `Tom desejado: ${toneDesc}`,
     'Regras obrigatórias:',
     '1. Retorne SOMENTE o texto final da mensagem pronta para enviar no WhatsApp, sem explicações, sem títulos, sem aspas em volta e sem markdown de código.',
-    '2. PRESERVE exatamente qualquer valor monetário, data, horário, código, chave PIX, telefone ou link presente na mensagem-base ou nos dados do cliente.',
-    '3. NUNCA invente valores, descontos, datas, prazos ou links que não foram informados.',
-    '4. Use os dados do cliente (nome, ocasião, observação) com naturalidade; não jogue rótulos como "Ocasião:" no texto.',
-    '5. Mantenha no idioma da mensagem-base (padrão português do Brasil) e tamanho semelhante ao texto-base.',
+    '2. PRESERVE exatamente qualquer valor monetário, data, horário, código, chave PIX/CLABE, telefone ou link presente na mensagem-base ou nos dados do cliente.',
+    '3. PRESERVE a força persuasiva, os benefícios concretos da oferta e o gancho/CTA do texto-base — NÃO dilua em frases genéricas tipo "Passando rapidinho" ou "Espero que esteja bem".',
+    '4. NUNCA invente valores, descontos, datas, prazos ou links que não foram informados.',
+    '5. Integre os dados do cliente (nome, etapa, oferta, valor, observação) com naturalidade; não jogue rótulos crus como "Ocasião:" nem empilhe dados soltos.',
+    '6. Mantenha no idioma da mensagem-base (padrão português do Brasil) e com estrutura limpa de WhatsApp.',
     instruction ? `Instrução extra do operador: ${String(instruction).trim()}` : '',
   ]
     .filter(Boolean)
@@ -900,97 +1610,30 @@ export async function rewriteWithAI({
     `Mensagem-base:\n${baseMessage}`,
   ].join('\n\n');
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const started = Date.now();
+  const res = await callAiCompletion({
+    aiConfig,
+    systemPrompt,
+    userPrompt,
+    temperature,
+    maxTokens: 650,
+    timeoutMs,
+    jsonMode: false,
+  });
 
-  try {
-    let text = '';
-    const prov = aiConfig.provider;
-    const model = aiConfig.model;
-
-    if (prov === 'gemini') {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': aiConfig.apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: {
-            temperature,
-            maxOutputTokens: 450,
-          },
-        }),
-      });
-      const raw = await res.text();
-      if (!res.ok) {
-        let detail = raw.slice(0, 220);
-        try {
-          detail = JSON.parse(raw)?.error?.message || detail;
-        } catch {}
-        return { ok: false, error: `Gemini HTTP ${res.status}: ${detail}`, fallbackMessage: baseMessage };
-      }
-      const parsed = JSON.parse(raw);
-      const parts = parsed?.candidates?.[0]?.content?.parts || [];
-      text = parts.map((p) => p.text || '').join('').trim();
-    } else {
-      const endpoint = aiConfig.baseUrl || AI_PROVIDERS[prov]?.baseUrl;
-      const headers = {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${aiConfig.apiKey}`,
-      };
-      if (prov === 'openrouter') {
-        headers['HTTP-Referer'] = 'https://dispatch-api.local';
-        headers['X-Title'] = 'Dispatch API';
-      }
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        signal: controller.signal,
-        headers,
-        body: JSON.stringify({
-          model,
-          temperature,
-          max_tokens: 450,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-        }),
-      });
-      const raw = await res.text();
-      if (!res.ok) {
-        let detail = raw.slice(0, 220);
-        try {
-          detail = JSON.parse(raw)?.error?.message || detail;
-        } catch {}
-        return { ok: false, error: `${prov} HTTP ${res.status}: ${detail}`, fallbackMessage: baseMessage };
-      }
-      const parsed = JSON.parse(raw);
-      text = String(parsed?.choices?.[0]?.message?.content || '').trim();
-    }
-
-    const cleaned = stripWrappingQuotes(text);
-    if (!cleaned) {
-      return { ok: false, error: 'IA retornou resposta vazia', fallbackMessage: baseMessage };
-    }
-    return {
-      ok: true,
-      message: cleaned,
-      provider: prov,
-      model,
-      latencyMs: Date.now() - started,
-    };
-  } catch (err) {
-    const msg = err?.name === 'AbortError' ? 'Tempo limite da IA excedido (15s)' : (err?.message || String(err));
-    return { ok: false, error: msg, fallbackMessage: baseMessage };
-  } finally {
-    clearTimeout(timer);
+  if (!res.ok) {
+    return { ok: false, error: res.error, fallbackMessage: baseMessage };
   }
+  const cleaned = stripWrappingQuotes(res.text);
+  if (!cleaned) {
+    return { ok: false, error: 'IA retornou resposta vazia', fallbackMessage: baseMessage };
+  }
+  return {
+    ok: true,
+    message: cleaned,
+    provider: res.provider,
+    model: res.model,
+    latencyMs: res.latencyMs,
+  };
 }
 
 export async function runWithConcurrency(items, concurrency, worker) {

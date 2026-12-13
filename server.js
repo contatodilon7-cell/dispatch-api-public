@@ -14,7 +14,10 @@ import {
 import { createWhatsAppManager } from './wa-manager.js';
 import {
   AI_PROVIDERS,
+  COPY_STYLES,
   DEFAULT_OCCASION_TEMPLATES,
+  fetchAndExtractPageBrief,
+  generateCampaignCopyWithAI,
   maskSecret,
   normalizeKey,
   parseRecipientList,
@@ -3348,6 +3351,118 @@ app.post('/v1/ai/test', requireAuth, async (req, res) => {
       model: sample.model,
       latencyMs: sample.latencyMs,
       sample: sample.message,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
+  try {
+    const rawUrl = String(req.body?.url || '').trim();
+    const userBrief = String(req.body?.context || '').trim();
+    const currentCopy = String(req.body?.currentCopy || '').trim();
+    const occasion = String(req.body?.occasion || 'default').trim().toLowerCase() || 'default';
+    const mode = req.body?.mode === 'all' ? 'all' : 'single';
+    const style = COPY_STYLES[req.body?.style] ? req.body.style : 'direto_conversao';
+    const language = ['auto', 'pt-BR', 'es', 'en'].includes(req.body?.language) ? req.body.language : 'auto';
+    const availableVars = Array.isArray(req.body?.availableVars) ? req.body.availableVars : [];
+    const sampleLead = req.body?.sampleLead && typeof req.body.sampleLead === 'object' ? req.body.sampleLead : null;
+    const cachedPageBrief = req.body?.cachedPageBrief && typeof req.body.cachedPageBrief === 'object' ? req.body.cachedPageBrief : null;
+
+    if (!rawUrl && !userBrief && !currentCopy) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Cole a URL da página/oferta ou descreva o produto no campo de contexto para a IA gerar a copy.',
+      });
+    }
+
+    const aiCfg = resolveWorkspaceAi(req.ctx.workspace.id);
+    if (!aiCfg.configured) {
+      return res.status(400).json({
+        ok: false,
+        error: aiCfg.quotaExceeded
+          ? 'Cota mensal de IA inclusa esgotada. Conecte sua própria API em "API própria" ou faça upgrade.'
+          : 'Nenhuma chave de IA configurada ainda. Configure uma chave em "API própria" ou no painel Admin.',
+      });
+    }
+
+    let pageBrief = null;
+    let urlWarning = '';
+    if (rawUrl) {
+      const normalizedReq = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+      if (cachedPageBrief && cachedPageBrief.ok && cachedPageBrief.url === normalizedReq) {
+        pageBrief = cachedPageBrief;
+      } else {
+        const fetched = await fetchAndExtractPageBrief(rawUrl);
+        if (!fetched.ok) {
+          if (!userBrief && !currentCopy) {
+            return res.status(422).json({
+              ok: false,
+              error: `${fetched.error} Cole o texto/resumo da página no campo de contexto abaixo que a IA gera na hora.`,
+            });
+          }
+          urlWarning = fetched.error;
+        } else {
+          pageBrief = fetched;
+        }
+      }
+    }
+
+    const gen = await generateCampaignCopyWithAI({
+      aiConfig: aiCfg,
+      pageBrief,
+      userBrief,
+      occasion,
+      mode,
+      style,
+      language,
+      availableVars,
+      sampleLead,
+      currentCopy,
+    });
+
+    if (!gen.ok) {
+      return res.status(502).json({ ok: false, error: gen.error });
+    }
+
+    if (aiCfg.usesQuota) {
+      store.incrementAiUsage(req.ctx.workspace.id, mode === 'all' ? 3 : 1);
+    }
+
+    return res.json({
+      ok: true,
+      mode: gen.mode,
+      occasion: gen.occasion,
+      copy: gen.copy,
+      templates: gen.templates || null,
+      summary: gen.summary || '',
+      language: gen.language,
+      style: gen.style,
+      provider: gen.provider,
+      model: gen.model,
+      latencyMs: gen.latencyMs,
+      source: aiCfg.source,
+      urlWarning: urlWarning || undefined,
+      pageBrief: pageBrief
+        ? {
+            ok: true,
+            url: pageBrief.url,
+            title: pageBrief.title,
+            siteName: pageBrief.siteName,
+            description: pageBrief.description,
+            headings: pageBrief.headings,
+            bullets: pageBrief.bullets,
+            ctas: pageBrief.ctas,
+            prices: pageBrief.prices,
+            jsonLd: pageBrief.jsonLd,
+            text: pageBrief.text,
+            language: pageBrief.language,
+            source: pageBrief.source,
+            charCount: pageBrief.charCount,
+            fetchMs: pageBrief.fetchMs,
+          }
+        : null,
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || String(err) });

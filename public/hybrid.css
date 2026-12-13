@@ -3087,3 +3087,110 @@ html[data-layout="wide"] .view.active {
     max-width: none;
   }
 }
+
+/* ===== Gerador de Copy IA (Leitor de Página / Oferta) ===== */
+.link-btn.is-ai-spark {
+  color: var(--gold);
+  border: 1px solid rgba(244, 196, 48, 0.34);
+  background: rgba(244, 196, 48, 0.08);
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-weight: 600;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.link-btn.is-ai-spark:hover,
+.link-btn.is-ai-spark[aria-expanded="true"] {
+  background: rgba(244, 196, 48, 0.16);
+  border-color: rgba(244, 196, 48, 0.56);
+  color: #fde68a;
+}
+.copy-gen-dock {
+  margin: 8px 0 10px;
+  padding: 13px 14px;
+  border: 1px solid rgba(244, 196, 48, 0.28);
+  border-radius: var(--radius);
+  background: rgba(12, 15, 13, 0.92);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.copy-gen-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.copy-gen-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.copy-gen-title strong {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.copy-gen-title span {
+  font-size: 0.73rem;
+  color: var(--ink-2);
+}
+.copy-gen-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.copy-gen-dock textarea {
+  min-height: 58px;
+  resize: vertical;
+  font-size: 0.82rem;
+}
+.copy-gen-opts {
+  gap: 10px;
+}
+.copy-gen-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+.copy-gen-meta {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  color: var(--ink-3);
+  margin-left: auto;
+}
+.copy-gen-status {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.copy-gen-status.ok {
+  border-color: rgba(0, 194, 71, 0.35);
+  background: rgba(0, 194, 71, 0.08);
+  color: #bbf7d0;
+}
+.copy-gen-status.err {
+  border-color: rgba(229, 72, 77, 0.42);
+  background: rgba(229, 72, 77, 0.09);
+  color: #fecaca;
+}
+.copy-gen-status.warn {
+  border-color: rgba(244, 196, 48, 0.38);
+  background: rgba(244, 196, 48, 0.08);
+  color: #fde68a;
+}
+#campMessage.is-copy-flash {
+  border-color: rgba(0, 194, 71, 0.65);
+  box-shadow: 0 0 0 2px rgba(0, 194, 71, 0.18);
+  transition: border-color 220ms ease, box-shadow 220ms ease;
+}

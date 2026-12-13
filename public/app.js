@@ -1928,6 +1928,194 @@
     }
   });
 
+  // ===== Gerador de Copy IA (Leitor de URL / Página / Briefing) =====
+  let copyGenCachedBrief = null;
+
+  function collectAvailableVarsForCopyGen() {
+    const vars = [];
+    document.querySelectorAll('#varChipsBar .var-chip[data-insert-var]').forEach((el) => {
+      const raw = String(el.dataset.insertVar || '').trim();
+      const m = raw.match(/^\{\{([a-zA-Z0-9_]+)\}\}$/);
+      if (m && !vars.includes(m[1])) vars.push(m[1]);
+    });
+    return vars;
+  }
+
+  function extractSampleLeadForCopyGen() {
+    const raw = String($('phones')?.value || '').trim();
+    if (!raw) return null;
+    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length < 2) return null;
+    const sep = lines[0].includes(';') ? ';' : (lines[0].includes('\t') ? '\t' : (lines[0].includes('|') ? '|' : ','));
+    const headers = lines[0].split(sep).map((h) => h.trim().toLowerCase().replace(/[^a-z0-9_]/g, ''));
+    const vals = lines[1].split(sep).map((v) => v.trim());
+    if (headers.length < 2) return null;
+    const sample = {};
+    headers.forEach((h, i) => {
+      if (h && vals[i] && !['phone', 'telefone', 'numero', 'celular', 'whatsapp', 'tel'].includes(h)) {
+        sample[h] = vals[i];
+      }
+    });
+    return Object.keys(sample).length ? sample : null;
+  }
+
+  function setCopyGenStatus(msg, cls = '') {
+    const box = $('copyGenStatus');
+    if (!box) return;
+    if (!msg) {
+      box.style.display = 'none';
+      box.textContent = '';
+      box.className = 'copy-gen-status';
+      return;
+    }
+    box.style.display = '';
+    box.className = 'copy-gen-status' + (cls ? ` ${cls}` : '');
+    box.textContent = msg;
+  }
+
+  function toggleCopyGenDock(forceOpen) {
+    const dock = $('copyGenDock');
+    const btn = $('btnCopyGenToggle');
+    if (!dock) return;
+    const open = forceOpen !== undefined ? Boolean(forceOpen) : dock.style.display === 'none';
+    dock.style.display = open ? '' : 'none';
+    if (btn) btn.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const singleBtn = $('btnCopyGenSingle');
+      if (singleBtn) {
+        const lbl = activeOccKey === 'default' ? 'Padrão' : activeOccKey;
+        singleBtn.textContent = `Gerar copy p/ ${lbl}`;
+      }
+      $('copyGenUrl')?.focus();
+    }
+  }
+
+  $('btnCopyGenToggle')?.addEventListener('click', () => toggleCopyGenDock());
+  $('btnCopyGenClose')?.addEventListener('click', () => toggleCopyGenDock(false));
+
+  async function runAiCopyGeneration(mode) {
+    if (!getKey()) {
+      keyGate.classList.add('open');
+      quickToken.focus();
+      showToast('Informe a API Key primeiro.', 'err');
+      return;
+    }
+    const url = String($('copyGenUrl')?.value || '').trim();
+    const context = String($('copyGenContext')?.value || '').trim();
+    const style = String($('copyGenStyle')?.value || 'direto_conversao');
+    const language = String($('copyGenLang')?.value || 'auto');
+    const currentCopy = String($('campMessage')?.value || '').trim();
+
+    if (!url && !context && !currentCopy) {
+      setCopyGenStatus('Cole a URL de uma página/oferta ou escreva um resumo no campo de contexto para gerar a copy.', 'warn');
+      $('copyGenUrl')?.focus();
+      return;
+    }
+
+    const btnSingle = $('btnCopyGenSingle');
+    const btnAll = $('btnCopyGenAll');
+    const metaEl = $('copyGenMeta');
+    const prevSingle = btnSingle?.textContent || '';
+    const prevAll = btnAll?.textContent || '';
+    if (btnSingle) btnSingle.disabled = true;
+    if (btnAll) btnAll.disabled = true;
+    if (mode === 'all' && btnAll) btnAll.textContent = url ? 'Lendo página e criando 5 copys...' : 'Gerando 5 copys...';
+    if (mode !== 'all' && btnSingle) btnSingle.textContent = url ? 'Lendo página e escrevendo...' : 'Escrevendo copy...';
+    setCopyGenStatus(url ? 'Acessando a página, extraindo oferta/benefícios e montando a copy...' : 'Montando copy de alta conversão com base no seu contexto...', 'warn');
+
+    try {
+      const normalizedUrl = url ? (/^https?:\/\//i.test(url) ? url : `https://${url}`) : '';
+      const cachedToSend = copyGenCachedBrief && copyGenCachedBrief.url === normalizedUrl ? copyGenCachedBrief : null;
+      const r = await fetch('/v1/ai/generate-copy', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        body: JSON.stringify({
+          url,
+          context,
+          currentCopy,
+          occasion: activeOccKey || 'default',
+          mode,
+          style,
+          language,
+          availableVars: collectAvailableVarsForCopyGen(),
+          sampleLead: extractSampleLeadForCopyGen(),
+          cachedPageBrief: cachedToSend,
+        }),
+      });
+      const data = await r.json();
+      if (!r.ok || !data.ok) {
+        setCopyGenStatus(data.error || 'Falha ao gerar copy com IA.', 'err');
+        showToast(data.error || 'Falha ao gerar copy.', 'err');
+        return;
+      }
+
+      if (data.pageBrief && data.pageBrief.ok) {
+        copyGenCachedBrief = data.pageBrief;
+      }
+
+      const ta = $('campMessage');
+      if (mode === 'all' && data.templates && typeof data.templates === 'object') {
+        Object.entries(data.templates).forEach(([k, val]) => {
+          if (val) occTemplates[k] = val;
+        });
+        showAllOccLibrary = true;
+        if (ta) {
+          ta.value = occTemplates[activeOccKey] || data.copy || '';
+        }
+        renderOccasionBar();
+        markPreviewStaleIfNeeded();
+        showToast('5 copys prontas (Padrão, simulou, pendente, expirou, pós-venda)!', 'ok');
+      } else if (data.copy) {
+        occTemplates[activeOccKey] = data.copy;
+        if (ta) {
+          ta.value = data.copy;
+        }
+        renderOccasionBar();
+        markPreviewStaleIfNeeded();
+        showToast(`Copy gerada para "${activeOccKey === 'default' ? 'Padrão' : activeOccKey}"!`, 'ok');
+      }
+
+      if (ta) {
+        ta.classList.add('is-copy-flash');
+        setTimeout(() => ta.classList.remove('is-copy-flash'), 1200);
+      }
+
+      const infoBits = [];
+      if (data.pageBrief?.title) infoBits.push(`Página lida: "${data.pageBrief.title}" (${data.pageBrief.charCount} chars)`);
+      if (data.summary) infoBits.push(data.summary);
+      if (data.urlWarning) infoBits.push(`Aviso URL: ${data.urlWarning}`);
+      setCopyGenStatus(infoBits.join(' · ') || 'Copy aplicada no editor abaixo.', 'ok');
+
+      if (metaEl) {
+        const sec = data.latencyMs ? `${(data.latencyMs / 1000).toFixed(1)}s` : '';
+        metaEl.textContent = [data.model, data.language, sec].filter(Boolean).join(' · ');
+      }
+    } catch {
+      setCopyGenStatus('Erro de rede ao conectar com o motor de IA.', 'err');
+      showToast('Erro de rede ao gerar copy.', 'err');
+    } finally {
+      if (btnSingle) {
+        btnSingle.disabled = false;
+        const lbl = activeOccKey === 'default' ? 'Padrão' : activeOccKey;
+        btnSingle.textContent = `Gerar copy p/ ${lbl}` || prevSingle;
+      }
+      if (btnAll) {
+        btnAll.disabled = false;
+        btnAll.textContent = prevAll || 'Gerar todas as ocasiões';
+      }
+    }
+  }
+
+  $('btnCopyGenSingle')?.addEventListener('click', () => runAiCopyGeneration('single'));
+  $('btnCopyGenAll')?.addEventListener('click', () => runAiCopyGeneration('all'));
+  $('occasionBar')?.addEventListener('click', () => {
+    const singleBtn = $('btnCopyGenSingle');
+    if (singleBtn && !singleBtn.disabled) {
+      const lbl = activeOccKey === 'default' ? 'Padrão' : activeOccKey;
+      singleBtn.textContent = `Gerar copy p/ ${lbl}`;
+    }
+  });
+
   function renderTrackingStatusUI() {
     const dot = $('trkDot');
     const pill = $('trkStatusPill');
