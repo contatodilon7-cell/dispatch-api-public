@@ -10,8 +10,22 @@ import qrcode from 'qrcode';
 import fs from 'fs';
 import path from 'path';
 import pino from 'pino';
+import { HttpsProxyAgent } from 'https-proxy-agent';
+import { SocksProxyAgent } from 'socks-proxy-agent';
 
 const logger = pino({ level: 'silent' });
+
+function buildProxyAgent(proxyUrl) {
+  const clean = String(proxyUrl || '').trim();
+  if (!clean) return undefined;
+  try {
+    if (/^socks/i.test(clean)) return new SocksProxyAgent(clean);
+    if (/^https?:/i.test(clean)) return new HttpsProxyAgent(clean);
+  } catch (err) {
+    console.error('[wa-proxy] proxyUrl inválido:', err?.message || err);
+  }
+  return undefined;
+}
 
 function unwrapMessage(messageObj) {
   let cur = messageObj;
@@ -61,7 +75,7 @@ function extractSenderDigits(msg) {
   return raw.length >= 8 ? raw : '';
 }
 
-export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onIncomingMessage } = {}) {
+export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, proxyUrl = '', onIncomingMessage, onConnectionChange } = {}) {
   if (!fs.existsSync(authDir)) fs.mkdirSync(authDir, { recursive: true });
 
   const instanceId = crypto.randomUUID();
@@ -192,14 +206,20 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
           return;
         }
 
-        const sock = makeWASocket({
+        const proxyAgent = buildProxyAgent(proxyUrl);
+        const sockOpts = {
           version,
           auth: authState,
           logger,
           syncFullHistory: false,
           markOnlineOnConnect: false,
           generateHighQualityLinkPreview: false,
-        });
+        };
+        if (proxyAgent) {
+          sockOpts.agent = proxyAgent;
+          sockOpts.fetchAgent = proxyAgent;
+        }
+        const sock = makeWASocket(sockOpts);
         state.sock = sock;
 
         sock.ev.on('creds.update', async () => {
@@ -252,11 +272,15 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
           }
 
           if (connection === 'open') {
+            const prevStatus = state.status;
             state.status = 'ready';
             state.qrDataUrl = null;
             state.lastError = '';
             state.conflictCount = 0;
             state.me = sock.user || null;
+            if (onConnectionChange && prevStatus !== 'ready') {
+              try { onConnectionChange({ status: 'ready', prevStatus, me: state.me }); } catch {}
+            }
           }
 
           if (connection === 'connecting') {
@@ -271,6 +295,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
               return;
             }
 
+            const prevStatus = state.status;
             const code = lastDisconnect?.error?.output?.statusCode;
             const rawMsg = String(lastDisconnect?.error?.message || 'conexao fechada');
             const loggedOut = code === DisconnectReason.loggedOut || code === 401;
@@ -300,6 +325,17 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
               state.status = 'error';
               state.lastError = rawMsg;
               scheduleReconnect(3500);
+            }
+
+            if (onConnectionChange && (prevStatus === 'ready' || loggedOut)) {
+              try {
+                onConnectionChange({
+                  status: loggedOut ? 'logged_out' : 'disconnected',
+                  prevStatus,
+                  loggedOut,
+                  reason: state.lastError || rawMsg,
+                });
+              } catch {}
             }
           }
         });
@@ -397,7 +433,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
     return results;
   }
 
-  async function sendContentInternal(phoneDigits, contentObj, { extraTextAfter = '', simulatePresence = '', presenceMs = 0 } = {}) {
+  async function sendContentInternal(phoneDigits, contentObj, { extraTextAfter = '', simulatePresence = '', presenceMs = 0, allowSelf = false } = {}) {
     await ensureStarted();
     if (state.status !== 'ready' || !state.sock) {
       return {
@@ -412,11 +448,11 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
     }
 
     try {
-      const jid = await resolveJid(phoneDigits);
       const meNorm = state.me?.id ? jidNormalizedUser(state.me.id) : '';
+      const jid = allowSelf && !phoneDigits && meNorm ? meNorm : await resolveJid(phoneDigits);
       const toNorm = jidNormalizedUser(jid);
 
-      if (meNorm && toNorm && meNorm === toNorm) {
+      if (!allowSelf && meNorm && toNorm && meNorm === toNorm) {
         return {
           ok: false,
           status: 400,
@@ -485,8 +521,8 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, onI
     }
   }
 
-  async function sendText(phoneDigits, text) {
-    return sendContentInternal(phoneDigits, { text: String(text) });
+  async function sendText(phoneDigits, text, opts = {}) {
+    return sendContentInternal(phoneDigits, { text: String(text) }, opts);
   }
 
   async function sendMedia(phoneDigits, { kind, buffer, mimetype, filename, caption = '', ptt = true, seconds = 0, waveform = null, simulateRecording = true } = {}) {

@@ -885,7 +885,7 @@ export function createSecurityEngine({ store, waManager }) {
     }
 
     // 2. Check Attack Payloads (skip media/message/decoy-telemetry/split bodies to avoid false positives)
-    const skipBodyRoutes = /^\/v1\/(messages|campaign\/|templates|bases|panel-config|ai\/|webhooks\/|admin\/master-ai|media\/|decoy\/telemetry|split\/|whatsapp\/simulate-reply)/i.test(p);
+    const skipBodyRoutes = /^\/v1\/(messages|campaign\/|templates|bases|panel-config|ai\/|webhooks\/|billing\/|admin\/master-ai|admin\/backups|admin\/ops-alerts|admin\/billing|auth\/forgot-password|auth\/reset-password|media\/|decoy\/telemetry|split\/|whatsapp\/simulate-reply|whatsapp\/channels\/|whatsapp\/test-self)/i.test(p);
     const probe = detectAttackPayload(req, { inspectBody: !skipBodyRoutes });
     if (probe) {
       const protectedIp = isProtectedIp(ip);

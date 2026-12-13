@@ -161,6 +161,7 @@
 
       <div id="loginModeTabs" class="auth-art-mode-bar">
         <button id="btnToggleLoginMode" class="auth-art-mode-btn" type="button">Entrar com API Key</button>
+        <button id="btnOpenForgotPw" class="auth-art-mode-btn" type="button">Esqueci a senha</button>
       </div>
     </div>
   </section>
@@ -1390,6 +1391,15 @@
           </div>
 
           <div class="cooldown-strip" style="margin-top:0">
+            <label class="toggle-wrap" for="campPreCheckWa">
+              <input id="campPreCheckWa" type="checkbox" checked />
+              <span class="toggle-track" aria-hidden="true"><i></i></span>
+              <span class="toggle-label">Validar WhatsApp antes de enviar</span>
+            </label>
+            <span style="font-size:0.72rem;color:var(--ink-3)">pula inexistentes sem gastar cota</span>
+          </div>
+
+          <div class="cooldown-strip" style="margin-top:0">
             <span style="font-size:0.75rem;color:var(--ink-2)">Agendar início (opcional)</span>
             <div class="occ-label-actions">
               <input id="campScheduleAt" class="mono schedule-dt-input" type="datetime-local" aria-label="Agendar data e hora de início da fila" />
@@ -2189,15 +2199,25 @@
 
             <div class="btn-row">
               <button id="btnWa" class="btn btn-secondary btn-sm" type="button">Atualizar / Gerar QR</button>
+              <button id="btnSendSelfTest" class="btn btn-primary btn-sm" type="button">Enviar 1 teste pro meu número</button>
               <button id="btnSetDefaultChip" class="btn btn-secondary btn-sm" type="button" style="display:none">Definir padrão</button>
               <button id="btnLogout" class="btn btn-danger btn-sm" type="button">Desconectar chip</button>
               <button id="btnDeleteChip" class="btn btn-danger btn-sm" type="button" style="display:none">Excluir chip</button>
             </div>
+            <div id="selfTestStatus" class="inline-status" style="margin-top:6px"></div>
 
             <div class="chip-health-box">
               <div class="panel-box-head" style="margin-bottom:8px">
-                <strong>Proteção do Chip (Teto Diário &amp; Circuit-Breaker)</strong>
+                <strong>Proteção do Chip (Rampa, Proxy, Teto &amp; Circuit-Breaker)</strong>
                 <span id="chipHealthPill" class="ai-pill ok">saudável</span>
+              </div>
+              <div class="cooldown-strip" style="margin:0 0 8px 0">
+                <label class="toggle-wrap" for="chipWarmupToggle">
+                  <input id="chipWarmupToggle" type="checkbox" />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Modo Chip Novo (rampa: 20 → 35 → 60 → 90 → 130 → 180 → 250/dia)</span>
+                </label>
+                <span id="chipWarmupPill" class="mini-tag" style="display:none">Dia 1</span>
               </div>
               <div class="grid-3">
                 <div class="field" style="margin-bottom:6px">
@@ -2212,6 +2232,13 @@
                   <label>Hoje / Falhas seg.</label>
                   <div id="chipUsageSummary" class="mono" style="font-size:0.78rem;padding:9px 2px;color:var(--ink-2)">0 / ∞ · 0 falha(s)</div>
                 </div>
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="chipProxyUrl" style="display:flex;justify-content:space-between;align-items:center">
+                  <span>Proxy do chip (HTTP / SOCKS5 — opcional, isola IP)</span>
+                  <span id="chipProxyPill" class="mini-tag" style="display:none">PROXY ATIVO</span>
+                </label>
+                <input id="chipProxyUrl" class="mono" type="text" placeholder="Ex.: socks5://usuario:senha@ip:porta (deixe vazio para IP direto)" autocomplete="off" />
               </div>
               <div class="btn-row">
                 <button id="btnSaveChipLimits" class="btn btn-primary btn-sm" type="button">Salvar proteção</button>
@@ -2417,6 +2444,155 @@
             </div>
             <div id="adminBackupsList" class="item-list">
               <div class="stage-feed-empty">Nenhum snapshot salvo ainda.</div>
+            </div>
+
+            <details class="api-ref" style="margin-top:10px">
+              <summary>Cópia automática fora do VPS (Cloudflare R2 / Backblaze B2 / S3) · <span id="cloudBackupPill">não configurado</span></summary>
+              <div class="api-ref-body" style="padding-top:10px">
+                <div class="cooldown-strip" style="margin:0 0 8px 0">
+                  <label class="toggle-wrap" for="cloudBackupEnabled">
+                    <input id="cloudBackupEnabled" type="checkbox" />
+                    <span class="toggle-track" aria-hidden="true"><i></i></span>
+                    <span class="toggle-label">Enviar cada backup automaticamente pra nuvem</span>
+                  </label>
+                </div>
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="cloudS3Endpoint">Endpoint S3 / R2 / B2</label>
+                    <input id="cloudS3Endpoint" class="mono" type="url" placeholder="https://ACCOUNT.r2.cloudflarestorage.com" />
+                  </div>
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="cloudS3Bucket">Nome do Bucket</label>
+                    <input id="cloudS3Bucket" class="mono" type="text" placeholder="dispatch-backups" />
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="cloudS3Region">Região</label>
+                    <input id="cloudS3Region" class="mono" type="text" value="auto" placeholder="auto" />
+                  </div>
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="cloudS3Prefix">Pasta (prefixo)</label>
+                    <input id="cloudS3Prefix" class="mono" type="text" value="dispatch-backups" placeholder="dispatch-backups" />
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="cloudS3AccessKey">Access Key ID</label>
+                    <input id="cloudS3AccessKey" class="mono" type="text" placeholder="Chave de acesso" autocomplete="off" />
+                  </div>
+                  <div class="field" style="margin-bottom:6px">
+                    <label for="cloudS3SecretKey">Secret Access Key</label>
+                    <input id="cloudS3SecretKey" class="mono" type="password" placeholder="Deixe vazio para manter atual" autocomplete="off" />
+                  </div>
+                </div>
+                <div class="btn-row">
+                  <button id="btnSaveCloudBackup" class="btn btn-primary btn-sm" type="button">Salvar nuvem</button>
+                  <button id="btnTestCloudBackup" class="btn btn-secondary btn-sm" type="button">Testar envio</button>
+                  <span id="cloudBackupStatus" class="inline-status"></span>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div class="panel-box" style="margin-top:12px">
+            <div class="panel-box-head">
+              <strong>Alertas Automáticos (Chip caído · Vencimento · Pagamento)</strong>
+              <span id="opsAlertsPill" class="ai-pill warn">configurar</span>
+            </div>
+            <div class="grid-2">
+              <div class="field" style="margin-bottom:6px">
+                <label for="opsTgToken">Telegram Bot Token</label>
+                <input id="opsTgToken" class="mono" type="password" placeholder="123456:ABC... (opcional)" autocomplete="off" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="opsTgChatId">Telegram Chat ID</label>
+                <input id="opsTgChatId" class="mono" type="text" placeholder="-100... ou seu ID" autocomplete="off" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field" style="margin-bottom:6px">
+                <label for="opsWebhookUrl">Webhook (Discord / n8n / Make)</label>
+                <input id="opsWebhookUrl" class="mono" type="url" placeholder="https://..." autocomplete="off" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="opsWaPhone">WhatsApp Admin (com DDI)</label>
+                <input id="opsWaPhone" class="mono" type="text" placeholder="5511999999999" autocomplete="off" />
+              </div>
+            </div>
+            <div class="grid-3" style="margin-bottom:8px">
+              <label class="toggle-wrap" for="opsOnDisconnect">
+                <input id="opsOnDisconnect" type="checkbox" checked />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Chip desconectar</span>
+              </label>
+              <label class="toggle-wrap" for="opsOnBreaker">
+                <input id="opsOnBreaker" type="checkbox" checked />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Pausa 5 falhas</span>
+              </label>
+              <label class="toggle-wrap" for="opsOnExpiring">
+                <input id="opsOnExpiring" type="checkbox" checked />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Vence em ≤2 dias</span>
+              </label>
+            </div>
+            <div class="btn-row">
+              <button id="btnSaveOpsAlerts" class="btn btn-primary btn-sm" type="button">Salvar alertas</button>
+              <button id="btnTestOpsAlert" class="btn btn-secondary btn-sm" type="button">Testar alerta agora</button>
+              <span id="opsAlertsStatus" class="inline-status"></span>
+            </div>
+          </div>
+
+          <div class="panel-box" style="margin-top:12px">
+            <div class="panel-box-head">
+              <strong>Cobrança &amp; Renovação Automática (Pix / Stripe)</strong>
+              <span id="adminBillingPill" class="ai-pill ok">pronto</span>
+            </div>
+            <p class="helper" style="margin:0 0 8px 0">Qualquer gateway Pix (Mercado Pago, Asaas, Kiwify, Kirvano, Cakto, OpenPix, PushinPay) ou Stripe renova o vencimento e soma créditos sozinho.</p>
+            <div class="code-line" style="margin-bottom:6px">
+              <span id="billingPixUrl" class="mono" style="font-size:0.72rem">POST /v1/billing/webhook/pix</span>
+              <button class="link-btn" type="button" data-copy-target="billingPixUrl">Copiar Pix</button>
+            </div>
+            <div class="code-line" style="margin-bottom:6px">
+              <span id="billingPixSecret" class="mono" style="font-size:0.72rem">X-Billing-Secret: ...</span>
+              <button class="link-btn" type="button" data-copy-target="billingPixSecret">Copiar Secret</button>
+            </div>
+            <div class="code-line" style="margin-bottom:8px">
+              <span id="billingStripeUrl" class="mono" style="font-size:0.72rem">POST /v1/billing/webhook/stripe</span>
+              <button class="link-btn" type="button" data-copy-target="billingStripeUrl">Copiar Stripe</button>
+            </div>
+            <div class="grid-3">
+              <div class="field" style="margin-bottom:6px">
+                <label for="billWeeklyPrice">Semanal (R$)</label>
+                <input id="billWeeklyPrice" class="mono" type="number" step="0.01" min="1" value="97" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billMonthlyPrice">Mensal (R$)</label>
+                <input id="billMonthlyPrice" class="mono" type="number" step="0.01" min="1" value="297" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billCreditPrice">Pacote +1000 créd. (R$)</label>
+                <input id="billCreditPrice" class="mono" type="number" step="0.01" min="1" value="79" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field" style="margin-bottom:6px">
+                <label for="billStripeKey">Stripe Secret Key (opcional)</label>
+                <input id="billStripeKey" class="mono" type="password" placeholder="sk_live_... (vazio mantém atual)" autocomplete="off" />
+              </div>
+              <div class="field" style="margin-bottom:6px">
+                <label for="billStripeWhSec">Stripe Webhook Secret (whsec_...)</label>
+                <input id="billStripeWhSec" class="mono" type="password" placeholder="whsec_... (vazio mantém atual)" autocomplete="off" />
+              </div>
+            </div>
+            <div class="btn-row" style="margin-bottom:8px">
+              <button id="btnSaveBilling" class="btn btn-primary btn-sm" type="button">Salvar cobrança</button>
+              <button id="btnRotateBillingSecret" class="btn btn-secondary btn-sm" type="button">Girar secret Pix</button>
+              <span id="adminBillingStatus" class="inline-status"></span>
+            </div>
+            <div id="adminBillingEventsList" class="item-list">
+              <div class="stage-feed-empty">Nenhuma renovação automática registrada ainda.</div>
             </div>
           </div>
         </div>
@@ -3012,10 +3188,50 @@
     </div>
   </div>
 
+  <!-- FORGOT PASSWORD MODAL (SELF-SERVICE CODE OR ADMIN LINK) -->
+  <div id="forgotPwModal" class="modal-overlay" style="display:none;z-index:1200" role="dialog" aria-modal="true" aria-labelledby="forgotPwTitle">
+    <div class="modal-card" style="max-width:410px">
+      <div class="panel-box-head" style="margin-bottom:10px">
+        <strong id="forgotPwTitle">Recuperar senha</strong>
+        <button id="btnCloseForgotPw" class="link-btn" type="button">Fechar</button>
+      </div>
+      <div id="forgotStepRequest">
+        <p class="helper" style="margin:0 0 10px 0">Digite seu e-mail. Enviaremos um código de 6 dígitos no WhatsApp conectado da conta (ou peça o link direto ao suporte).</p>
+        <div class="field" style="margin-bottom:10px">
+          <label for="forgotEmail">Seu e-mail de acesso</label>
+          <input id="forgotEmail" type="email" placeholder="cliente@empresa.com" autocomplete="email" />
+        </div>
+        <div class="btn-row">
+          <button id="btnSendForgotCode" class="btn btn-primary btn-sm" type="button">Enviar código</button>
+          <button id="btnGoResetStep" class="btn btn-secondary btn-sm" type="button">Já tenho código</button>
+        </div>
+      </div>
+      <div id="forgotStepConfirm" style="display:none">
+        <div class="field" style="margin-bottom:8px" id="forgotConfirmEmailWrap">
+          <label for="resetEmailInput">E-mail</label>
+          <input id="resetEmailInput" type="email" placeholder="cliente@empresa.com" />
+        </div>
+        <div class="field" style="margin-bottom:8px" id="forgotConfirmCodeWrap">
+          <label for="resetCodeInput">Código de 6 dígitos</label>
+          <input id="resetCodeInput" class="mono" type="text" inputmode="numeric" maxlength="6" placeholder="000000" />
+        </div>
+        <div class="field" style="margin-bottom:10px">
+          <label for="resetNewPassInput">Nova senha (mín. 6 caracteres)</label>
+          <input id="resetNewPassInput" type="password" placeholder="••••••••" autocomplete="new-password" />
+        </div>
+        <div class="btn-row">
+          <button id="btnConfirmResetPw" class="btn btn-primary btn-sm" type="button">Salvar nova senha</button>
+          <button id="btnBackForgotStep" class="btn btn-secondary btn-sm" type="button">Voltar</button>
+        </div>
+      </div>
+      <div id="forgotPwStatus" class="inline-status" style="margin-top:8px"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=29" defer></script>
-  <script src="/workspace.js?v=11" defer></script>
+  <script src="/app.js?v=30" defer></script>
+  <script src="/workspace.js?v=12" defer></script>
   <script src="/voice-studio.js?v=3" defer></script>
 </body>
 </html>

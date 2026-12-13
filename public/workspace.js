@@ -237,6 +237,8 @@
       loadWebhookEvents(),
       isAdmin ? loadAdminWorkspaces() : Promise.resolve(),
       isAdmin ? loadAdminBackups() : Promise.resolve(),
+      isAdmin ? loadOpsAlerts() : Promise.resolve(),
+      isAdmin ? loadAdminBilling() : Promise.resolve(),
       isAdmin ? loadMasterAiConfig() : Promise.resolve(),
       isAdmin ? loadSecurityAll() : Promise.resolve(),
     ]);
@@ -274,6 +276,86 @@
   $('btnToggleLoginMode')?.addEventListener('click', () => setLoginMode(!loginWithKeyMode));
   $('tabLoginEmail')?.addEventListener('click', () => setLoginMode(false));
   $('tabLoginKey')?.addEventListener('click', () => setLoginMode(true));
+
+  // ===== FORGOT PASSWORD FLOW =====
+  let activeResetToken = '';
+  function openForgotModal(step = 'request', token = '') {
+    activeResetToken = token || '';
+    if ($('forgotPwModal')) $('forgotPwModal').style.display = 'flex';
+    if ($('forgotStepRequest')) $('forgotStepRequest').style.display = step === 'confirm' ? 'none' : '';
+    if ($('forgotStepConfirm')) $('forgotStepConfirm').style.display = step === 'confirm' ? '' : 'none';
+    if ($('forgotConfirmEmailWrap')) $('forgotConfirmEmailWrap').style.display = activeResetToken ? 'none' : '';
+    if ($('forgotConfirmCodeWrap')) $('forgotConfirmCodeWrap').style.display = activeResetToken ? 'none' : '';
+    setSt($('forgotPwStatus'), activeResetToken ? 'Link validado. Defina sua nova senha abaixo.' : '', activeResetToken ? 'ok' : '');
+    if (step === 'request' && $('loginEmail')?.value && $('forgotEmail')) {
+      $('forgotEmail').value = $('loginEmail').value.trim();
+    }
+    if (step === 'confirm' && $('forgotEmail')?.value && $('resetEmailInput') && !$('resetEmailInput').value) {
+      $('resetEmailInput').value = $('forgotEmail').value.trim();
+    }
+  }
+  function closeForgotModal() {
+    activeResetToken = '';
+    if ($('forgotPwModal')) $('forgotPwModal').style.display = 'none';
+  }
+  $('btnOpenForgotPw')?.addEventListener('click', () => openForgotModal('request'));
+  $('btnCloseForgotPw')?.addEventListener('click', closeForgotModal);
+  $('btnGoResetStep')?.addEventListener('click', () => openForgotModal('confirm'));
+  $('btnBackForgotStep')?.addEventListener('click', () => openForgotModal('request'));
+
+  $('btnSendForgotCode')?.addEventListener('click', async () => {
+    const email = ($('forgotEmail')?.value || '').trim();
+    if (!email || !email.includes('@')) {
+      setSt($('forgotPwStatus'), 'Informe um e-mail válido.', 'err');
+      return;
+    }
+    setSt($('forgotPwStatus'), 'Enviando código...', 'warn');
+    const { res, data } = await apiFetch('/v1/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    if (res.ok && data.ok) {
+      if ($('resetEmailInput')) $('resetEmailInput').value = email;
+      openForgotModal('confirm');
+      setSt($('forgotPwStatus'), data.message || 'Código enviado.', 'ok');
+    } else {
+      setSt($('forgotPwStatus'), data.error || 'Falha ao solicitar código.', 'err');
+    }
+  });
+
+  $('btnConfirmResetPw')?.addEventListener('click', async () => {
+    const newPassword = ($('resetNewPassInput')?.value || '').trim();
+    const email = ($('resetEmailInput')?.value || '').trim();
+    const code = ($('resetCodeInput')?.value || '').trim();
+    if (newPassword.length < 6) {
+      setSt($('forgotPwStatus'), 'A nova senha precisa ter ao menos 6 caracteres.', 'err');
+      return;
+    }
+    setSt($('forgotPwStatus'), 'Salvando nova senha...', 'warn');
+    const { res, data } = await apiFetch('/v1/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(activeResetToken ? { token: activeResetToken, newPassword } : { email, code, newPassword }),
+    });
+    if (res.ok && data.ok) {
+      toast('Senha redefinida! Já pode fazer login.', 'ok');
+      if ($('loginEmail') && data.email) $('loginEmail').value = data.email;
+      if ($('resetNewPassInput')) $('resetNewPassInput').value = '';
+      if ($('resetCodeInput')) $('resetCodeInput').value = '';
+      closeForgotModal();
+      try { history.replaceState({}, '', location.pathname); } catch {}
+    } else {
+      setSt($('forgotPwStatus'), data.error || 'Código ou link inválido.', 'err');
+    }
+  });
+
+  // Auto-open reset modal if user arrived via ?resetToken=...
+  try {
+    const urlParams = new URLSearchParams(location.search);
+    const rt = urlParams.get('resetToken');
+    if (rt && rt.startsWith('rst_')) {
+      setTimeout(() => openForgotModal('confirm', rt), 200);
+    }
+  } catch {}
 
   $('btnToggleLoginPass')?.addEventListener('click', () => {
     const inp = $('loginPassword');
@@ -662,8 +744,24 @@
     if (activeCh) {
       if ($('chipDailyLimit') && !$('chipDailyLimit').matches(':focus')) $('chipDailyLimit').value = String(activeCh.dailyLimit || 0);
       if ($('chipBreakerMax') && !$('chipBreakerMax').matches(':focus')) $('chipBreakerMax').value = String(activeCh.circuitBreakerMax || 5);
+      if ($('chipWarmupToggle')) $('chipWarmupToggle').checked = Boolean(activeCh.warmupEnabled);
+      if ($('chipWarmupPill')) {
+        $('chipWarmupPill').style.display = activeCh.warmupEnabled ? '' : 'none';
+        $('chipWarmupPill').textContent = activeCh.warmupEnabled ? `Dia ${activeCh.warmupDay || 1} · teto ${activeCh.warmupDailyCap || 20}/dia` : '';
+      }
+      if ($('chipProxyPill')) {
+        $('chipProxyPill').style.display = activeCh.proxyActive ? '' : 'none';
+        $('chipProxyPill').textContent = activeCh.proxyActive ? `PROXY: ${activeCh.proxyMasked || 'ATIVO'}` : '';
+      }
+      if ($('chipProxyUrl') && !$('chipProxyUrl').matches(':focus') && !$('chipProxyUrl').dataset.dirty) {
+        $('chipProxyUrl').value = '';
+        $('chipProxyUrl').placeholder = activeCh.proxyActive
+          ? `Ativo (${activeCh.proxyMasked}) · digite novo ou "limpar"`
+          : 'Ex.: socks5://usuario:senha@ip:porta (vazio = IP direto)';
+      }
       if ($('chipUsageSummary')) {
-        const limTxt = activeCh.dailyLimit > 0 ? String(activeCh.dailyLimit) : '∞';
+        const effLim = activeCh.effectiveDailyLimit > 0 ? activeCh.effectiveDailyLimit : activeCh.dailyLimit;
+        const limTxt = effLim > 0 ? String(effLim) : '∞';
         $('chipUsageSummary').textContent = `${activeCh.sentToday || 0} / ${limTxt} · ${activeCh.consecutiveFails || 0} falha(s)`;
       }
       if ($('chipHealthPill')) {
@@ -678,22 +776,55 @@
     renderChannelSelectors();
   }
 
+  $('chipProxyUrl')?.addEventListener('input', () => {
+    if ($('chipProxyUrl')) $('chipProxyUrl').dataset.dirty = '1';
+  });
+
+  $('btnSendSelfTest')?.addEventListener('click', async () => {
+    const id = core()?.getSelectedChannelId() || channelsCache[0]?.id || '';
+    const btn = $('btnSendSelfTest');
+    if (btn) btn.disabled = true;
+    setSt($('selfTestStatus'), 'Enviando 1 mensagem de teste pro seu WhatsApp...', 'warn');
+    try {
+      const { res, data } = await apiFetch('/v1/whatsapp/test-self', {
+        method: 'POST',
+        body: JSON.stringify({ channelId: id }),
+      });
+      if (res.ok && data.ok) {
+        setSt($('selfTestStatus'), data.message || 'Teste enviado!', 'ok');
+        toast('Teste enviado para seu WhatsApp!', 'ok');
+      } else {
+        setSt($('selfTestStatus'), data.error || 'Não foi possível enviar o teste.', 'err');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
   $('btnSaveChipLimits')?.addEventListener('click', async () => {
     const id = core()?.getSelectedChannelId() || channelsCache[0]?.id;
     if (!id) return;
     setSt($('chipLimitsStatus'), 'Salvando...', 'warn');
+    const proxyInp = $('chipProxyUrl');
+    const rawProxy = (proxyInp?.value || '').trim();
+    const proxyPayload = proxyInp?.dataset.dirty
+      ? (/^(limpar|remover|off|none|direto)$/i.test(rawProxy) ? '' : rawProxy)
+      : '__KEEP__';
     const { res, data } = await apiFetch(`/v1/whatsapp/channels/${encodeURIComponent(id)}/settings`, {
       method: 'PATCH',
       body: JSON.stringify({
         dailyLimit: Number($('chipDailyLimit')?.value || 0),
         circuitBreakerMax: Number($('chipBreakerMax')?.value || 5),
+        warmupEnabled: Boolean($('chipWarmupToggle')?.checked),
+        proxyUrl: proxyPayload,
       }),
     });
     if (res.ok && data.ok) {
+      if (proxyInp) { delete proxyInp.dataset.dirty; proxyInp.value = ''; }
       channelsCache = data.channels || channelsCache;
       renderWaChipsBar();
-      setSt($('chipLimitsStatus'), 'Limites salvos.', 'ok');
-      toast('Proteção do chip atualizada.', 'ok');
+      setSt($('chipLimitsStatus'), data.proxyRestarted ? 'Salvo e chip reconectando via proxy.' : 'Proteção salva.', 'ok');
+      toast(data.proxyRestarted ? 'Proxy aplicado — chip reiniciado.' : 'Proteção do chip atualizada.', 'ok');
     } else {
       setSt($('chipLimitsStatus'), data.error || 'Erro ao salvar.', 'err');
     }
@@ -1521,6 +1652,8 @@
             <button class="btn btn-secondary btn-sm" type="button" data-ws-edit="${esc(w.id)}" data-ws-name="${esc(w.name)}" data-ws-limit="${w.monthlySendLimit || 0}" data-ws-exp="${esc(w.planExpiresAt || '')}" data-ws-chips="${w.maxChannels || 1}" data-ws-cycle="${esc(w.planCycle || 'monthly')}" data-ws-credits="${cred}" data-ws-plan="${esc(w.planName || '')}">Plano</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-toggle="${esc(w.id)}" data-ws-next="${paused ? 'active' : 'paused'}">${paused ? 'Ativar' : 'Pausar'}</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-reset="${esc(w.id)}" data-ws-email="${esc(w.ownerEmail)}">Reset senha</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-ws-reset-link="${esc(w.id)}" data-ws-name="${esc(w.name)}" title="Gerar link temporário (30 min) para o cliente trocar a senha sozinho">Link reset</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-ws-checkout="${esc(w.id)}" data-ws-name="${esc(w.name)}" title="Gerar link de pagamento Stripe para renovar plano ou créditos">Cobrar</button>
             ${w.ownerLoginClaimed ? `<button class="btn btn-secondary btn-sm" type="button" data-ws-reopen-key="${esc(w.id)}" data-ws-name="${esc(w.name)}" title="Permitir que o cliente entre uma vez pela chave para recriar e-mail e senha">Liberar chave</button>` : ''}
             <button class="btn btn-danger btn-sm" type="button" data-ws-del="${esc(w.id)}" data-ws-name="${esc(w.name)}">Excluir</button>
           </div>`}
@@ -1650,6 +1783,38 @@
       else toast(data.error || 'Erro ao redefinir.', 'err');
       return;
     }
+    const rstLink = e.target.closest('[data-ws-reset-link]');
+    if (rstLink) {
+      const { res, data } = await apiFetch(`/v1/admin/workspaces/${encodeURIComponent(rstLink.dataset.wsResetLink)}/reset-link`, {
+        method: 'POST',
+        body: '{}',
+      });
+      if (res.ok && data.ok) {
+        const msg = `Link (30 min): ${data.url}\nCódigo: ${data.code}`;
+        try { await navigator.clipboard.writeText(data.url); toast(`Link copiado! Código: ${data.code}`, 'ok'); }
+        catch { prompt(`Copie o link de recuperação para ${rstLink.dataset.wsName}:`, msg); }
+      } else {
+        toast(data.error || 'Erro ao gerar link de reset.', 'err');
+      }
+      return;
+    }
+    const chkBtn = e.target.closest('[data-ws-checkout]');
+    if (chkBtn) {
+      const choice = prompt(`Tipo de cobrança para "${chkBtn.dataset.wsName}":\n1 = Mensal (+30d)\n2 = Semanal (+7d)\n3 = Pacote Créditos`, '1');
+      if (!choice) return;
+      const kind = choice.trim() === '2' ? 'weekly' : choice.trim() === '3' ? 'credits' : 'monthly';
+      const { res, data } = await apiFetch('/v1/admin/billing/checkout-link', {
+        method: 'POST',
+        body: JSON.stringify({ workspaceId: chkBtn.dataset.wsCheckout, kind }),
+      });
+      if (res.ok && data.ok && data.url) {
+        try { await navigator.clipboard.writeText(data.url); toast('Link de pagamento copiado!', 'ok'); }
+        catch { prompt('Link de pagamento:', data.url); }
+      } else {
+        toast(data.error || 'Configure a Stripe Secret Key em Cobrança Automática.', 'err');
+      }
+      return;
+    }
     const reop = e.target.closest('[data-ws-reopen-key]');
     if (reop) {
       if (!confirm(`Liberar 1º acesso por chave novamente para "${reop.dataset.wsName}"?`)) return;
@@ -1696,6 +1861,23 @@
         ? `${list.length}/${data.keepCount || 14} · banco ${fmtBytes(data.dbSizeBytes)}`
         : `0/${data?.keepCount || 14}`;
     }
+    if (data?.cloud) {
+      const c = data.cloud;
+      const last = data.cloudLastSync;
+      if ($('cloudBackupPill')) {
+        $('cloudBackupPill').textContent = c.configured && c.enabled
+          ? (last?.ok ? `ativo · último sync ${fmtT(last.at)}` : last?.error ? 'erro no último sync' : 'ativo')
+          : 'não configurado';
+      }
+      if ($('cloudBackupEnabled')) $('cloudBackupEnabled').checked = Boolean(c.enabled);
+      if ($('cloudS3Endpoint') && !$('cloudS3Endpoint').matches(':focus')) $('cloudS3Endpoint').value = c.endpoint || '';
+      if ($('cloudS3Bucket') && !$('cloudS3Bucket').matches(':focus')) $('cloudS3Bucket').value = c.bucket || '';
+      if ($('cloudS3Region') && !$('cloudS3Region').matches(':focus')) $('cloudS3Region').value = c.region || 'auto';
+      if ($('cloudS3Prefix') && !$('cloudS3Prefix').matches(':focus')) $('cloudS3Prefix').value = c.prefix || 'dispatch-backups';
+      if ($('cloudS3AccessKey') && !$('cloudS3AccessKey').matches(':focus')) {
+        $('cloudS3AccessKey').placeholder = c.accessKeyIdMasked ? `Atual: ${c.accessKeyIdMasked}` : 'Chave de acesso';
+      }
+    }
     if (!box) return;
     if (!list.length) {
       box.innerHTML = '<div class="stage-feed-empty">Nenhum snapshot salvo ainda. Clique em "Gerar backup agora".</div>';
@@ -1729,10 +1911,200 @@
     const { res, data } = await apiFetch('/v1/admin/backups/run', { method: 'POST', body: '{}' });
     if (res.ok && data.ok) {
       renderAdminBackups(data);
-      setSt($('adminBackupsStatus'), `Salvo: ${data.created?.filename || 'OK'}`, 'ok');
+      const cloudTxt = data.cloudSync?.ok ? ' + enviado pra nuvem!' : data.cloudSync?.error ? ` (nuvem erro: ${data.cloudSync.error})` : '';
+      setSt($('adminBackupsStatus'), `Salvo: ${data.created?.filename || 'OK'}${cloudTxt}`, data.cloudSync?.error ? 'warn' : 'ok');
       toast('Backup gerado com sucesso.', 'ok');
     } else {
       setSt($('adminBackupsStatus'), data.error || 'Erro ao gerar backup.', 'err');
+    }
+  });
+
+  $('btnSaveCloudBackup')?.addEventListener('click', async () => {
+    setSt($('cloudBackupStatus'), 'Salvando...', 'warn');
+    const ak = ($('cloudS3AccessKey')?.value || '').trim();
+    const sk = ($('cloudS3SecretKey')?.value || '').trim();
+    const { res, data } = await apiFetch('/v1/admin/backups/cloud-config', {
+      method: 'POST',
+      body: JSON.stringify({
+        enabled: Boolean($('cloudBackupEnabled')?.checked),
+        endpoint: ($('cloudS3Endpoint')?.value || '').trim(),
+        bucket: ($('cloudS3Bucket')?.value || '').trim(),
+        region: ($('cloudS3Region')?.value || 'auto').trim(),
+        prefix: ($('cloudS3Prefix')?.value || 'dispatch-backups').trim(),
+        accessKeyId: ak || '__KEEP__',
+        secretAccessKey: sk || '__KEEP__',
+      }),
+    });
+    if (res.ok && data.ok) {
+      if ($('cloudS3AccessKey')) $('cloudS3AccessKey').value = '';
+      if ($('cloudS3SecretKey')) $('cloudS3SecretKey').value = '';
+      setSt($('cloudBackupStatus'), 'Configuração de nuvem salva.', 'ok');
+      await loadAdminBackups();
+    } else {
+      setSt($('cloudBackupStatus'), data.error || 'Erro ao salvar nuvem.', 'err');
+    }
+  });
+
+  $('btnTestCloudBackup')?.addEventListener('click', async () => {
+    setSt($('cloudBackupStatus'), 'Testando envio pra nuvem...', 'warn');
+    const { res, data } = await apiFetch('/v1/admin/backups/cloud-test', { method: 'POST', body: '{}' });
+    if (res.ok && data.ok) {
+      setSt($('cloudBackupStatus'), data.message || 'Envio de teste OK!', 'ok');
+      toast('Backup em nuvem validado!', 'ok');
+    } else {
+      setSt($('cloudBackupStatus'), data.error || 'Falha na conexão.', 'err');
+    }
+  });
+
+  // ===== ADMIN: OPS ALERTS (TELEGRAM / WEBHOOK / WHATSAPP) =====
+  async function loadOpsAlerts() {
+    const { res, data } = await apiFetch('/v1/admin/ops-alerts');
+    if (!res.ok || !data.ok || !data.config) return;
+    const c = data.config;
+    const configured = Boolean(c.hasTelegramToken && c.telegramChatId) || Boolean(c.webhookUrl) || Boolean(c.whatsappPhone);
+    if ($('opsAlertsPill')) {
+      $('opsAlertsPill').className = 'ai-pill ' + (configured ? 'ok' : 'warn');
+      $('opsAlertsPill').textContent = configured ? 'ativo' : 'configurar';
+    }
+    if ($('opsTgToken') && !$('opsTgToken').matches(':focus')) {
+      $('opsTgToken').value = '';
+      $('opsTgToken').placeholder = c.hasTelegramToken ? `Ativo (${c.telegramBotToken}) · vazio mantém` : '123456:ABC... (opcional)';
+    }
+    if ($('opsTgChatId') && !$('opsTgChatId').matches(':focus')) $('opsTgChatId').value = c.telegramChatId || '';
+    if ($('opsWebhookUrl') && !$('opsWebhookUrl').matches(':focus')) $('opsWebhookUrl').value = c.webhookUrl || '';
+    if ($('opsWaPhone') && !$('opsWaPhone').matches(':focus')) $('opsWaPhone').value = c.whatsappPhone || '';
+    if ($('opsOnDisconnect')) $('opsOnDisconnect').checked = c.onChipDisconnect !== false;
+    if ($('opsOnBreaker')) $('opsOnBreaker').checked = c.onCircuitBreaker !== false;
+    if ($('opsOnExpiring')) $('opsOnExpiring').checked = c.onPlanExpiring !== false;
+  }
+
+  $('btnSaveOpsAlerts')?.addEventListener('click', async () => {
+    setSt($('opsAlertsStatus'), 'Salvando...', 'warn');
+    const tok = ($('opsTgToken')?.value || '').trim();
+    const { res, data } = await apiFetch('/v1/admin/ops-alerts', {
+      method: 'POST',
+      body: JSON.stringify({
+        telegramBotToken: tok || '__KEEP__',
+        telegramChatId: ($('opsTgChatId')?.value || '').trim(),
+        webhookUrl: ($('opsWebhookUrl')?.value || '').trim(),
+        whatsappPhone: ($('opsWaPhone')?.value || '').trim(),
+        onChipDisconnect: Boolean($('opsOnDisconnect')?.checked),
+        onCircuitBreaker: Boolean($('opsOnBreaker')?.checked),
+        onPlanExpiring: Boolean($('opsOnExpiring')?.checked),
+      }),
+    });
+    if (res.ok && data.ok) {
+      setSt($('opsAlertsStatus'), 'Alertas salvos.', 'ok');
+      toast('Alertas operacionais atualizados.', 'ok');
+      await loadOpsAlerts();
+    } else {
+      setSt($('opsAlertsStatus'), data.error || 'Erro ao salvar alertas.', 'err');
+    }
+  });
+
+  $('btnTestOpsAlert')?.addEventListener('click', async () => {
+    setSt($('opsAlertsStatus'), 'Enviando teste...', 'warn');
+    const { res, data } = await apiFetch('/v1/admin/ops-alerts/test', { method: 'POST', body: '{}' });
+    if (res.ok && data.ok) {
+      if (!data.delivery?.sent) {
+        setSt($('opsAlertsStatus'), 'Preencha Telegram, Webhook ou WhatsApp Admin antes de testar.', 'warn');
+      } else {
+        const r = data.delivery.results || {};
+        const summary = [
+          r.telegram ? `Telegram:${r.telegram.ok ? 'OK' : 'ERRO'}` : '',
+          r.webhook ? `Webhook:${r.webhook.ok ? 'OK' : 'ERRO'}` : '',
+          r.whatsapp ? `WA:${r.whatsapp.ok ? 'OK' : 'ERRO'}` : '',
+        ].filter(Boolean).join(' · ');
+        setSt($('opsAlertsStatus'), summary || 'Enviado!', 'ok');
+      }
+    } else {
+      setSt($('opsAlertsStatus'), data.error || 'Erro no teste.', 'err');
+    }
+  });
+
+  // ===== ADMIN: AUTOMATIC BILLING (PIX + STRIPE) =====
+  function renderAdminBilling(data) {
+    const c = data?.config;
+    if (c) {
+      if ($('billingPixUrl')) $('billingPixUrl').textContent = c.pixWebhookUrl || '/v1/billing/webhook/pix';
+      if ($('billingPixSecret')) $('billingPixSecret').textContent = c.webhookSecret || '';
+      if ($('billingStripeUrl')) $('billingStripeUrl').textContent = c.stripeWebhookUrl || '/v1/billing/webhook/stripe';
+      if ($('billWeeklyPrice') && !$('billWeeklyPrice').matches(':focus')) $('billWeeklyPrice').value = (c.weeklyPriceCents / 100).toFixed(2);
+      if ($('billMonthlyPrice') && !$('billMonthlyPrice').matches(':focus')) $('billMonthlyPrice').value = (c.monthlyPriceCents / 100).toFixed(2);
+      if ($('billCreditPrice') && !$('billCreditPrice').matches(':focus')) $('billCreditPrice').value = (c.creditPackPriceCents / 100).toFixed(2);
+      if ($('billStripeKey') && !$('billStripeKey').matches(':focus')) {
+        $('billStripeKey').value = '';
+        $('billStripeKey').placeholder = c.hasStripeSecretKey ? `Ativa (${c.stripeSecretKeyMasked || 'env'}) · vazio mantém` : 'sk_live_...';
+      }
+      if ($('billStripeWhSec') && !$('billStripeWhSec').matches(':focus')) {
+        $('billStripeWhSec').value = '';
+        $('billStripeWhSec').placeholder = c.hasStripeWebhookSecret ? `Ativo (${c.stripeWebhookSecretMasked}) · vazio mantém` : 'whsec_...';
+      }
+      if ($('adminBillingPill')) {
+        $('adminBillingPill').className = 'ai-pill ' + (c.enabled ? 'ok' : 'warn');
+        $('adminBillingPill').textContent = c.hasStripeSecretKey ? 'Pix + Stripe' : 'Pix pronto';
+      }
+    }
+    const list = data?.events || [];
+    const box = $('adminBillingEventsList');
+    if (!box) return;
+    if (!list.length) {
+      box.innerHTML = '<div class="stage-feed-empty">Nenhuma renovação automática registrada ainda.</div>';
+      return;
+    }
+    box.innerHTML = list.slice(0, 10).map((ev) => `
+      <div class="item-row">
+        <div class="item-row-main">
+          <div class="item-row-title">
+            <strong>${esc(ev.workspaceName)}</strong>
+            <span class="mini-tag">${esc(ev.provider)}</span>
+            ${ev.daysAdded ? `<span class="mini-tag">+${ev.daysAdded}d</span>` : ''}
+            ${ev.creditsAdded ? `<span class="mini-tag">+${ev.creditsAdded} créd.</span>` : ''}
+            ${ev.amountCents ? `<span class="mini-tag">R$ ${(ev.amountCents / 100).toFixed(2)}</span>` : ''}
+          </div>
+          <div class="item-row-meta">${esc(fmtT(ev.createdAt))} · ${esc(ev.externalEventId)}</div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  async function loadAdminBilling() {
+    const { res, data } = await apiFetch('/v1/admin/billing');
+    if (res.ok && data.ok) renderAdminBilling(data);
+  }
+
+  $('btnSaveBilling')?.addEventListener('click', async () => {
+    setSt($('adminBillingStatus'), 'Salvando...', 'warn');
+    const sk = ($('billStripeKey')?.value || '').trim();
+    const wh = ($('billStripeWhSec')?.value || '').trim();
+    const { res, data } = await apiFetch('/v1/admin/billing/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        weeklyPriceCents: Math.round((Number($('billWeeklyPrice')?.value || 97) || 97) * 100),
+        monthlyPriceCents: Math.round((Number($('billMonthlyPrice')?.value || 297) || 297) * 100),
+        creditPackPriceCents: Math.round((Number($('billCreditPrice')?.value || 79) || 79) * 100),
+        stripeSecretKey: sk || '__KEEP__',
+        stripeWebhookSecret: wh || '__KEEP__',
+      }),
+    });
+    if (res.ok && data.ok) {
+      renderAdminBilling(data);
+      setSt($('adminBillingStatus'), 'Cobrança salva.', 'ok');
+      toast('Cobrança automática atualizada.', 'ok');
+    } else {
+      setSt($('adminBillingStatus'), data.error || 'Erro ao salvar.', 'err');
+    }
+  });
+
+  $('btnRotateBillingSecret')?.addEventListener('click', async () => {
+    if (!confirm('Girar o secret do webhook Pix? Você precisará atualizar o secret no seu gateway.')) return;
+    const { res, data } = await apiFetch('/v1/admin/billing/config', {
+      method: 'POST',
+      body: JSON.stringify({ rotateSecret: true }),
+    });
+    if (res.ok && data.ok) {
+      renderAdminBilling(data);
+      toast('Secret Pix girado.', 'ok');
     }
   });
 

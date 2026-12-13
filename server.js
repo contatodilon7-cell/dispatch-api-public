@@ -46,6 +46,18 @@ import {
   verifyTotpCode,
 } from './totp.js';
 import {
+  normalizeCloudBackupConfig,
+  publicCloudBackupConfig,
+  s3PutObject,
+  uploadBackupFileToCloud,
+} from './cloud-backup.js';
+import {
+  DEFAULT_BILLING_CONFIG,
+  createOpsAlertEngine,
+  createStripeCheckoutSession,
+  verifyStripeWebhookSignature,
+} from './ops-billing.js';
+import {
   detectPaymentClaim,
   formatCurrency,
   formatSplitLedgerCsv,
@@ -190,12 +202,36 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
   }
 }
 
+let opsAlerts = null;
+
 const waManager = createWhatsAppManager({
   dataDir: DATA_DIR,
   store,
   onIncomingMessage: handleIncomingWhatsAppReply,
+  onChannelAlert: (ev) => {
+    if (!opsAlerts) return;
+    const cfg = opsAlerts.getConfig();
+    const ws = store.getWorkspaceById(ev.workspaceId);
+    const wsLabel = ws ? ws.name : ev.workspaceId;
+    if ((ev.type === 'chip_disconnected' || ev.type === 'chip_logged_out') && cfg.onChipDisconnect) {
+      opsAlerts.sendAlert({
+        title: ev.type === 'chip_logged_out' ? 'Chip desconectado (QR expirado)' : 'Chip WhatsApp caiu',
+        body: `Conta: ${wsLabel}\nChip: ${ev.channelLabel}\nMotivo: ${ev.reason || 'conexão fechada'}`,
+        throttleKey: `chip_drop:${ev.channelId}`,
+        cooldownMs: 10 * 60_000,
+      }).catch(() => {});
+    } else if (ev.type === 'circuit_breaker' && cfg.onCircuitBreaker) {
+      opsAlerts.sendAlert({
+        title: 'Chip pausado por proteção (circuit-breaker)',
+        body: `Conta: ${wsLabel}\nChip: ${ev.channelLabel}\nFalhas seguidas: ${ev.consecutiveFails}\nMotivo: ${ev.reason || 'falhas consecutivas'}`,
+        throttleKey: `chip_cb:${ev.channelId}`,
+        cooldownMs: 15 * 60_000,
+      }).catch(() => {});
+    }
+  },
 });
 const sec = createSecurityEngine({ store, waManager });
+opsAlerts = createOpsAlertEngine({ store, sec, waManager, adminWorkspaceId: ADMIN_WORKSPACE_ID });
 
 // ---- Public Base URL Cache & Tracked Link Auto-Wrapper ----
 let cachedPublicBaseUrl = String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -1242,6 +1278,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
   // Check blacklist right before sending (in case added while queue was running)
   const blacklisted = phone ? store.isBlacklisted(workspaceId, phone, phoneMatchKeys) : false;
 
+  let skippedInvalidNumber = false;
   if (!phone || (!message && !camp.mediaId) || blacklisted) {
     failedDelta = 1;
     lastOk = false;
@@ -1274,6 +1311,44 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
       provider: cfg.transport,
     });
   } else {
+    const transportLow = String(cfg.transport || 'whatsapp').toLowerCase();
+    let numberExistsOnWa = true;
+    if (camp.preCheckWa !== false && (transportLow === 'whatsapp' || transportLow === 'baileys')) {
+      try {
+        const chk = await waManager.checkSingleNumberCached(workspaceId, phone, camp.channelId);
+        if (chk.checked && !chk.exists) numberExistsOnWa = false;
+      } catch {}
+    }
+
+    if (!numberExistsOnWa) {
+      skippedInvalidNumber = true;
+      lastOk = false;
+      lastAt = new Date().toISOString();
+      lastError = 'Número não existe no WhatsApp (pulado sem gastar cota)';
+      store.updateCampaignItem(item.id, {
+        status: 'skipped',
+        at: lastAt,
+        baseMessage: resolved.baseMessage,
+        message,
+        source: resolved.source,
+        error: lastError,
+        aiError: resolved.aiError,
+      });
+      store.appendSendLog(workspaceId, {
+        channelId: camp.channelId,
+        at: lastAt,
+        phone,
+        name: item.name,
+        occasion: item.occasion,
+        message,
+        source: resolved.source,
+        ok: false,
+        status: 404,
+        response: lastError,
+        mode: 'auto_skip',
+        provider: cfg.transport,
+      });
+    } else {
     try {
       const result = await dispatchForWorkspace(
         workspaceId,
@@ -1343,6 +1418,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
         provider: cfg.transport,
       });
     }
+    }
   }
 
   runner.currentPhone = '';
@@ -1375,7 +1451,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
   const ceilSec = Math.max(floorSec, camp.intervalMaxSec || floorSec);
   const chosenSec =
     ceilSec > floorSec ? floorSec + Math.floor(Math.random() * (ceilSec - floorSec + 1)) : floorSec;
-  const waitMs = chosenSec * 1000;
+  const waitMs = skippedInvalidNumber ? 2500 : chosenSec * 1000;
   const nextSendAt = new Date(Date.now() + waitMs).toISOString();
 
   store.updateCampaignRow(campaignId, {
@@ -1737,7 +1813,12 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(sec.headersMiddleware);
 app.use(sec.banGateMiddleware);
-app.use(express.json({ limit: '26mb' }));
+app.use(express.json({
+  limit: '26mb',
+  verify: (req, _res, buf) => {
+    if (buf && buf.length) req.rawBody = buf.toString('utf8');
+  },
+}));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(sec.honeypotAndSensorMiddleware);
 
@@ -2312,6 +2393,69 @@ app.post('/v1/sec/beacon', requireAuth, (req, res) => {
   return res.json({ ok: true });
 });
 
+// Password Recovery (self-service 6-digit code via own connected WhatsApp / admin alert + reset token)
+app.post('/v1/auth/forgot-password', async (req, res) => {
+  const ip = extractClientIp(req);
+  const rl = sec.checkRateLimit('forgot_pw', ip, 5, 15 * 60_000);
+  if (!rl.allowed) {
+    return res.status(429).json({ ok: false, error: 'Muitas tentativas. Aguarde alguns minutos.' });
+  }
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) {
+    return res.status(400).json({ ok: false, error: 'Informe um e-mail válido.' });
+  }
+  const genericMsg = 'Se este e-mail estiver cadastrado, enviamos o código de 6 dígitos (no WhatsApp conectado da conta e para o administrador).';
+  const user = store.getUserByEmail(email);
+  if (!user || !user.active) {
+    return res.json({ ok: true, message: genericMsg, deliveredVia: 'none' });
+  }
+  const reset = store.createPasswordReset(user.id, user.workspace_id, user.email, 30);
+  const baseUrl = resolvePublicBaseUrl(req);
+  const resetUrl = baseUrl ? `${baseUrl}/?resetToken=${encodeURIComponent(reset.token)}` : '';
+  let deliveredVia = 'admin';
+
+  try {
+    const waRes = await waManager.sendSelfTest(user.workspace_id, {
+      text: `🔐 Código de recuperação Dispatch: *${reset.code}*\nVálido por 30 minutos.${resetUrl ? `\nLink direto: ${resetUrl}` : ''}`,
+    });
+    if (waRes.ok) deliveredVia = 'whatsapp';
+  } catch {}
+
+  opsAlerts.sendAlert({
+    title: 'Pedido de recuperação de senha',
+    body: `E-mail: ${user.email}\nCódigo (30 min): ${reset.code}${resetUrl ? `\nLink: ${resetUrl}` : ''}\nEnviado no WA do cliente: ${deliveredVia === 'whatsapp' ? 'Sim' : 'Não (chip offline)'}`,
+    throttleKey: `pwreset:${user.id}`,
+    cooldownMs: 60_000,
+  }).catch(() => {});
+
+  return res.json({
+    ok: true,
+    deliveredVia,
+    message: deliveredVia === 'whatsapp'
+      ? 'Código de 6 dígitos enviado no WhatsApp conectado da sua conta. Confira suas mensagens e digite abaixo.'
+      : genericMsg,
+  });
+});
+
+app.post('/v1/auth/reset-password', (req, res) => {
+  const ip = extractClientIp(req);
+  const rl = sec.checkRateLimit('reset_pw', ip, 10, 15 * 60_000);
+  if (!rl.allowed) {
+    return res.status(429).json({ ok: false, error: 'Muitas tentativas. Aguarde alguns minutos.' });
+  }
+  try {
+    const result = store.consumePasswordReset({
+      email: req.body?.email,
+      code: req.body?.code,
+      token: req.body?.token,
+      newPassword: req.body?.newPassword,
+    });
+    return res.json({ ok: true, email: result.email, message: 'Senha alterada com sucesso. Já pode entrar.' });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Falha ao redefinir senha.' });
+  }
+});
+
 app.post('/v1/auth/change-password', requireAuth, (req, res) => {
   const currentPassword = String(req.body?.currentPassword || '');
   const newPassword = String(req.body?.newPassword || '').trim();
@@ -2469,23 +2613,59 @@ app.delete('/v1/whatsapp/channels/:id', requireAuth, (req, res) => {
   }
 });
 
-// Channel daily cap + circuit-breaker settings & health reset
-app.patch('/v1/whatsapp/channels/:id/settings', requireAuth, (req, res) => {
+// Channel daily cap + circuit-breaker + proxy + warmup ramp settings & health reset
+app.patch('/v1/whatsapp/channels/:id/settings', requireAuth, async (req, res) => {
   try {
+    const prev = store.getChannelById(req.ctx.workspace.id, req.params.id);
+    if (!prev) return res.status(404).json({ ok: false, error: 'Canal não encontrado.' });
     const ch = store.updateChannelSettings(req.ctx.workspace.id, req.params.id, {
       label: req.body?.label,
       dailyLimit: req.body?.dailyLimit,
       circuitBreakerMax: req.body?.circuitBreakerMax,
+      proxyUrl: req.body?.proxyUrl,
+      warmupEnabled: req.body?.warmupEnabled,
+      warmupReset: Boolean(req.body?.warmupReset),
       resetHealth: Boolean(req.body?.resetHealth),
     });
-    audit(req, 'CHANNEL_SETTINGS', ch.label, `Teto=${ch.dailyLimit}/dia, breaker=${ch.circuitBreakerMax}, reset=${Boolean(req.body?.resetHealth)}`);
+    const proxyChanged = (prev.proxyUrl || '') !== (ch.proxyUrl || '');
+    if (proxyChanged) {
+      await waManager.restartChannel(req.ctx.workspace.id, ch.id);
+    }
+    audit(req, 'CHANNEL_SETTINGS', ch.label, `Teto=${ch.dailyLimit}/dia, breaker=${ch.circuitBreakerMax}, warmup=${ch.warmupEnabled}, proxy=${Boolean(ch.proxyUrl)}, reset=${Boolean(req.body?.resetHealth)}`);
     return res.json({
       ok: true,
+      proxyRestarted: proxyChanged,
       channel: waManager.getChannelStatus(ch),
       channels: waManager.listWorkspaceChannelsStatus(req.ctx.workspace.id),
     });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+// Send 1 instant test message to the chip's own WhatsApp number (or custom phone)
+app.post('/v1/whatsapp/test-self', requireAuth, async (req, res) => {
+  try {
+    const ws = req.ctx.workspace;
+    const cfg = readConfig();
+    const rawPhone = String(req.body?.phone || '').trim();
+    const phone = rawPhone ? normalizePhone(rawPhone, ws.phonePrefix || cfg.phoneCountryPrefix) : '';
+    const channelId = String(req.body?.channelId || '').trim();
+    const text = String(req.body?.text || '').trim();
+    const result = await waManager.sendSelfTest(ws.id, { channelId, phone, text });
+    if (!result.ok) {
+      return res.status(result.status || 400).json({ ok: false, error: result.response || 'Falha no envio de teste.' });
+    }
+    audit(req, 'WHATSAPP_SELF_TEST', result.channelLabel || 'chip', `Teste enviado para ${result.phone}`);
+    return res.json({
+      ok: true,
+      phone: result.phone,
+      channelId: result.channelId,
+      channelLabel: result.channelLabel,
+      message: `Mensagem de teste enviada para ${result.phone}. Confira seu WhatsApp.`,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || 'Erro ao enviar teste.' });
   }
 });
 
@@ -3819,6 +3999,7 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
     intervalMaxSec,
     ai: aiOpts,
     voice: voiceOpts,
+    preCheckWa: req.body?.preCheckWa !== false,
     items: parsed,
   });
 
@@ -4465,13 +4646,50 @@ app.post('/v1/admin/impersonate/:id', requireAuth, requireAdmin, (req, res) => {
   return res.json({ ok: true, workspace: publicWorkspaceSummary(target) });
 });
 
-// Consistent Hot SQLite Backup (1-click download + rolling 6h automatic snapshots)
+// Consistent Hot SQLite Backup (1-click download + rolling 6h automatic snapshots + optional S3/R2/B2 off-site sync)
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 const BACKUP_INTERVAL_HOURS = 6;
 const BACKUP_KEEP_COUNT = 14;
 const SAFE_BACKUP_RE = /^dispatch-\d{8}-\d{6}-[a-z0-9-]+\.db\.gz$/;
 
-function runAutoBackupIfDue(force = false, label = 'auto') {
+function getCloudBackupConfig() {
+  const saved = store.platformGet('cloud_backup_config')?.value || {};
+  return normalizeCloudBackupConfig(saved);
+}
+
+function getCloudLastSync() {
+  return store.platformGet('cloud_backup_last_sync')?.value || null;
+}
+
+async function syncSnapshotOffsite(filename) {
+  const cfg = getCloudBackupConfig();
+  if (!cfg.enabled || !cfg.configured) return { skipped: true };
+  const fullPath = path.join(BACKUPS_DIR, filename);
+  if (!fs.existsSync(fullPath)) return { skipped: true };
+  try {
+    const uploaded = await uploadBackupFileToCloud(cfg, fullPath, filename);
+    const rec = { ok: true, filename, key: uploaded.key, sizeBytes: uploaded.sizeBytes, at: uploaded.uploadedAt, error: '' };
+    store.platformSet('cloud_backup_last_sync', rec);
+    console.log(`[backup-cloud] enviado para nuvem: ${uploaded.key}`);
+    return rec;
+  } catch (err) {
+    const errMsg = err?.message || String(err);
+    const rec = { ok: false, filename, key: '', sizeBytes: 0, at: new Date().toISOString(), error: errMsg };
+    store.platformSet('cloud_backup_last_sync', rec);
+    console.error('[backup-cloud] erro:', errMsg);
+    if (opsAlerts && opsAlerts.getConfig().onBackupError) {
+      opsAlerts.sendAlert({
+        title: 'Falha no backup em nuvem',
+        body: `Arquivo: ${filename}\nErro: ${errMsg}`,
+        throttleKey: 'backup_cloud_err',
+        cooldownMs: 60 * 60_000,
+      }).catch(() => {});
+    }
+    return rec;
+  }
+}
+
+async function runAutoBackupIfDue(force = false, label = 'auto') {
   try {
     const info = store.listBackups(BACKUPS_DIR);
     if (!force && info.backups.length > 0) {
@@ -4482,6 +4700,7 @@ function runAutoBackupIfDue(force = false, label = 'auto') {
     }
     const created = store.createScheduledBackup(BACKUPS_DIR, { label, keep: BACKUP_KEEP_COUNT });
     console.log(`[backup] ${label} snapshot salvo: ${created.filename} (${Math.round(created.sizeBytes / 1024)} KB)`);
+    syncSnapshotOffsite(created.filename).catch(() => {});
     return created;
   } catch (err) {
     console.error('[backup] erro ao gerar snapshot:', err?.message || err);
@@ -4489,9 +4708,46 @@ function runAutoBackupIfDue(force = false, label = 'auto') {
   }
 }
 
-const bootBackupTimer = setTimeout(() => { runAutoBackupIfDue(false, 'auto'); }, 30_000);
+// Expiring plan monitor (alerts admin when client plan expires in <= N days, once/day per workspace)
+async function checkExpiringPlansAndAlert() {
+  try {
+    const cfg = opsAlerts.getConfig();
+    if (!cfg.onPlanExpiring) return;
+    const daysAhead = Number(cfg.expiringDaysBefore || 2);
+    const expiring = store.listExpiringWorkspaces(daysAhead);
+    if (!expiring.length) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const alerted = store.platformGet('expiring_alerted_log')?.value || {};
+    const lines = [];
+    for (const w of expiring) {
+      const key = `${w.id}:${today}`;
+      if (alerted[key]) continue;
+      alerted[key] = true;
+      lines.push(`• ${w.name} (${w.planName}) — vence em ${w.planExpiresAt} (${w.daysLeft === 0 ? 'HOJE' : `faltam ${w.daysLeft}d`})`);
+    }
+    if (lines.length) {
+      await opsAlerts.sendAlert({
+        title: `Planos vencendo (${lines.length})`,
+        body: lines.join('\n'),
+        force: true,
+      });
+      const kept = Object.fromEntries(Object.entries(alerted).filter(([k]) => k.endsWith(`:${today}`)));
+      store.platformSet('expiring_alerted_log', kept);
+    }
+  } catch (err) {
+    console.error('[expiring-monitor]', err?.message || err);
+  }
+}
+
+const bootBackupTimer = setTimeout(() => {
+  runAutoBackupIfDue(false, 'auto').catch(() => {});
+  checkExpiringPlansAndAlert().catch(() => {});
+}, 30_000);
 if (typeof bootBackupTimer.unref === 'function') bootBackupTimer.unref();
-const backupInterval = setInterval(() => { runAutoBackupIfDue(false, 'auto'); }, BACKUP_INTERVAL_HOURS * 60 * 60 * 1000);
+const backupInterval = setInterval(() => {
+  runAutoBackupIfDue(false, 'auto').catch(() => {});
+  checkExpiringPlansAndAlert().catch(() => {});
+}, BACKUP_INTERVAL_HOURS * 60 * 60 * 1000);
 if (typeof backupInterval.unref === 'function') backupInterval.unref();
 
 app.get('/v1/admin/backups', requireAuth, requireAdmin, (_req, res) => {
@@ -4502,24 +4758,301 @@ app.get('/v1/admin/backups', requireAuth, requireAdmin, (_req, res) => {
     keepCount: BACKUP_KEEP_COUNT,
     dbSizeBytes: info.dbSizeBytes,
     backups: info.backups,
+    cloud: publicCloudBackupConfig(getCloudBackupConfig()),
+    cloudLastSync: getCloudLastSync(),
   });
 });
 
-app.post('/v1/admin/backups/run', requireAuth, requireAdmin, (req, res) => {
+app.post('/v1/admin/backups/run', requireAuth, requireAdmin, async (req, res) => {
   try {
     const created = store.createScheduledBackup(BACKUPS_DIR, { label: 'manual', keep: BACKUP_KEEP_COUNT });
     audit(req, 'DB_BACKUP_CREATED', created.filename, `Snapshot manual (${Math.round(created.sizeBytes / 1024)} KB)`);
+    const cloudSync = await syncSnapshotOffsite(created.filename);
     const info = store.listBackups(BACKUPS_DIR);
     return res.json({
       ok: true,
       created,
+      cloudSync,
       intervalHours: BACKUP_INTERVAL_HOURS,
       keepCount: BACKUP_KEEP_COUNT,
       dbSizeBytes: info.dbSizeBytes,
       backups: info.backups,
+      cloud: publicCloudBackupConfig(getCloudBackupConfig()),
+      cloudLastSync: getCloudLastSync(),
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || 'Falha ao criar snapshot.' });
+  }
+});
+
+app.post('/v1/admin/backups/cloud-config', requireAuth, requireAdmin, (req, res) => {
+  const cur = getCloudBackupConfig();
+  const b = req.body || {};
+  const next = normalizeCloudBackupConfig({
+    enabled: b.enabled !== undefined ? Boolean(b.enabled) : cur.enabled,
+    endpoint: b.endpoint !== undefined ? b.endpoint : cur.endpoint,
+    bucket: b.bucket !== undefined ? b.bucket : cur.bucket,
+    region: b.region !== undefined ? b.region : cur.region,
+    prefix: b.prefix !== undefined ? b.prefix : cur.prefix,
+    accessKeyId: b.accessKeyId && b.accessKeyId !== '__KEEP__' ? b.accessKeyId : cur.accessKeyId,
+    secretAccessKey: b.secretAccessKey && b.secretAccessKey !== '__KEEP__' ? b.secretAccessKey : cur.secretAccessKey,
+  });
+  store.platformSet('cloud_backup_config', next);
+  audit(req, 'CLOUD_BACKUP_CONFIG', next.bucket || 's3', `enabled=${next.enabled}, configured=${next.configured}`);
+  return res.json({ ok: true, cloud: publicCloudBackupConfig(next), cloudLastSync: getCloudLastSync() });
+});
+
+app.post('/v1/admin/backups/cloud-test', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const cfg = getCloudBackupConfig();
+    if (!cfg.configured) return res.status(400).json({ ok: false, error: 'Preencha Endpoint, Bucket, Access Key e Secret Key primeiro.' });
+    const probe = Buffer.from(`Dispatch Cloud Backup OK - ${new Date().toISOString()}\n`, 'utf8');
+    const out = await s3PutObject(cfg, `${cfg.prefix}/healthcheck.txt`, probe, 'text/plain');
+    return res.json({ ok: true, result: out, message: `Conexão OK! Arquivo de teste enviado (${out.key}).` });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Falha ao conectar no bucket.' });
+  }
+});
+
+// ---- Admin: Operational Alerts (Telegram / Webhook / WhatsApp) ----
+app.get('/v1/admin/ops-alerts', requireAuth, requireAdmin, (_req, res) => {
+  return res.json({ ok: true, config: opsAlerts.getPublicConfig() });
+});
+
+app.post('/v1/admin/ops-alerts', requireAuth, requireAdmin, (req, res) => {
+  opsAlerts.saveConfig(req.body || {});
+  audit(req, 'OPS_ALERTS_UPDATED', 'ops_alerts', 'Configuração de alertas operacionais salva');
+  return res.json({ ok: true, config: opsAlerts.getPublicConfig() });
+});
+
+app.post('/v1/admin/ops-alerts/test', requireAuth, requireAdmin, async (_req, res) => {
+  const delivery = await opsAlerts.sendAlert({
+    title: 'Teste de Alerta Operacional',
+    body: `Alerta funcionando!\nServidor ativo em ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}.`,
+    force: true,
+  });
+  return res.json({ ok: true, delivery });
+});
+
+// ---- Admin & Public: Automatic Billing (Pix + Stripe Renewal & Credits) ----
+function getBillingConfig() {
+  const saved = store.platformGet('billing_config')?.value || {};
+  const merged = { ...DEFAULT_BILLING_CONFIG, ...(saved && typeof saved === 'object' ? saved : {}) };
+  if (!merged.webhookSecret) {
+    merged.webhookSecret = 'bilsec_' + crypto.randomBytes(18).toString('hex');
+    try { store.platformSet('billing_config', merged); } catch {}
+  }
+  return merged;
+}
+
+function getPublicBillingConfig(req) {
+  const c = getBillingConfig();
+  const base = resolvePublicBaseUrl(req) || '';
+  return {
+    enabled: Boolean(c.enabled),
+    webhookSecret: c.webhookSecret,
+    hasStripeSecretKey: Boolean(c.stripeSecretKey || process.env.STRIPE_SECRET_KEY),
+    stripeSecretKeyMasked: c.stripeSecretKey ? `${c.stripeSecretKey.slice(0, 7)}••••${c.stripeSecretKey.slice(-4)}` : '',
+    hasStripeWebhookSecret: Boolean(c.stripeWebhookSecret),
+    stripeWebhookSecretMasked: c.stripeWebhookSecret ? `${c.stripeWebhookSecret.slice(0, 8)}••••${c.stripeWebhookSecret.slice(-4)}` : '',
+    weeklyPriceCents: Number(c.weeklyPriceCents || 9700),
+    monthlyPriceCents: Number(c.monthlyPriceCents || 29700),
+    creditPackAmount: Number(c.creditPackAmount || 1000),
+    creditPackPriceCents: Number(c.creditPackPriceCents || 7900),
+    currency: c.currency || 'brl',
+    pixWebhookUrl: `${base}/v1/billing/webhook/pix`,
+    stripeWebhookUrl: `${base}/v1/billing/webhook/stripe`,
+  };
+}
+
+app.get('/v1/admin/billing', requireAuth, requireAdmin, (req, res) => {
+  return res.json({
+    ok: true,
+    config: getPublicBillingConfig(req),
+    events: store.listBillingEvents(30),
+  });
+});
+
+app.post('/v1/admin/billing/config', requireAuth, requireAdmin, (req, res) => {
+  const cur = getBillingConfig();
+  const b = req.body || {};
+  const next = {
+    ...cur,
+    enabled: b.enabled !== undefined ? Boolean(b.enabled) : cur.enabled,
+    webhookSecret: b.rotateSecret
+      ? 'bilsec_' + crypto.randomBytes(18).toString('hex')
+      : (b.webhookSecret !== undefined && b.webhookSecret !== '__KEEP__' ? String(b.webhookSecret).trim().slice(0, 120) || cur.webhookSecret : cur.webhookSecret),
+    stripeSecretKey: b.stripeSecretKey !== undefined && b.stripeSecretKey !== '__KEEP__'
+      ? String(b.stripeSecretKey || '').trim().slice(0, 200)
+      : cur.stripeSecretKey,
+    stripeWebhookSecret: b.stripeWebhookSecret !== undefined && b.stripeWebhookSecret !== '__KEEP__'
+      ? String(b.stripeWebhookSecret || '').trim().slice(0, 200)
+      : cur.stripeWebhookSecret,
+    weeklyPriceCents: b.weeklyPriceCents !== undefined ? Math.max(100, Math.round(Number(b.weeklyPriceCents) || 9700)) : cur.weeklyPriceCents,
+    monthlyPriceCents: b.monthlyPriceCents !== undefined ? Math.max(100, Math.round(Number(b.monthlyPriceCents) || 29700)) : cur.monthlyPriceCents,
+    creditPackAmount: b.creditPackAmount !== undefined ? Math.max(50, Math.round(Number(b.creditPackAmount) || 1000)) : cur.creditPackAmount,
+    creditPackPriceCents: b.creditPackPriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPackPriceCents) || 7900)) : cur.creditPackPriceCents,
+    currency: String(b.currency || cur.currency || 'brl').toLowerCase().slice(0, 6),
+  };
+  store.platformSet('billing_config', next);
+  audit(req, 'BILLING_CONFIG_UPDATED', 'billing', `enabled=${next.enabled}, stripe=${Boolean(next.stripeSecretKey)}`);
+  return res.json({ ok: true, config: getPublicBillingConfig(req), events: store.listBillingEvents(30) });
+});
+
+app.post('/v1/admin/billing/checkout-link', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const cfg = getBillingConfig();
+    const workspaceId = String(req.body?.workspaceId || '').trim();
+    const kind = String(req.body?.kind || 'monthly').toLowerCase();
+    const ws = store.getWorkspaceById(workspaceId);
+    if (!ws) return res.status(404).json({ ok: false, error: 'Conta não encontrada.' });
+    const list = store.listWorkspacesForAdmin();
+    const ownerEmail = list.find((x) => x.id === ws.id)?.ownerEmail || '';
+    const base = resolvePublicBaseUrl(req) || 'https://localhost';
+    let amountCents = cfg.monthlyPriceCents;
+    let days = 30;
+    let credits = 0;
+    let planName = 'Mensal';
+    if (kind === 'weekly') {
+      amountCents = cfg.weeklyPriceCents;
+      days = 7;
+      planName = 'Semanal';
+    } else if (kind === 'credits') {
+      amountCents = cfg.creditPackPriceCents;
+      days = 0;
+      credits = cfg.creditPackAmount;
+      planName = ws.planName || 'Pro';
+    }
+    const session = await createStripeCheckoutSession({
+      secretKey: cfg.stripeSecretKey,
+      workspaceId: ws.id,
+      workspaceName: ws.name,
+      customerEmail: ownerEmail,
+      kind,
+      amountCents,
+      currency: cfg.currency,
+      days,
+      credits,
+      planName,
+      successUrl: `${base}/?paid=1`,
+      cancelUrl: `${base}/?paid=0`,
+    });
+    audit(req, 'BILLING_CHECKOUT_LINK', ws.name, `Stripe checkout ${kind} (${amountCents / 100})`);
+    return res.json({ ok: true, url: session.url, sessionId: session.id, amountCents: session.amountCents });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Falha ao gerar link de pagamento.' });
+  }
+});
+
+// Public Webhook: Pix / Brazilian Gateways (Mercado Pago, Asaas, Kiwify, Kirvano, Cakto, OpenPix, PushinPay, custom)
+app.post('/v1/billing/webhook/pix', async (req, res) => {
+  const cfg = getBillingConfig();
+  if (!cfg.enabled) return res.status(503).json({ ok: false, error: 'Cobrança automática desativada.' });
+  const provided = String(
+    req.headers['x-billing-secret'] ||
+    req.headers['x-webhook-secret'] ||
+    req.query?.secret ||
+    req.body?.secret ||
+    ''
+  ).trim();
+  if (!cfg.webhookSecret || provided !== cfg.webhookSecret) {
+    return res.status(401).json({ ok: false, error: 'Secret de cobrança inválido.' });
+  }
+  try {
+    const b = req.body || {};
+    const statusRaw = String(b.status || b.order_status || b.payment?.status || b.data?.status || 'paid').toLowerCase();
+    const isPaid = ['paid', 'approved', 'confirmed', 'completed', 'succeeded', 'received', 'settled'].some((s) => statusRaw.includes(s));
+    if (!isPaid) {
+      return res.json({ ok: true, ignored: true, reason: `Status ${statusRaw} não é pagamento confirmado.` });
+    }
+    const wsIdRaw = String(b.workspaceId || b.workspace_id || b.metadata?.workspaceId || b.external_reference || '').trim();
+    const emailRaw = String(b.email || b.customer?.email || b.Customer?.email || b.payer?.email || b.data?.customer?.email || '').trim().toLowerCase();
+    const ws = (wsIdRaw && store.getWorkspaceById(wsIdRaw)) || (emailRaw && store.findWorkspaceByOwnerEmail(emailRaw));
+    if (!ws) {
+      return res.status(404).json({ ok: false, error: 'Conta de cliente não encontrada (envie workspaceId ou email).' });
+    }
+    const planRaw = String(b.plan || b.planName || b.metadata?.planName || '').toLowerCase();
+    let daysAdded = Number(b.days ?? b.daysAdded ?? b.metadata?.days ?? 0) || 0;
+    let creditsAdded = Number(b.credits ?? b.creditsAdded ?? b.metadata?.credits ?? 0) || 0;
+    let planName = b.planName || ws.planName || 'Mensal';
+    if (!daysAdded && !creditsAdded) {
+      if (planRaw.includes('seman') || planRaw.includes('week')) { daysAdded = 7; planName = 'Semanal'; }
+      else if (planRaw.includes('cred')) { creditsAdded = cfg.creditPackAmount; }
+      else { daysAdded = 30; planName = 'Mensal'; }
+    }
+    const amountRaw = Number(b.amountCents ?? b.amount_cents ?? 0) || Math.round((Number(b.amount ?? b.value ?? 0) || 0) * 100);
+    const extId = String(b.eventId || b.txid || b.id || b.order_id || b.payment?.id || `pix_${Date.now()}_${ws.id}`);
+    const applied = store.applyWorkspaceRenewal({
+      workspaceId: ws.id,
+      provider: String(b.provider || 'pix'),
+      externalEventId: extId,
+      eventType: String(b.event || 'pix.paid'),
+      amountCents: amountRaw,
+      planName,
+      daysAdded,
+      creditsAdded,
+      rawJson: b,
+    });
+    if (!applied.duplicate && opsAlerts.getConfig().onPaymentReceived) {
+      opsAlerts.sendAlert({
+        title: 'Pagamento Pix confirmado (renovado)',
+        body: `Conta: ${ws.name}\n+${daysAdded}d · +${creditsAdded} créditos\nNovo vencimento: ${applied.workspace?.planExpiresAt || '—'}`,
+        force: true,
+      }).catch(() => {});
+    }
+    return res.json({ ok: true, duplicate: applied.duplicate, workspace: publicWorkspaceSummary(applied.workspace) });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Falha ao processar webhook Pix.' });
+  }
+});
+
+// Public Webhook: Stripe (verified with Stripe-Signature HMAC-SHA256)
+app.post('/v1/billing/webhook/stripe', async (req, res) => {
+  const cfg = getBillingConfig();
+  if (!cfg.enabled) return res.status(503).json({ ok: false, error: 'Cobrança automática desativada.' });
+  const rawBody = req.rawBody || JSON.stringify(req.body || {});
+  const sig = verifyStripeWebhookSignature(rawBody, req.headers['stripe-signature'], cfg.stripeWebhookSecret);
+  if (!sig.ok) return res.status(401).json({ ok: false, error: sig.error });
+
+  const ev = req.body || {};
+  const evType = String(ev.type || '');
+  if (evType !== 'checkout.session.completed' && evType !== 'invoice.paid') {
+    return res.json({ ok: true, ignored: true, type: evType });
+  }
+  try {
+    const obj = ev.data?.object || {};
+    const meta = obj.metadata || {};
+    const wsIdRaw = String(meta.workspaceId || obj.client_reference_id || '').trim();
+    const emailRaw = String(obj.customer_details?.email || obj.customer_email || '').trim().toLowerCase();
+    const ws = (wsIdRaw && store.getWorkspaceById(wsIdRaw)) || (emailRaw && store.findWorkspaceByOwnerEmail(emailRaw));
+    if (!ws) return res.status(404).json({ ok: false, error: 'Workspace não encontrado para evento Stripe.' });
+
+    const daysAdded = Number(meta.days || (meta.kind === 'weekly' ? 7 : meta.kind === 'credits' ? 0 : 30)) || 0;
+    const creditsAdded = Number(meta.credits || (meta.kind === 'credits' ? cfg.creditPackAmount : 0)) || 0;
+    const planName = String(meta.planName || ws.planName || 'Mensal');
+    const amountCents = Number(obj.amount_total || obj.amount_paid || 0) || 0;
+
+    const applied = store.applyWorkspaceRenewal({
+      workspaceId: ws.id,
+      provider: 'stripe',
+      externalEventId: String(ev.id || obj.id),
+      eventType: evType,
+      amountCents,
+      planName,
+      daysAdded,
+      creditsAdded,
+      rawJson: ev,
+    });
+    if (!applied.duplicate && opsAlerts.getConfig().onPaymentReceived) {
+      opsAlerts.sendAlert({
+        title: 'Pagamento Stripe confirmado (renovado)',
+        body: `Conta: ${ws.name}\nValor: R$ ${(amountCents / 100).toFixed(2)}\n+${daysAdded}d · +${creditsAdded} créditos\nNovo vencimento: ${applied.workspace?.planExpiresAt || '—'}`,
+        force: true,
+      }).catch(() => {});
+    }
+    return res.json({ ok: true, duplicate: applied.duplicate });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Erro no webhook Stripe.' });
   }
 });
 
@@ -4574,6 +5107,19 @@ app.post('/v1/admin/workspaces/:id/reset-password', requireAuth, requireAdmin, (
   }
   store.updateUserPassword(target.ownerUserId, newPassword);
   return res.json({ ok: true, email: target.ownerEmail });
+});
+
+app.post('/v1/admin/workspaces/:id/reset-link', requireAuth, requireAdmin, (req, res) => {
+  const list = store.listWorkspacesForAdmin();
+  const target = list.find((w) => w.id === req.params.id);
+  if (!target || !target.ownerUserId) {
+    return res.status(404).json({ ok: false, error: 'Usuário da conta não encontrado.' });
+  }
+  const reset = store.createPasswordReset(target.ownerUserId, target.id, target.ownerEmail, 30);
+  const baseUrl = resolvePublicBaseUrl(req) || '';
+  const url = baseUrl ? `${baseUrl}/?resetToken=${encodeURIComponent(reset.token)}` : `/?resetToken=${encodeURIComponent(reset.token)}`;
+  audit(req, 'PASSWORD_RESET_LINK', target.name, `Link de reset temporário gerado para ${target.ownerEmail}`);
+  return res.json({ ok: true, email: target.ownerEmail, code: reset.code, token: reset.token, url, expiresAt: reset.expiresAt });
 });
 
 app.post('/v1/admin/workspaces/:id/reopen-key-login', requireAuth, requireAdmin, (req, res) => {

@@ -3331,10 +3331,11 @@
     }
 
     const channelId = $('campChannelSelect')?.value || '';
+    const preCheckWa = $('campPreCheckWa') ? $('campPreCheckWa').checked : true;
     const campVoice = window.DispatchVoice?.getCampVoiceOptions?.();
     const payload = usePreviewItems
-      ? { recipients: activePreviewItems, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions(), voice: campVoice?.enabled ? campVoice : undefined, channelId }
-      : { phones, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions(), voice: campVoice?.enabled ? campVoice : undefined, channelId };
+      ? { recipients: activePreviewItems, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions(), voice: campVoice?.enabled ? campVoice : undefined, channelId, preCheckWa }
+      : { phones, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions(), voice: campVoice?.enabled ? campVoice : undefined, channelId, preCheckWa };
 
     try {
       const r = await fetch('/v1/campaign/start', {

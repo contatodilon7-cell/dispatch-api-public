@@ -519,6 +519,35 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_voices_ws ON voice_profiles(workspace_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS password_resets (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      token_hash TEXT UNIQUE NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pwreset_email ON password_resets(email, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS billing_events (
+      id TEXT PRIMARY KEY,
+      external_event_id TEXT UNIQUE NOT NULL,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      provider TEXT NOT NULL DEFAULT 'pix',
+      event_type TEXT NOT NULL DEFAULT 'payment.paid',
+      amount_cents INTEGER NOT NULL DEFAULT 0,
+      plan_name TEXT NOT NULL DEFAULT '',
+      days_added INTEGER NOT NULL DEFAULT 0,
+      credits_added INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'applied',
+      raw_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_billing_ws ON billing_events(workspace_id, created_at DESC);
   `);
 
   // Safe schema migrations for existing SQLite databases (preserves live sessions & data)
@@ -562,10 +591,14 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     addColIfMissing('channels', 'circuit_breaker_max', 'circuit_breaker_max INTEGER NOT NULL DEFAULT 5');
     addColIfMissing('channels', 'paused_until', "paused_until TEXT NOT NULL DEFAULT ''");
     addColIfMissing('channels', 'last_error_reason', "last_error_reason TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('channels', 'proxy_url', "proxy_url TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('channels', 'warmup_enabled', 'warmup_enabled INTEGER NOT NULL DEFAULT 0');
+    addColIfMissing('channels', 'warmup_started_at', "warmup_started_at TEXT NOT NULL DEFAULT ''");
 
     addColIfMissing('campaigns', 'scheduled_start_at', "scheduled_start_at TEXT NOT NULL DEFAULT ''");
     addColIfMissing('campaigns', 'media_id', "media_id TEXT NOT NULL DEFAULT ''");
     addColIfMissing('campaigns', 'voice_json', "voice_json TEXT NOT NULL DEFAULT '{}'");
+    addColIfMissing('campaigns', 'pre_check_wa', 'pre_check_wa INTEGER NOT NULL DEFAULT 1');
 
     addColIfMissing('webhook_events', 'cadence_group_id', "cadence_group_id TEXT NOT NULL DEFAULT ''");
     addColIfMissing('webhook_events', 'step_index', 'step_index INTEGER NOT NULL DEFAULT 1');
@@ -1566,6 +1599,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       circuitBreakerMax: Number(c.circuit_breaker_max || 5),
       pausedUntil: c.paused_until || '',
       lastErrorReason: c.last_error_reason || '',
+      proxyUrl: c.proxy_url || '',
+      warmupEnabled: Boolean(c.warmup_enabled),
+      warmupStartedAt: c.warmup_started_at || '',
       createdAt: c.created_at,
     };
   }
@@ -1612,34 +1648,54 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const label = patch.label !== undefined ? (String(patch.label).trim().slice(0, 40) || ch.label) : ch.label;
     const dailyLimit = patch.dailyLimit !== undefined ? Math.max(0, Math.min(50000, Math.round(Number(patch.dailyLimit) || 0))) : ch.dailyLimit;
     const circuitBreakerMax = patch.circuitBreakerMax !== undefined ? Math.max(2, Math.min(50, Math.round(Number(patch.circuitBreakerMax) || 5))) : ch.circuitBreakerMax;
+    let proxyUrl = ch.proxyUrl || '';
+    if (patch.proxyUrl !== undefined && patch.proxyUrl !== '__KEEP__') {
+      const cleanProxy = String(patch.proxyUrl || '').trim().slice(0, 260);
+      if (cleanProxy && !/^(https?|socks4|socks5h?):\/\/.+/i.test(cleanProxy)) {
+        throw new Error('Proxy inválido. Use http://, https:// ou socks5://usuario:senha@host:porta');
+      }
+      proxyUrl = cleanProxy;
+    }
+    const warmupEnabled = patch.warmupEnabled !== undefined ? (patch.warmupEnabled ? 1 : 0) : (ch.warmupEnabled ? 1 : 0);
+    let warmupStartedAt = ch.warmupStartedAt || '';
+    if (warmupEnabled && !warmupStartedAt) {
+      warmupStartedAt = todayKeyBr();
+    } else if (patch.warmupReset) {
+      warmupStartedAt = todayKeyBr();
+    } else if (!warmupEnabled && patch.warmupEnabled === false) {
+      warmupStartedAt = '';
+    }
     const resetHealth = Boolean(patch.resetHealth);
     if (resetHealth) {
-      db.prepare("UPDATE channels SET label = ?, daily_limit = ?, circuit_breaker_max = ?, consecutive_fails = 0, paused_until = '', last_error_reason = '' WHERE id = ? AND workspace_id = ?")
-        .run(label, dailyLimit, circuitBreakerMax, channelId, workspaceId);
+      db.prepare("UPDATE channels SET label = ?, daily_limit = ?, circuit_breaker_max = ?, proxy_url = ?, warmup_enabled = ?, warmup_started_at = ?, consecutive_fails = 0, paused_until = '', last_error_reason = '' WHERE id = ? AND workspace_id = ?")
+        .run(label, dailyLimit, circuitBreakerMax, proxyUrl, warmupEnabled, warmupStartedAt, channelId, workspaceId);
     } else {
-      db.prepare('UPDATE channels SET label = ?, daily_limit = ?, circuit_breaker_max = ? WHERE id = ? AND workspace_id = ?')
-        .run(label, dailyLimit, circuitBreakerMax, channelId, workspaceId);
+      db.prepare('UPDATE channels SET label = ?, daily_limit = ?, circuit_breaker_max = ?, proxy_url = ?, warmup_enabled = ?, warmup_started_at = ? WHERE id = ? AND workspace_id = ?')
+        .run(label, dailyLimit, circuitBreakerMax, proxyUrl, warmupEnabled, warmupStartedAt, channelId, workspaceId);
     }
     return getChannelById(workspaceId, channelId);
   }
 
   function recordChannelSendOutcome(channelId, ok, errorMsg = '') {
-    if (!channelId) return;
+    if (!channelId) return { tripped: false };
     if (ok) {
       db.prepare("UPDATE channels SET consecutive_fails = 0, last_error_reason = '' WHERE id = ?").run(channelId);
-      return;
+      return { tripped: false };
     }
-    const row = db.prepare('SELECT consecutive_fails, circuit_breaker_max FROM channels WHERE id = ?').get(channelId);
-    if (!row) return;
+    const row = db.prepare('SELECT consecutive_fails, circuit_breaker_max, paused_until FROM channels WHERE id = ?').get(channelId);
+    if (!row) return { tripped: false };
     const nextFails = Number(row.consecutive_fails || 0) + 1;
     const maxFails = Math.max(2, Number(row.circuit_breaker_max || 5));
+    const wasPaused = Boolean(row.paused_until && row.paused_until > new Date().toISOString());
     if (nextFails >= maxFails) {
       const pauseUntil = new Date(Date.now() + 30 * 60_000).toISOString();
       db.prepare('UPDATE channels SET consecutive_fails = ?, paused_until = ?, last_error_reason = ? WHERE id = ?')
         .run(nextFails, pauseUntil, String(errorMsg || 'Circuit-breaker acionado').slice(0, 220), channelId);
+      return { tripped: !wasPaused, channelId, consecutiveFails: nextFails, pausedUntil: pauseUntil, errorMsg: String(errorMsg || '') };
     } else {
       db.prepare('UPDATE channels SET consecutive_fails = ?, last_error_reason = ? WHERE id = ?')
         .run(nextFails, String(errorMsg || '').slice(0, 220), channelId);
+      return { tripped: false };
     }
   }
 
@@ -1959,9 +2015,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     db.prepare(`
       INSERT INTO campaigns (
         id, workspace_id, channel_id, status, message, occasion_templates_json,
-        interval_sec, interval_max_sec, ai_json, voice_json, total, sent, failed, current_index,
+        interval_sec, interval_max_sec, ai_json, voice_json, pre_check_wa, total, sent, failed, current_index,
         next_send_at, scheduled_start_at, media_id, started_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?)
     `).run(
       id,
       workspaceId,
@@ -1973,6 +2029,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       Number(payload.intervalMaxSec || payload.intervalSec || 60),
       JSON.stringify(payload.ai || {}),
       JSON.stringify(payload.voice || {}),
+      payload.preCheckWa === false ? 0 : 1,
       payload.items.length,
       isFuture ? schedAt : '',
       isFuture ? schedAt : '',
@@ -2031,6 +2088,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       intervalMaxSec: c.interval_max_sec,
       ai,
       voice,
+      preCheckWa: c.pre_check_wa !== 0,
       total: c.total,
       sent: c.sent,
       failed: c.failed,
@@ -4253,5 +4311,157 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getVoiceProfile,
     updateVoiceProfile,
     deleteVoiceProfile,
+    createPasswordReset(userId, workspaceId, email, ttlMinutes = 30) {
+      const id = 'pwr_' + crypto.randomBytes(6).toString('hex');
+      const code = String(crypto.randomInt(100000, 999999));
+      const token = randomToken('rst_', 20);
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + Math.max(5, ttlMinutes) * 60_000).toISOString();
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      db.prepare("DELETE FROM password_resets WHERE user_id = ? AND used_at = ''").run(userId);
+      db.prepare(`
+        INSERT INTO password_resets (id, user_id, workspace_id, email, code_hash, token_hash, expires_at, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, userId, workspaceId, cleanEmail, sha256Hex(code), sha256Hex(token), expiresAt, now.toISOString());
+      return { id, code, token, expiresAt, email: cleanEmail };
+    },
+    consumePasswordReset({ email = '', code = '', token = '', newPassword = '' } = {}) {
+      const cleanPass = String(newPassword || '');
+      if (cleanPass.length < 6) throw new Error('A nova senha precisa ter ao menos 6 caracteres.');
+      const nowIso = new Date().toISOString();
+      let row = null;
+      if (token && String(token).trim()) {
+        row = db.prepare("SELECT * FROM password_resets WHERE token_hash = ? AND used_at = ''").get(sha256Hex(String(token).trim()));
+      } else {
+        const cleanEmail = String(email || '').trim().toLowerCase();
+        const cleanCode = String(code || '').replace(/\D/g, '');
+        if (!cleanEmail || cleanCode.length !== 6) throw new Error('Informe seu e-mail e o código de 6 dígitos.');
+        row = db.prepare("SELECT * FROM password_resets WHERE email = ? AND code_hash = ? AND used_at = '' ORDER BY created_at DESC LIMIT 1")
+          .get(cleanEmail, sha256Hex(cleanCode));
+      }
+      if (!row) throw new Error('Código ou link de recuperação inválido.');
+      if (row.expires_at < nowIso) throw new Error('Código ou link expirado. Peça um novo.');
+      updateUserPassword(row.user_id, cleanPass);
+      db.prepare('UPDATE users SET login_claimed = 1 WHERE id = ?').run(row.user_id);
+      db.prepare('UPDATE password_resets SET used_at = ? WHERE id = ?').run(nowIso, row.id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.user_id);
+      return { userId: row.user_id, workspaceId: row.workspace_id, email: row.email };
+    },
+    findWorkspaceByOwnerEmail(email) {
+      const u = getUserByEmail(email);
+      if (!u) return null;
+      return getWorkspaceById(u.workspace_id);
+    },
+    applyWorkspaceRenewal({
+      workspaceId,
+      provider = 'pix',
+      externalEventId,
+      eventType = 'payment.paid',
+      amountCents = 0,
+      planName = '',
+      daysAdded = 0,
+      creditsAdded = 0,
+      rawJson = '{}',
+    }) {
+      const extId = String(externalEventId || '').trim() || `evt_${crypto.randomBytes(8).toString('hex')}`;
+      const existing = db.prepare('SELECT * FROM billing_events WHERE external_event_id = ?').get(extId);
+      if (existing) {
+        return { duplicate: true, event: existing, workspace: getWorkspaceById(existing.workspace_id) };
+      }
+      const ws = getWorkspaceById(workspaceId);
+      if (!ws) throw new Error('Conta não encontrada para aplicar renovação.');
+      const days = Math.max(0, Math.min(3650, Math.round(Number(daysAdded) || 0)));
+      const creds = Math.max(0, Math.min(1000000, Math.round(Number(creditsAdded) || 0)));
+      let nextExpires = ws.planExpiresAt || '';
+      if (days > 0) {
+        const today = todayKeyBr();
+        const baseDate = (ws.planExpiresAt && /^\d{4}-\d{2}-\d{2}$/.test(ws.planExpiresAt) && ws.planExpiresAt > today)
+          ? ws.planExpiresAt
+          : today;
+        const dt = new Date(`${baseDate}T12:00:00Z`);
+        dt.setUTCDate(dt.getUTCDate() + days);
+        nextExpires = dt.toISOString().slice(0, 10);
+      }
+      const nextCredits = Number(ws.creditBalance || 0) + creds;
+      const nextPlanName = String(planName || ws.planName || 'Mensal').trim().slice(0, 40);
+      const nextCycle = days > 0 && days <= 10 ? 'weekly' : (days >= 25 ? 'monthly' : ws.planCycle);
+      db.prepare(`
+        UPDATE workspaces
+        SET status = 'active', plan_expires_at = ?, credit_balance = ?, plan_name = ?, plan_cycle = ?
+        WHERE id = ?
+      `).run(nextExpires, nextCredits, nextPlanName, nextCycle, ws.id);
+
+      const id = 'bil_' + crypto.randomBytes(6).toString('hex');
+      const now = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO billing_events (
+          id, external_event_id, workspace_id, provider, event_type, amount_cents,
+          plan_name, days_added, credits_added, status, raw_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'applied', ?, ?)
+      `).run(
+        id,
+        extId,
+        ws.id,
+        String(provider || 'pix').slice(0, 32),
+        String(eventType || 'payment.paid').slice(0, 64),
+        Math.max(0, Math.round(Number(amountCents) || 0)),
+        nextPlanName,
+        days,
+        creds,
+        typeof rawJson === 'string' ? rawJson.slice(0, 8000) : JSON.stringify(rawJson || {}).slice(0, 8000),
+        now
+      );
+      return {
+        duplicate: false,
+        event: { id, externalEventId: extId, workspaceId: ws.id, provider, amountCents, planName: nextPlanName, daysAdded: days, creditsAdded: creds, createdAt: now },
+        workspace: getWorkspaceById(ws.id),
+      };
+    },
+    listBillingEvents(limit = 40) {
+      const lim = Math.max(1, Math.min(200, Number(limit) || 40));
+      return db.prepare(`
+        SELECT b.*, w.name AS workspace_name
+        FROM billing_events b
+        LEFT JOIN workspaces w ON w.id = b.workspace_id
+        ORDER BY b.created_at DESC
+        LIMIT ?
+      `).all(lim).map((r) => ({
+        id: r.id,
+        externalEventId: r.external_event_id,
+        workspaceId: r.workspace_id,
+        workspaceName: r.workspace_name || r.workspace_id,
+        provider: r.provider,
+        eventType: r.event_type,
+        amountCents: Number(r.amount_cents || 0),
+        planName: r.plan_name || '',
+        daysAdded: Number(r.days_added || 0),
+        creditsAdded: Number(r.credits_added || 0),
+        status: r.status,
+        createdAt: r.created_at,
+      }));
+    },
+    listExpiringWorkspaces(daysAhead = 2) {
+      const today = todayKeyBr();
+      const dt = new Date(`${today}T12:00:00Z`);
+      dt.setUTCDate(dt.getUTCDate() + Math.max(0, Math.min(30, Number(daysAhead) || 2)));
+      const limitDate = dt.toISOString().slice(0, 10);
+      return db.prepare(`
+        SELECT w.*, u.email AS owner_email
+        FROM workspaces w
+        LEFT JOIN users u ON u.workspace_id = w.id AND u.active = 1
+        WHERE w.id != ? AND w.status = 'active'
+          AND w.plan_expires_at != ''
+          AND w.plan_expires_at >= ?
+          AND w.plan_expires_at <= ?
+        ORDER BY w.plan_expires_at ASC
+      `).all(ADMIN_WORKSPACE_ID, today, limitDate).map((r) => ({
+        id: r.id,
+        name: r.name,
+        ownerEmail: r.owner_email || '',
+        planName: r.plan_name || 'Pro',
+        planExpiresAt: r.plan_expires_at,
+        daysLeft: Math.max(0, Math.round((new Date(`${r.plan_expires_at}T12:00:00Z`) - new Date(`${today}T12:00:00Z`)) / 86400_000)),
+      }));
+    },
   };
 }

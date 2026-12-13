@@ -1,12 +1,41 @@
-// language: Node 22+ ESM | Multi-WhatsApp channel manager per workspace (chip rotation + daily caps + circuit-breaker + media/PTT + replies)
+// language: Node 22+ ESM | Multi-WhatsApp channel manager per workspace (chip rotation + proxy + warmup ramp + daily caps + circuit-breaker + media/PTT + replies)
 import fs from 'fs';
 import path from 'path';
 import { createWhatsAppChannel } from './whatsapp.js';
 import { ADMIN_CHANNEL_ID } from './db.js';
 
-export function createWhatsAppManager({ dataDir, store, onIncomingMessage } = {}) {
+const WARMUP_SCHEDULE = [20, 35, 60, 90, 130, 180, 250];
+
+function maskProxyUrl(url) {
+  const s = String(url || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    const auth = u.username ? '***@' : '';
+    return `${u.protocol}//${auth}${u.host}`;
+  } catch {
+    return s.replace(/\/\/[^@]+@/, '//***@');
+  }
+}
+
+function computeWarmupState(ch) {
+  if (!ch || !ch.warmupEnabled) {
+    return { warmupEnabled: false, warmupDay: 0, warmupDailyCap: 0, warmupStartedAt: '' };
+  }
+  const started = ch.warmupStartedAt && /^\d{4}-\d{2}-\d{2}$/.test(ch.warmupStartedAt)
+    ? ch.warmupStartedAt
+    : new Date().toISOString().slice(0, 10);
+  const startMs = Date.parse(`${started}T00:00:00Z`);
+  const diffDays = Number.isFinite(startMs) ? Math.max(0, Math.floor((Date.now() - startMs) / 86400_000)) : 0;
+  const day = diffDays + 1;
+  const cap = WARMUP_SCHEDULE[Math.min(diffDays, WARMUP_SCHEDULE.length - 1)];
+  return { warmupEnabled: true, warmupDay: day, warmupDailyCap: cap, warmupStartedAt: started };
+}
+
+export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onChannelAlert } = {}) {
   const instances = new Map(); // channelId -> wa instance
   const rotateCursor = new Map(); // workspaceId -> int index
+  const waExistsCache = new Map(); // `${wsId}:${phone}` -> { exists, ts }
 
   function resolveChannelPaths(ch) {
     const authDir = path.join(dataDir, ch.authRelDir);
@@ -31,13 +60,40 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage } = {}
       inst = createWhatsAppChannel({
         authDir,
         ownerFile,
+        proxyUrl: ch.proxyUrl || '',
         onIncomingMessage: onIncomingMessage
           ? (msg) => onIncomingMessage({ channel: ch, workspaceId: ch.workspaceId, ...msg })
+          : undefined,
+        onConnectionChange: onChannelAlert
+          ? (ev) => {
+              if (ev.status === 'disconnected' || ev.status === 'logged_out') {
+                onChannelAlert({
+                  type: ev.loggedOut ? 'chip_logged_out' : 'chip_disconnected',
+                  workspaceId: ch.workspaceId,
+                  channelId: ch.id,
+                  channelLabel: ch.label,
+                  reason: ev.reason || '',
+                });
+              }
+            }
           : undefined,
       });
       instances.set(ch.id, inst);
     }
     return inst;
+  }
+
+  async function restartChannel(workspaceId, channelId) {
+    const ch = store.getChannelById(workspaceId, channelId);
+    if (!ch) return null;
+    const prev = instances.get(ch.id);
+    if (prev) {
+      try { prev.shutdown(); } catch {}
+      instances.delete(ch.id);
+    }
+    const inst = getOrCreateInstance(ch);
+    await inst.start().catch(() => {});
+    return getChannelStatus(ch);
   }
 
   async function bootPairedChannels() {
@@ -62,14 +118,22 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage } = {}
 
   function evaluateChannelHealth(ch) {
     const sentToday = store.countChannelSentToday ? store.countChannelSentToday(ch.id) : 0;
-    const dailyLimit = Number(ch.dailyLimit || 0);
+    const manualLimit = Number(ch.dailyLimit || 0);
+    const warmup = computeWarmupState(ch);
+    const effectiveDailyLimit = warmup.warmupEnabled
+      ? (manualLimit > 0 ? Math.min(manualLimit, warmup.warmupDailyCap) : warmup.warmupDailyCap)
+      : manualLimit;
     const nowIso = new Date().toISOString();
     const circuitOpen = Boolean(ch.pausedUntil && ch.pausedUntil > nowIso);
-    const capReached = dailyLimit > 0 && sentToday >= dailyLimit;
+    const capReached = effectiveDailyLimit > 0 && sentToday >= effectiveDailyLimit;
     const healthState = circuitOpen ? 'circuit_open' : capReached ? 'daily_cap' : 'healthy';
     return {
       sentToday,
-      dailyLimit,
+      dailyLimit: manualLimit,
+      effectiveDailyLimit,
+      ...warmup,
+      proxyActive: Boolean(ch.proxyUrl),
+      proxyMasked: maskProxyUrl(ch.proxyUrl),
       consecutiveFails: Number(ch.consecutiveFails || 0),
       circuitBreakerMax: Number(ch.circuitBreakerMax || 5),
       pausedUntil: circuitOpen ? ch.pausedUntil : '',
@@ -129,7 +193,9 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage } = {}
         if (!found.health.canSend) {
           const reason = found.health.circuitOpen
             ? `Chip "${found.ch.label}" em pausa de proteção (circuit-breaker após falhas seguidas) até ${found.health.pausedUntil}.`
-            : `Chip "${found.ch.label}" atingiu o teto diário (${found.health.sentToday}/${found.health.dailyLimit}).`;
+            : found.health.warmupEnabled
+              ? `Chip "${found.ch.label}" atingiu o limite da rampa de aquecimento (Dia ${found.health.warmupDay}: ${found.health.sentToday}/${found.health.effectiveDailyLimit}).`
+              : `Chip "${found.ch.label}" atingiu o teto diário (${found.health.sentToday}/${found.health.effectiveDailyLimit}).`;
           return { error: reason, status: 429, channelId: found.ch.id };
         }
         return { ch: found.ch, inst: getOrCreateInstance(found.ch) };
@@ -197,11 +263,64 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage } = {}
     // Update chip circuit-breaker health (ignore status 400 user input errors like sending to own number)
     if (store.recordChannelSendOutcome && result.status !== 400) {
       try {
-        store.recordChannelSendOutcome(picked.ch.id, Boolean(result.ok), result.ok ? '' : String(result.response || ''));
+        const outcome = store.recordChannelSendOutcome(picked.ch.id, Boolean(result.ok), result.ok ? '' : String(result.response || ''));
+        if (outcome?.tripped && onChannelAlert) {
+          onChannelAlert({
+            type: 'circuit_breaker',
+            workspaceId,
+            channelId: picked.ch.id,
+            channelLabel: picked.ch.label,
+            consecutiveFails: outcome.consecutiveFails,
+            pausedUntil: outcome.pausedUntil,
+            reason: outcome.errorMsg || '',
+          });
+        }
       } catch {}
     }
 
     return { ...result, channelId: picked.ch.id, channelLabel: picked.ch.label };
+  }
+
+  async function sendSelfTest(workspaceId, { channelId = '', phone = '', text = '' } = {}) {
+    const chs = store.listChannels(workspaceId);
+    let target = channelId ? chs.find((c) => c.id === channelId) : null;
+    if (!target) target = chs.find((c) => instances.get(c.id)?.getStatus()?.ready) || chs[0];
+    if (!target) return { ok: false, status: 503, response: 'Nenhum chip WhatsApp cadastrado nesta conta.' };
+    const inst = getOrCreateInstance(target);
+    const st = inst.getStatus();
+    if (!st.ready) {
+      return { ok: false, status: 503, response: 'Chip ainda não está conectado. Escaneie o QR Code na aba Canal primeiro.' };
+    }
+    const cleanPhone = String(phone || '').replace(/\D/g, '');
+    const ownDigits = st.me?.id ? String(st.me.id).split(':')[0].split('@')[0].replace(/\D/g, '') : '';
+    const dest = cleanPhone || ownDigits;
+    if (!dest) return { ok: false, status: 400, response: 'Não foi possível identificar o número do chip conectado.' };
+    const msg = String(text || '').trim() || `✅ Teste Dispatch OK — chip "${target.label}" conectado e pronto para disparar (${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' })}).`;
+    const result = await inst.sendText(dest, msg, { allowSelf: true });
+    return { ...result, channelId: target.id, channelLabel: target.label, phone: dest };
+  }
+
+  async function checkSingleNumberCached(workspaceId, phoneDigits, requestedChannelId = '') {
+    const digits = String(phoneDigits || '').replace(/\D/g, '');
+    if (!digits) return { checked: false, exists: true };
+    const key = `${workspaceId}:${digits}`;
+    const cached = waExistsCache.get(key);
+    if (cached && Date.now() - cached.ts < 24 * 3600_000) {
+      return { checked: true, exists: cached.exists, cached: true };
+    }
+    try {
+      const res = await validateNumbers(workspaceId, [digits], requestedChannelId);
+      const hit = Array.isArray(res) && res[0] ? res[0] : null;
+      if (!hit || hit.error) return { checked: false, exists: true };
+      waExistsCache.set(key, { exists: Boolean(hit.exists), ts: Date.now() });
+      if (waExistsCache.size > 15000) {
+        const firstKey = waExistsCache.keys().next().value;
+        if (firstKey) waExistsCache.delete(firstKey);
+      }
+      return { checked: true, exists: Boolean(hit.exists), cached: false };
+    } catch {
+      return { checked: false, exists: true };
+    }
   }
 
   async function sendText(workspaceId, phoneDigits, text, requestedChannelId = '') {
@@ -251,12 +370,15 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage } = {}
   return {
     bootPairedChannels,
     ensureChannelStarted,
+    restartChannel,
     getChannelStatus,
     listWorkspaceChannelsStatus,
     pickChannelForSend,
     sendText,
     sendMessage,
+    sendSelfTest,
     validateNumbers,
+    checkSingleNumberCached,
     logoutChannel,
     destroyChannelFiles,
     shutdownAll,
