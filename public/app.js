@@ -3066,11 +3066,23 @@
     }
   });
 
+  let previewHomeAnchor = null;
   function setPreviewFullscreen(open) {
     const panel = $('previewPanel');
     const btn = $('btnExpandPreview');
     const fbar = $('previewFilterBar');
     if (!panel) return;
+    if (open) {
+      if (!previewHomeAnchor && panel.parentNode) {
+        previewHomeAnchor = document.createComment('preview-panel-anchor');
+        panel.parentNode.insertBefore(previewHomeAnchor, panel);
+      }
+      if (panel.parentNode !== document.body) {
+        document.body.appendChild(panel);
+      }
+    } else if (previewHomeAnchor && previewHomeAnchor.parentNode && panel.parentNode === document.body) {
+      previewHomeAnchor.parentNode.insertBefore(panel, previewHomeAnchor.nextSibling);
+    }
     panel.classList.toggle('is-fullscreen', open);
     if (fbar) fbar.style.display = open ? '' : 'none';
     if (btn) btn.textContent = open ? '✕ Sair tela cheia' : '⛶ Tela cheia';
@@ -4430,7 +4442,12 @@
 
   function formatWhatsAppHtml(rawText) {
     let html = escapeHtml(String(rawText || ''));
-    html = html.replace(/(https?:\/\/[^\s&lt;&gt;"]+)/gi, '<a class="wa-link-hl" href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+    html = html.replace(/(https?:\/\/(?:(?!&lt;|&gt;|&quot;|&#39;|\s).)+)/gi, (full) => {
+      const m = full.match(/^(.*?)([.,;!?)]*)$/);
+      const url = m ? m[1] : full;
+      const tail = m ? m[2] : '';
+      return `<a class="wa-link-hl" href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>${tail}`;
+    });
     html = html.replace(/\*([^\n*]+)\*/g, '<strong>$1</strong>');
     html = html.replace(/(^|[\s(])_([^\n_]+)_(?=[\s.,!?;:)]|$)/g, '$1<em>$2</em>');
     html = html.replace(/~([^\n~]+)~/g, '<s>$1</s>');
