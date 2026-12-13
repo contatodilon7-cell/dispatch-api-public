@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=16" />
-  <link rel="stylesheet" href="/hybrid.css?v=21" />
+  <link rel="stylesheet" href="/hybrid.css?v=22" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -65,143 +65,102 @@
     </div>
   </header>
 
-  <!-- Full-Screen Client-Ready Login Overlay (Dispatch · J & Yuba) -->
+  <!-- Full-Screen Art-Locked Login Overlay (Dispatch 01 Internacional) -->
   <section id="authGateOverlay" class="auth-overlay" aria-label="Acesso ao painel Dispatch">
-    <div class="auth-grid-bg" aria-hidden="true"></div>
-    <div class="auth-ambient" aria-hidden="true"></div>
+    <div class="auth-art-stage">
+      <img class="auth-art-img" src="/assets/dispatch-login-bg.webp?v=1" alt="Dispatch 01 Internacional" draggable="false" />
 
-    <div class="auth-shell">
-      <!-- Left Column: Brand Presence & Real Signal Pipeline -->
-      <div class="auth-showcase">
-        <div class="auth-brand-bar">
-          <div class="auth-mark" aria-hidden="true">
-            <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <rect x="1" y="1" width="38" height="38" rx="9" fill="#080D0A" stroke="rgba(0,194,71,0.34)" stroke-width="1.2"/>
-              <path d="M11 11.5H21.2C26.4 11.5 29.6 14.9 29.6 20C29.6 25.1 26.4 28.5 21.2 28.5H11V11.5Z" stroke="#F3F6F4" stroke-width="2.2" stroke-linejoin="round"/>
-              <path d="M16.4 20H24.2M21.2 16.8L24.5 20L21.2 23.2" stroke="#00C247" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </div>
-          <div class="auth-brand-text">
-            <span class="auth-wordmark">DISPATCH</span>
-            <span class="auth-brand-sep" aria-hidden="true"></span>
-            <span class="auth-credit-pill">J &amp; Yuba</span>
-          </div>
+      <div id="loginStatus" class="auth-status-msg" role="status" aria-live="polite"></div>
+
+      <form id="loginForm" class="auth-art-slot" autocomplete="on" novalidate>
+        <!-- Invisible bot trap field (never seen by humans) -->
+        <div class="hp-trap" aria-hidden="true">
+          <label for="loginCompanyCode">Company code</label>
+          <input id="loginCompanyCode" name="company_code" type="text" tabindex="-1" autocomplete="off" />
         </div>
 
-        <div class="auth-welcome">
-          <span class="auth-eyebrow"><i aria-hidden="true"></i>BEM-VINDO</span>
-          <h1 class="auth-headline">Seu teste começa aqui.</h1>
-          <p class="auth-lead">O painel abre vazio. Você escolhe o número e a lista.</p>
-          <ol class="auth-steps">
-            <li><strong>Canal</strong><span>Escaneie o QR com o WhatsApp da operação.</span></li>
-            <li><strong>Fila</strong><span>Cole a lista. Cada linha precisa de um número com DDI.</span></li>
-            <li><strong>Prévia</strong><span>Confira o texto e toque em Iniciar fila.</span></li>
-          </ol>
-        </div>
-
-        <div class="auth-showcase-foot">
-          <span>Desenvolvido por <strong>J &amp; Yuba</strong></span>
-          <span class="auth-secure-badge"><i aria-hidden="true"></i>Sessão protegida</span>
-        </div>
-      </div>
-
-      <!-- Right Column: Handcrafted Login Card -->
-      <div class="auth-card-col">
-        <div class="auth-mobile-brand">
-          <div class="auth-mark is-sm" aria-hidden="true">
-            <svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <rect x="1" y="1" width="38" height="38" rx="9" fill="#080D0A" stroke="rgba(0,194,71,0.38)" stroke-width="1.2"/>
-              <path d="M11 11.5H21.2C26.4 11.5 29.6 14.9 29.6 20C29.6 25.1 26.4 28.5 21.2 28.5H11V11.5Z" stroke="#F3F6F4" stroke-width="2.2" stroke-linejoin="round"/>
-              <path d="M16.4 20H24.2M21.2 16.8L24.5 20L21.2 23.2" stroke="#00C247" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </div>
-          <span class="auth-wordmark">DISPATCH</span>
-          <span class="auth-credit-pill">J &amp; Yuba</span>
-        </div>
-
-        <div class="auth-card">
-          <div class="auth-card-top">
-            <span class="auth-eyebrow"><i aria-hidden="true"></i>DISPATCH · ACESSO</span>
-            <h2>Entrar na sua conta</h2>
-            <p>E-mail e senha. A chave fica na outra aba.</p>
+        <div id="loginEmailFields" class="auth-art-fields">
+          <div class="auth-art-field">
+            <span class="auth-art-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="12" cy="8" r="4"/>
+                <path d="M4.5 20a7.5 7.5 0 0 1 15 0H4.5Z"/>
+              </svg>
+            </span>
+            <input id="loginEmail" type="email" placeholder="Usuário" aria-label="Usuário ou e-mail" autocomplete="username" required />
           </div>
 
-          <div id="loginModeTabs" class="auth-mode-tabs" role="tablist" aria-label="Método de autenticação">
-            <button id="tabLoginEmail" class="auth-mode-tab" type="button" role="tab" aria-selected="true" data-auth-mode="email">E-mail e senha</button>
-            <button id="tabLoginKey" class="auth-mode-tab" type="button" role="tab" aria-selected="false" data-auth-mode="key">API Key</button>
+          <div class="auth-art-field">
+            <span class="auth-art-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M17 10h-1V7a4 4 0 0 0-8 0v3H7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2Zm-7-3a2 2 0 0 1 4 0v3h-4V7Zm2 10.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/>
+              </svg>
+            </span>
+            <input id="loginPassword" type="password" placeholder="Senha" aria-label="Senha" autocomplete="current-password" required />
+            <button id="btnToggleLoginPass" class="auth-art-eye" type="button" aria-label="Mostrar ou ocultar senha" title="Mostrar ou ocultar senha">
+              <svg class="eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-6.5 0-10-8-10-8a19.77 19.77 0 0 1 5.06-6.94"/>
+                <path d="M9.9 4.24A10.7 10.7 0 0 1 12 4c6.5 0 10 8 10 8a19.72 19.72 0 0 1-2.16 3.19"/>
+                <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+                <line x1="2" y1="2" x2="22" y2="22"/>
+              </svg>
+              <svg class="eye-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+            </button>
           </div>
 
-          <form id="loginForm" autocomplete="on" novalidate>
-            <!-- Invisible bot trap field (never seen by humans) -->
-            <div class="hp-trap" aria-hidden="true">
-              <label for="loginCompanyCode">Company code</label>
-              <input id="loginCompanyCode" name="company_code" type="text" tabindex="-1" autocomplete="off" />
-            </div>
-
-            <div id="loginEmailFields">
-              <div class="auth-field">
-                <label for="loginEmail">E-mail</label>
-                <input id="loginEmail" type="email" placeholder="nome@empresa.com" autocomplete="username" required />
-              </div>
-              <div class="auth-field">
-                <label for="loginPassword">Senha</label>
-                <div class="auth-pass-wrap">
-                  <input id="loginPassword" type="password" placeholder="Sua senha de acesso" autocomplete="current-password" required />
-                  <button id="btnToggleLoginPass" class="auth-eye-btn" type="button" aria-label="Mostrar ou ocultar senha" title="Mostrar ou ocultar senha">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
-                      <circle cx="12" cy="12" r="3"/>
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <button id="btnLoginSubmit" class="auth-submit-btn" type="submit">
-                <span>Entrar no painel</span>
-                <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M4.5 10h11M11 5.5L15.5 10 11 14.5"/>
-                </svg>
-              </button>
-            </div>
-
-            <div id="loginKeyFields" style="display:none">
-              <div class="auth-field">
-                <label for="loginApiKey">API Key da conta</label>
-                <div class="auth-pass-wrap">
-                  <input id="loginApiKey" class="mono" type="password" placeholder="dsp_..." autocomplete="off" />
-                  <button id="btnToggleLoginKeyVis" class="auth-eye-btn" type="button" aria-label="Mostrar ou ocultar chave" title="Mostrar ou ocultar chave">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
-                      <circle cx="12" cy="12" r="3"/>
-                    </svg>
-                  </button>
-                </div>
-              </div>
-              <button id="btnLoginKeySubmit" class="auth-submit-btn" type="button">
-                <span>Entrar com API Key</span>
-                <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M4.5 10h11M11 5.5L15.5 10 11 14.5"/>
-                </svg>
-              </button>
-            </div>
-
-            <div id="login2faWrap" class="auth-2fa-box" style="display:none">
-              <div class="auth-field" style="margin-bottom:10px">
-                <label for="loginTotpCode">Código 2FA (Autenticador ou código de recuperação)</label>
-                <input id="loginTotpCode" class="mono" type="text" inputmode="numeric" maxlength="12" placeholder="000000" autocomplete="one-time-code" />
-              </div>
-            </div>
-
-            <div id="loginStatus" class="auth-status-msg" role="status" aria-live="polite"></div>
-
-            <div class="auth-alt-toggle">
-              <span id="loginModeHint">Sessão protegida por conta</span>
-              <span class="auth-foot-brand">J &amp; Yuba</span>
-              <button id="btnToggleLoginMode" class="link-btn" type="button" style="display:none">Usar API Key</button>
-            </div>
-          </form>
+          <button id="btnLoginSubmit" class="auth-art-submit" type="submit">
+            <span>ENTRAR</span>
+          </button>
         </div>
 
-        <p class="auth-card-signature">Dispatch · J &amp; Yuba</p>
+        <div id="loginKeyFields" class="auth-art-fields is-key-mode" style="display:none">
+          <div class="auth-art-field">
+            <span class="auth-art-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="8" cy="15" r="4"/>
+                <path d="M10.85 12.15 19 4"/>
+                <path d="M18 5l2 2"/>
+                <path d="M15 8l2 2"/>
+              </svg>
+            </span>
+            <input id="loginApiKey" class="mono" type="password" placeholder="API Key (dsp_...)" aria-label="API Key da conta" autocomplete="off" />
+            <button id="btnToggleLoginKeyVis" class="auth-art-eye" type="button" aria-label="Mostrar ou ocultar chave" title="Mostrar ou ocultar chave">
+              <svg class="eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-6.5 0-10-8-10-8a19.77 19.77 0 0 1 5.06-6.94"/>
+                <path d="M9.9 4.24A10.7 10.7 0 0 1 12 4c6.5 0 10 8 10 8a19.72 19.72 0 0 1-2.16 3.19"/>
+                <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+                <line x1="2" y1="2" x2="22" y2="22"/>
+              </svg>
+              <svg class="eye-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+            </button>
+          </div>
+
+          <button id="btnLoginKeySubmit" class="auth-art-submit" type="button">
+            <span>ENTRAR</span>
+          </button>
+        </div>
+
+        <div id="login2faWrap" class="auth-art-2fa" style="display:none">
+          <div class="auth-art-field">
+            <span class="auth-art-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="4" width="16" height="16" rx="3"/>
+                <path d="M9 12h6M12 9v6"/>
+              </svg>
+            </span>
+            <input id="loginTotpCode" class="mono" type="text" inputmode="numeric" maxlength="12" placeholder="Código 2FA (6 dígitos)" aria-label="Código 2FA" autocomplete="one-time-code" />
+          </div>
+        </div>
+      </form>
+
+      <div id="loginModeTabs" class="auth-art-mode-bar">
+        <button id="btnToggleLoginMode" class="auth-art-mode-btn" type="button">Entrar com API Key</button>
       </div>
     </div>
   </section>
@@ -3040,7 +2999,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=27" defer></script>
-  <script src="/workspace.js?v=9" defer></script>
+  <script src="/workspace.js?v=10" defer></script>
   <script src="/voice-studio.js?v=3" defer></script>
 </body>
 </html>

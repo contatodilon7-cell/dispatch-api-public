@@ -62,7 +62,7 @@
     if ($('loginKeyFields')) $('loginKeyFields').style.display = loginWithKeyMode ? '' : 'none';
     if ($('tabLoginEmail')) $('tabLoginEmail').setAttribute('aria-selected', String(!loginWithKeyMode));
     if ($('tabLoginKey')) $('tabLoginKey').setAttribute('aria-selected', String(loginWithKeyMode));
-    if ($('btnToggleLoginMode')) $('btnToggleLoginMode').textContent = loginWithKeyMode ? 'Usar E-mail e Senha' : 'Usar API Key';
+    if ($('btnToggleLoginMode')) $('btnToggleLoginMode').textContent = loginWithKeyMode ? 'Usar Usuário e Senha' : 'Entrar com API Key';
     if ($('loginModeHint')) $('loginModeHint').textContent = loginWithKeyMode ? 'Acesso via chave da conta' : 'Sessão protegida por conta';
     setSt($('loginStatus'), '', '');
     if (focusInput) {
@@ -276,14 +276,20 @@
 
   $('btnToggleLoginPass')?.addEventListener('click', () => {
     const inp = $('loginPassword');
+    const btn = $('btnToggleLoginPass');
     if (!inp) return;
-    inp.type = inp.type === 'password' ? 'text' : 'password';
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    btn?.classList.toggle('is-shown', show);
     inp.focus();
   });
   $('btnToggleLoginKeyVis')?.addEventListener('click', () => {
     const inp = $('loginApiKey');
+    const btn = $('btnToggleLoginKeyVis');
     if (!inp) return;
-    inp.type = inp.type === 'password' ? 'text' : 'password';
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    btn?.classList.toggle('is-shown', show);
     inp.focus();
   });
 
@@ -336,7 +342,7 @@
       setSt($('loginStatus'), 'Sem conexão com o servidor.', 'err');
     } finally {
       btn.disabled = false;
-      setBtnLabel(btn, 'Entrar no painel');
+      setBtnLabel(btn, 'ENTRAR');
     }
   });
 
@@ -375,7 +381,7 @@
       setSt($('loginStatus'), 'Erro de rede.', 'err');
     } finally {
       btn.disabled = false;
-      setBtnLabel(btn, 'Entrar com API Key');
+      setBtnLabel(btn, 'ENTRAR');
     }
   });
 
