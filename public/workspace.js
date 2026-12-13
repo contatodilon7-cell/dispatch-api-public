@@ -78,6 +78,7 @@
     document.body.classList.remove('auth-loading');
     document.body.classList.add('auth-locked');
     if ($('btnAccountMenu')) $('btnAccountMenu').style.display = 'none';
+    if ($('topbarGrowthDock')) $('topbarGrowthDock').style.display = 'none';
     if ($('tab-acerto')) $('tab-acerto').classList.add('is-hidden');
     if ($('view-acerto')) $('view-acerto').classList.add('is-admin-hidden');
     if ($('tab-contas')) $('tab-contas').classList.add('is-hidden');
@@ -214,6 +215,7 @@
       $('userRoleTag').textContent = meData.impersonating?.active ? 'SUPORTE' : isAdmin ? 'ADMIN' : 'CONTA';
       $('userRoleTag').className = 'user-role-tag' + (isAdmin && !meData.impersonating?.active ? '' : ' is-client');
     }
+    syncTopbarGrowthDock(meData.workspace, meData.sendQuota, isAdmin && !meData.impersonating?.active);
 
     if ($('tab-acerto')) $('tab-acerto').classList.toggle('is-hidden', !isAdmin);
     if ($('view-acerto')) $('view-acerto').classList.toggle('is-admin-hidden', !isAdmin);
@@ -2085,8 +2087,63 @@
   let mpPollTimer = null;
 
   function fmtBrl(cents) {
-    const val = (Number(cents || 0) / 100).toFixed(2).replace('.', ',');
-    return `R$ ${val}`;
+    const num = Number(cents || 0) / 100;
+    try {
+      return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    } catch {
+      return `R$ ${num.toFixed(2).replace('.', ',')}`;
+    }
+  }
+
+  function fmtCentLead(centsPerLead) {
+    const val = Number(centsPerLead || 0);
+    return `${val.toFixed(1).replace('.', ',')} centavos/lead`;
+  }
+
+  function resolveAccountTier(ws = {}, sq = {}, isAdminOwner = false) {
+    if (isAdminOwner || sq?.unlimited) {
+      return { level: 5, key: 'admin', badge: 'NÍVEL MAX · ADMIN', name: ws.planName || 'Master', sub: 'Sem limite', cls: 'lvl-admin' };
+    }
+    const raw = String(ws.planName || sq.planName || '').toLowerCase();
+    const limit = Number(sq.limit ?? ws.monthlySendLimit ?? 0);
+    if (raw.includes('pro') || limit >= 10000) {
+      return { level: 4, key: 'pro', badge: 'NÍVEL 4 · PRO', name: 'Pro', sub: 'VIP · 5 chips', cls: 'lvl-4' };
+    }
+    if (raw.includes('mensal') || limit >= 4000) {
+      return { level: 3, key: 'mensal', badge: 'NÍVEL 3 · MENSAL', name: 'Mensal', sub: 'Subir p/ Pro', cls: 'lvl-3' };
+    }
+    if (raw.includes('seman') || limit >= 800) {
+      return { level: 2, key: 'semanal', badge: 'NÍVEL 2 · SEMANAL', name: 'Semanal', sub: 'Subir p/ Mensal', cls: 'lvl-2' };
+    }
+    return { level: 1, key: 'teste', badge: 'NÍVEL 1 · TESTE', name: ws.planName || 'Teste', sub: 'Subir nível', cls: 'lvl-1' };
+  }
+
+  function syncTopbarGrowthDock(ws = {}, sq = {}, isAdminOwner = false) {
+    const dock = $('topbarGrowthDock');
+    if (!dock) return;
+    dock.style.display = '';
+    const tier = resolveAccountTier(ws, sq, isAdminOwner);
+    const lvlBtn = $('btnTopLevel');
+    if (lvlBtn) {
+      lvlBtn.className = `top-tier-pill ${tier.cls}`;
+    }
+    if ($('topLevelLabel')) $('topLevelLabel').textContent = tier.badge;
+    if ($('topLevelSub')) $('topLevelSub').textContent = tier.sub;
+
+    const credBal = Number(sq?.credits ?? ws?.creditBalance ?? 0);
+    const planRem = Number(sq?.planRemaining ?? sq?.remaining ?? 0);
+    const totalAvail = sq?.unlimited ? null : (planRem + credBal);
+    const credEl = $('topCreditsVal');
+    if (credEl) {
+      credEl.textContent = totalAvail === null
+        ? (credBal > 0 ? `+${credBal.toLocaleString('pt-BR')}` : '∞')
+        : totalAvail.toLocaleString('pt-BR');
+    }
+    const addBtn = $('btnTopAddCredits');
+    if (addBtn) {
+      const isLow = totalAvail !== null && totalAvail <= 150;
+      addBtn.classList.toggle('is-pulse', isLow);
+    }
   }
 
   function stopMpPixPolling() {
@@ -2235,8 +2292,14 @@
     const credBal = Number(sq.credits ?? ws.creditBalance ?? 0);
     const planRem = Number(sq.planRemaining ?? sq.remaining ?? 0);
     const cyc = (sq.cycle || ws.planCycle) === 'weekly' ? 'Semanal' : 'Mensal';
-    const mpPillClass = 'ai-pill ' + (data.mpEnabled ? 'ok' : 'warn');
-    const mpPillText = data.mpEnabled ? 'Pix QR Automático' : (data.supportWhatsapp ? 'Pix via WhatsApp' : 'Em configuração');
+    const isAdminOwner = authState.user?.role === 'admin' && !authState.impersonating?.active;
+    const tier = resolveAccountTier(ws, sq, isAdminOwner);
+    syncTopbarGrowthDock(ws, sq, isAdminOwner);
+
+    const mpPillClass = 'ai-pill ok';
+    const mpPillText = data.mpEnabled
+      ? '⚡ Pix Instantâneo · ~5s'
+      : (data.supportWhatsapp ? '⚡ Pix Direto · Liberação Rápida' : '⚡ Pix QR Code · Automático');
 
     if ($('cliPlanName')) $('cliPlanName').textContent = ws.planName || sq.planName || 'Ativo';
     if ($('cliPlanExp')) {
@@ -2272,46 +2335,102 @@
       $('pkgMpPill').textContent = mpPillText;
     }
 
-    const ctaText = data.mpEnabled ? 'Gerar Pix QR Code' : (data.supportWhatsapp ? 'Solicitar via WhatsApp' : 'Gerar Pix QR Code');
+    const plans = data.catalog?.plans || [];
+    const levelsBar = $('planLevelsBar');
+    if (levelsBar) {
+      levelsBar.innerHTML = plans.map((p) => {
+        const isCurrent = tier.key === p.key;
+        const isDone = tier.level > Number(p.tierLevel || 0);
+        return `
+          <div class="level-step${isCurrent ? ' is-current' : ''}${isDone ? ' is-done' : ''}${p.featured ? ' is-hot' : ''}">
+            <span class="level-step-num">${isDone ? '✓' : `N${p.tierLevel || 1}`}</span>
+            <div class="level-step-info">
+              <strong>${esc(p.name)}${isCurrent ? ' · Atual' : ''}</strong>
+              <span>${Number(p.sendLimit || 0).toLocaleString('pt-BR')} envios · ${p.maxChannels} chip${p.maxChannels > 1 ? 's' : ''}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
     const plansGrid = $('clientPlansGrid');
     if (plansGrid) {
-      const plans = data.catalog?.plans || [];
-      plansGrid.innerHTML = plans.map((p) => `
-        <div class="plan-card${p.featured ? ' is-featured' : ''}">
-          <div class="plan-card-head">
-            <span class="plan-card-name">${esc(p.name)}</span>
-            <span class="plan-card-badge">${esc(p.badge || '')}</span>
+      plansGrid.innerHTML = plans.map((p) => {
+        const isCurrent = tier.key === p.key;
+        const ctaLabel = isCurrent
+          ? `Renovar ${p.name} (+${p.days}d)`
+          : (p.ctaLabel || `Ativar ${p.name}`);
+        const anchorHtml = p.anchorPriceCents > p.priceCents
+          ? `<div class="plan-anchor-row">
+              <span class="plan-anchor-old">De ${esc(fmtBrl(p.anchorPriceCents))}</span>
+              ${p.savingsCents > 0 ? `<span class="plan-save-pill">Economize ${esc(fmtBrl(p.savingsCents))}</span>` : ''}
+            </div>`
+          : '';
+        return `
+          <div class="plan-card${p.featured ? ' is-featured' : ''}${isCurrent ? ' is-current-tier' : ''}">
+            <div class="plan-card-head">
+              <span class="plan-card-title-group">
+                <span class="plan-tier-tag">${esc(p.tierLabel || '')}</span>
+                <span class="plan-card-name">${esc(p.name)}</span>
+              </span>
+              <span class="plan-card-badge">${esc(p.badge || '')}</span>
+            </div>
+            ${anchorHtml}
+            <div class="plan-card-price">${esc(fmtBrl(p.priceCents))} <span>/ ${p.days} dias</span></div>
+            <div class="plan-unit-line">Sai por <strong>${esc(fmtBrl(p.dailyCents || Math.round(p.priceCents / Math.max(1, p.days))))}/dia</strong></div>
+            <p class="plan-card-desc">${esc(p.desc || '')}</p>
+            <ul class="plan-card-specs">
+              <li><strong>${Number(p.sendLimit || 0).toLocaleString('pt-BR')}</strong> disparos no ciclo</li>
+              <li>Até <strong>${p.maxChannels}</strong> chip(s) WhatsApp</li>
+              <li>Validação WA + Modo Chip Novo</li>
+              <li>Cota IA: ${Number(p.aiQuota || 0).toLocaleString('pt-BR')}/mês</li>
+            </ul>
+            <div class="plan-card-cta">
+              <button class="btn ${p.featured ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(p.key)}">${esc(ctaLabel)}</button>
+              <span class="plan-cta-hint">⚡ Cai no saldo em ~5s via Pix</span>
+            </div>
           </div>
-          <div class="plan-card-price">${esc(fmtBrl(p.priceCents))} <span>/ ${p.days} dias</span></div>
-          <p class="plan-card-desc">${esc(p.desc || '')}</p>
-          <ul class="plan-card-specs">
-            <li><strong>${Number(p.sendLimit || 0).toLocaleString('pt-BR')}</strong> disparos no ciclo</li>
-            <li>Até <strong>${p.maxChannels}</strong> chip(s) WhatsApp</li>
-            <li>Validação WA + Modo Chip Novo</li>
-            <li>Cota IA: ${Number(p.aiQuota || 0).toLocaleString('pt-BR')}/mês</li>
-          </ul>
-          <div class="plan-card-cta">
-            <button class="btn ${p.featured ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(p.key)}">${esc(ctaText)}</button>
-          </div>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
     const creditsGrid = $('clientCreditsGrid');
     if (creditsGrid) {
       const packs = data.catalog?.creditPacks || [];
       creditsGrid.innerHTML = packs.map((k) => {
-        const perThousand = k.credits > 0 ? Math.round((k.priceCents / k.credits) * 1000) : 0;
+        const base = Number(k.baseCredits || k.credits || 0);
+        const bonus = Number(k.bonusCredits || 0);
+        const total = Number(k.credits || (base + bonus));
+        const centsPerLead = k.centsPerLead || Number((k.priceCents / Math.max(1, total)).toFixed(1));
+        const anchorHtml = k.anchorPriceCents > k.priceCents
+          ? `<div class="plan-anchor-row">
+              <span class="plan-anchor-old">De ${esc(fmtBrl(k.anchorPriceCents))}</span>
+              ${k.savingsPct > 0 ? `<span class="plan-save-pill">${k.savingsPct}% OFF</span>` : ''}
+            </div>`
+          : `<div class="plan-anchor-row is-empty"><span class="plan-anchor-placeholder">Pacote padrão</span></div>`;
+        const deliveryHtml = bonus > 0
+          ? `<div class="pack-delivery-box">
+              <span class="pack-delivery-total">${total.toLocaleString('pt-BR')} disparos</span>
+              <span class="pack-bonus-pill">${base.toLocaleString('pt-BR')} + ${bonus.toLocaleString('pt-BR')} BÔNUS</span>
+            </div>`
+          : `<div class="pack-delivery-box">
+              <span class="pack-delivery-total">${total.toLocaleString('pt-BR')} disparos</span>
+              <span class="pack-base-note">Sem bônus · recarga direta</span>
+            </div>`;
         return `
-          <div class="plan-card${k.featured ? ' is-featured' : ''}">
+          <div class="plan-card pack-card${k.featured ? ' is-featured' : ''}">
             <div class="plan-card-head">
-              <span class="plan-card-name">${esc(k.name)}</span>
+              <span class="plan-card-name">${esc(k.tierName || k.name)}</span>
               ${k.badge ? `<span class="plan-card-badge">${esc(k.badge)}</span>` : ''}
             </div>
-            <div class="plan-card-price">${esc(fmtBrl(k.priceCents))} <span>(${esc(fmtBrl(perThousand))}/mil)</span></div>
+            ${deliveryHtml}
+            ${anchorHtml}
+            <div class="plan-card-price">${esc(fmtBrl(k.priceCents))}</div>
+            <div class="plan-unit-line is-lead"><strong>${esc(fmtCentLead(centsPerLead))}</strong> · não expira</div>
             <p class="plan-card-desc">${esc(k.desc || '')}</p>
             <div class="plan-card-cta">
-              <button class="btn ${k.featured ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(k.key)}">${esc(ctaText)}</button>
+              <button class="btn ${k.featured ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(k.key)}">${esc(k.ctaLabel || `Garantir ${total.toLocaleString('pt-BR')} disparos`)}</button>
+              <span class="plan-cta-hint">⚡ Cai no saldo em ~5s via Pix</span>
             </div>
           </div>
         `;
@@ -2402,10 +2521,13 @@
       if ($('billMonthlyPrice') && !$('billMonthlyPrice').matches(':focus')) $('billMonthlyPrice').value = (c.monthlyPriceCents / 100).toFixed(2);
       if ($('billProPrice') && !$('billProPrice').matches(':focus')) $('billProPrice').value = ((c.proPriceCents || 59700) / 100).toFixed(2);
       if ($('billCredit1Amt') && !$('billCredit1Amt').matches(':focus')) $('billCredit1Amt').value = String(c.creditPack1Amount || c.creditPackAmount || 1000);
+      if ($('billCredit1Bonus') && !$('billCredit1Bonus').matches(':focus')) $('billCredit1Bonus').value = String(c.creditPack1Bonus ?? 0);
       if ($('billCreditPrice') && !$('billCreditPrice').matches(':focus')) $('billCreditPrice').value = ((c.creditPack1PriceCents || c.creditPackPriceCents || 7900) / 100).toFixed(2);
       if ($('billCredit2Amt') && !$('billCredit2Amt').matches(':focus')) $('billCredit2Amt').value = String(c.creditPack2Amount || 3000);
+      if ($('billCredit2Bonus') && !$('billCredit2Bonus').matches(':focus')) $('billCredit2Bonus').value = String(c.creditPack2Bonus ?? 500);
       if ($('billCredit2Price') && !$('billCredit2Price').matches(':focus')) $('billCredit2Price').value = ((c.creditPack2PriceCents || 18900) / 100).toFixed(2);
       if ($('billCredit3Amt') && !$('billCredit3Amt').matches(':focus')) $('billCredit3Amt').value = String(c.creditPack3Amount || 5000);
+      if ($('billCredit3Bonus') && !$('billCredit3Bonus').matches(':focus')) $('billCredit3Bonus').value = String(c.creditPack3Bonus ?? 1500);
       if ($('billCredit3Price') && !$('billCredit3Price').matches(':focus')) $('billCredit3Price').value = ((c.creditPack3PriceCents || 27900) / 100).toFixed(2);
       if ($('billStripeKey') && !$('billStripeKey').matches(':focus')) {
         $('billStripeKey').value = '';
@@ -2465,10 +2587,13 @@
         monthlyPriceCents: Math.round((Number($('billMonthlyPrice')?.value || 297) || 297) * 100),
         proPriceCents: Math.round((Number($('billProPrice')?.value || 597) || 597) * 100),
         creditPack1Amount: Math.max(50, Math.round(Number($('billCredit1Amt')?.value || 1000) || 1000)),
+        creditPack1Bonus: Math.max(0, Math.round(Number($('billCredit1Bonus')?.value || 0) || 0)),
         creditPack1PriceCents: Math.round((Number($('billCreditPrice')?.value || 79) || 79) * 100),
         creditPack2Amount: Math.max(50, Math.round(Number($('billCredit2Amt')?.value || 3000) || 3000)),
+        creditPack2Bonus: Math.max(0, Math.round(Number($('billCredit2Bonus')?.value || 0) || 0)),
         creditPack2PriceCents: Math.round((Number($('billCredit2Price')?.value || 189) || 189) * 100),
         creditPack3Amount: Math.max(50, Math.round(Number($('billCredit3Amt')?.value || 5000) || 5000)),
+        creditPack3Bonus: Math.max(0, Math.round(Number($('billCredit3Bonus')?.value || 0) || 0)),
         creditPack3PriceCents: Math.round((Number($('billCredit3Price')?.value || 279) || 279) * 100),
         stripeSecretKey: sk || '__KEEP__',
         stripeWebhookSecret: wh || '__KEEP__',

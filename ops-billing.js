@@ -26,10 +26,13 @@ export const DEFAULT_BILLING_CONFIG = {
   monthlyPriceCents: 29700,
   proPriceCents: 59700,
   creditPack1Amount: 1000,
+  creditPack1Bonus: 0,
   creditPack1PriceCents: 7900,
   creditPack2Amount: 3000,
+  creditPack2Bonus: 500,
   creditPack2PriceCents: 18900,
   creditPack3Amount: 5000,
+  creditPack3Bonus: 1500,
   creditPack3PriceCents: 27900,
   creditPackAmount: 1000,
   creditPackPriceCents: 7900,
@@ -38,45 +41,83 @@ export const DEFAULT_BILLING_CONFIG = {
 
 export function buildBillingCatalog(cfg = {}) {
   const c = { ...DEFAULT_BILLING_CONFIG, ...(cfg || {}) };
+  const testPrice = Math.max(100, Math.round(Number(c.testPriceCents || 3700)));
+  const weeklyPrice = Math.max(100, Math.round(Number(c.weeklyPriceCents || 9700)));
+  const monthlyPrice = Math.max(100, Math.round(Number(c.monthlyPriceCents || 29700)));
+  const proPrice = Math.max(100, Math.round(Number(c.proPriceCents || 59700)));
+
   const p1Amt = Math.max(50, Math.round(Number(c.creditPack1Amount || c.creditPackAmount || 1000)));
+  const p1Bonus = Math.max(0, Math.round(Number(c.creditPack1Bonus ?? 0) || 0));
+  const p1Total = p1Amt + p1Bonus;
   const p1Price = Math.max(100, Math.round(Number(c.creditPack1PriceCents || c.creditPackPriceCents || 7900)));
+
   const p2Amt = Math.max(50, Math.round(Number(c.creditPack2Amount || 3000)));
+  const p2Bonus = Math.max(0, Math.round(Number(c.creditPack2Bonus ?? 500) || 0));
+  const p2Total = p2Amt + p2Bonus;
   const p2Price = Math.max(100, Math.round(Number(c.creditPack2PriceCents || 18900)));
+
   const p3Amt = Math.max(50, Math.round(Number(c.creditPack3Amount || 5000)));
+  const p3Bonus = Math.max(0, Math.round(Number(c.creditPack3Bonus ?? 1500) || 0));
+  const p3Total = p3Amt + p3Bonus;
   const p3Price = Math.max(100, Math.round(Number(c.creditPack3PriceCents || 27900)));
+
+  const baseUnitCents = p1Total > 0 ? (p1Price / p1Total) : 7.9;
+  const p2Anchor = Math.round(p2Total * baseUnitCents);
+  const p2SavingsPct = p2Anchor > p2Price ? Math.round((1 - (p2Price / p2Anchor)) * 100) : 0;
+  const p3Anchor = Math.round(p3Total * baseUnitCents);
+  const p3SavingsPct = p3Anchor > p3Price ? Math.round((1 - (p3Price / p3Anchor)) * 100) : 0;
+
+  const monthlyAnchor = weeklyPrice * 4;
+  const monthlySavings = Math.max(0, monthlyAnchor - monthlyPrice);
+  const proAnchor = monthlyPrice * 3;
+  const proSavings = Math.max(0, proAnchor - proPrice);
 
   const plans = [
     {
       key: 'teste',
       kind: 'plan',
+      tierLevel: 1,
+      tierLabel: 'Nível 1',
       name: 'Teste',
-      badge: 'Entrada',
+      badge: 'Sem risco',
       featured: false,
       cycle: 'weekly',
       days: 7,
       sendLimit: 200,
       maxChannels: 1,
       aiQuota: 50,
-      priceCents: Math.max(100, Math.round(Number(c.testPriceCents || 3700))),
-      desc: 'Validação rápida com 1 chip e modo chip novo.',
+      priceCents: testPrice,
+      anchorPriceCents: 0,
+      savingsCents: 0,
+      dailyCents: Math.round(testPrice / 7),
+      ctaLabel: 'Começar no Teste',
+      desc: 'Valide seu 1º disparo real com 1 chip e modo chip novo.',
     },
     {
       key: 'semanal',
       kind: 'plan',
+      tierLevel: 2,
+      tierLabel: 'Nível 2',
       name: 'Semanal',
-      badge: 'Caixa rápido',
+      badge: 'Campanha rápida',
       featured: false,
       cycle: 'weekly',
       days: 7,
       sendLimit: 1200,
       maxChannels: 1,
       aiQuota: 400,
-      priceCents: Math.max(100, Math.round(Number(c.weeklyPriceCents || 9700))),
-      desc: '7 dias de operação com validação de WhatsApp e tracking.',
+      priceCents: weeklyPrice,
+      anchorPriceCents: 0,
+      savingsCents: 0,
+      dailyCents: Math.round(weeklyPrice / 7),
+      ctaLabel: 'Ativar Semanal',
+      desc: '7 dias intensos para girar caixa com validação de WhatsApp e tracking.',
     },
     {
       key: 'mensal',
       kind: 'plan',
+      tierLevel: 3,
+      tierLabel: 'Nível 3',
       name: 'Mensal',
       badge: 'Mais escolhido',
       featured: true,
@@ -85,22 +126,32 @@ export function buildBillingCatalog(cfg = {}) {
       sendLimit: 5000,
       maxChannels: 2,
       aiQuota: 2000,
-      priceCents: Math.max(100, Math.round(Number(c.monthlyPriceCents || 29700))),
-      desc: '30 dias, 2 chips simultâneos e melhor custo por disparo.',
+      priceCents: monthlyPrice,
+      anchorPriceCents: monthlySavings >= 500 ? monthlyAnchor : 0,
+      savingsCents: monthlySavings >= 500 ? monthlySavings : 0,
+      dailyCents: Math.round(monthlyPrice / 30),
+      ctaLabel: 'Ativar Mensal agora',
+      desc: '2 chips simultâneos, 4x mais disparos e custo diário menor que o semanal.',
     },
     {
       key: 'pro',
       kind: 'plan',
+      tierLevel: 4,
+      tierLabel: 'Nível 4 · VIP',
       name: 'Pro',
-      badge: 'Escala',
+      badge: 'Operação pesada',
       featured: false,
       cycle: 'monthly',
       days: 30,
       sendLimit: 15000,
       maxChannels: 5,
       aiQuota: 5000,
-      priceCents: Math.max(100, Math.round(Number(c.proPriceCents || 59700))),
-      desc: 'Alta escala com até 5 chips, IA inclusa e proxy por chip.',
+      priceCents: proPrice,
+      anchorPriceCents: proSavings >= 500 ? proAnchor : 0,
+      savingsCents: proSavings >= 500 ? proSavings : 0,
+      dailyCents: Math.round(proPrice / 30),
+      ctaLabel: 'Subir para Pro',
+      desc: 'Escala máxima com até 5 chips, proxy individual e IA turbinada.',
     },
   ];
 
@@ -108,32 +159,57 @@ export function buildBillingCatalog(cfg = {}) {
     {
       key: 'credits_1',
       kind: 'credits',
-      name: `+${p1Amt.toLocaleString('pt-BR')} disparos`,
-      badge: 'Recarga rápida',
+      tierName: 'Start',
+      name: `Start · ${p1Total.toLocaleString('pt-BR')} disparos`,
+      badge: 'Entrada',
       featured: false,
-      credits: p1Amt,
+      baseCredits: p1Amt,
+      bonusCredits: p1Bonus,
+      credits: p1Total,
       priceCents: p1Price,
-      desc: 'Não expira. Entra no saldo assim que o Pix confirmar.',
+      anchorPriceCents: 0,
+      savingsPct: 0,
+      centsPerLead: Number((p1Price / Math.max(1, p1Total)).toFixed(1)),
+      ctaLabel: `Garantir ${p1Total.toLocaleString('pt-BR')} disparos`,
+      desc: 'Recarga pontual para manter sua fila rodando sem pausa.',
     },
     {
       key: 'credits_2',
       kind: 'credits',
-      name: `+${p2Amt.toLocaleString('pt-BR')} disparos`,
-      badge: 'Melhor margem',
+      tierName: 'Turbo',
+      name: `Turbo · ${p2Total.toLocaleString('pt-BR')} disparos`,
+      badge: p2SavingsPct >= 5 ? `Mais escolhido · ${p2SavingsPct}% OFF` : 'Mais escolhido',
       featured: true,
-      credits: p2Amt,
+      baseCredits: p2Amt,
+      bonusCredits: p2Bonus,
+      credits: p2Total,
       priceCents: p2Price,
-      desc: 'Ideal para acelerar campanhas sem esperar virar o ciclo.',
+      anchorPriceCents: p2SavingsPct >= 5 ? p2Anchor : 0,
+      savingsPct: p2SavingsPct >= 5 ? p2SavingsPct : 0,
+      centsPerLead: Number((p2Price / Math.max(1, p2Total)).toFixed(1)),
+      ctaLabel: `Garantir ${p2Total.toLocaleString('pt-BR')} disparos agora`,
+      desc: p2Bonus > 0
+        ? `Leve +${p2Bonus.toLocaleString('pt-BR')} disparos de bônus grátis. O preferido para escalar retorno.`
+        : 'Melhor equilíbrio de volume e custo por lead para escalar campanhas.',
     },
     {
       key: 'credits_3',
       kind: 'credits',
-      name: `+${p3Amt.toLocaleString('pt-BR')} disparos`,
-      badge: 'Maior volume',
+      tierName: 'Escala',
+      name: `Escala · ${p3Total.toLocaleString('pt-BR')} disparos`,
+      badge: p3SavingsPct >= 5 ? `Máximo ROI · ${p3SavingsPct}% OFF` : 'Máximo ROI',
       featured: false,
-      credits: p3Amt,
+      baseCredits: p3Amt,
+      bonusCredits: p3Bonus,
+      credits: p3Total,
       priceCents: p3Price,
-      desc: 'Menor custo por milhar em créditos avulsos.',
+      anchorPriceCents: p3SavingsPct >= 5 ? p3Anchor : 0,
+      savingsPct: p3SavingsPct >= 5 ? p3SavingsPct : 0,
+      centsPerLead: Number((p3Price / Math.max(1, p3Total)).toFixed(1)),
+      ctaLabel: `Garantir ${p3Total.toLocaleString('pt-BR')} disparos`,
+      desc: p3Bonus > 0
+        ? `Inclui +${p3Bonus.toLocaleString('pt-BR')} disparos bônus e o menor custo por contato da plataforma.`
+        : 'Menor custo por lead em créditos avulsos para operações pesadas.',
     },
   ];
 
