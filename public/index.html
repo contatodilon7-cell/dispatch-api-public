@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=13" />
-  <link rel="stylesheet" href="/hybrid.css?v=19" />
+  <link rel="stylesheet" href="/hybrid.css?v=20" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -2814,6 +2814,25 @@
         </div>
       </div>
 
+      <div class="drawer-group theme-client-only">
+        <h3 class="drawer-group-title">Arte de fundo</h3>
+        <p class="helper" style="margin-top:0">Três artes. Escolha uma. O enquadramento fica fixo.</p>
+        <div class="art-grid" role="group" aria-label="Artes do cliente">
+          <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-duo.webp" aria-pressed="false">
+            <img class="art-thumb" src="/assets/dispatch-art-duo.webp" alt="Duas máscaras com a bandeira" />
+            <span class="art-caption">Dupla</span>
+          </button>
+          <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-par.webp" aria-pressed="false">
+            <img class="art-thumb" src="/assets/dispatch-art-par.webp" alt="Par de máscaras" />
+            <span class="art-caption">Par</span>
+          </button>
+          <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-oficial.webp" aria-pressed="true">
+            <img class="art-thumb" src="/assets/dispatch-art-oficial.webp" alt="Máscara e bandeira" />
+            <span class="art-caption">Oficial</span>
+          </button>
+        </div>
+      </div>
+
       <div class="drawer-group theme-owner-only">
         <h3 class="drawer-group-title">Arte de fundo</h3>
         <div class="art-grid" role="group" aria-label="Fundo oficial">
@@ -3031,7 +3050,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=21" defer></script>
+  <script src="/app.js?v=22" defer></script>
   <script src="/workspace.js?v=9" defer></script>
   <script src="/voice-studio.js?v=2" defer></script>
 </body>

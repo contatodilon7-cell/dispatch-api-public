@@ -169,8 +169,14 @@
     'aco-br': { hex: '#E8ECEF', ink: '#07080A' },
   };
 
+  const CLIENT_ARTS = new Set([
+    '/assets/dispatch-art-duo.webp',
+    '/assets/dispatch-art-par.webp',
+    '/assets/dispatch-art-oficial.webp',
+  ]);
+
   const OFFICIAL_ART = {
-    bgSrc: '/assets/yuba-dispatch.webp',
+    bgSrc: '/assets/dispatch-art-oficial.webp',
     fit: 'contain',
     zoom: 100,
     posX: 50,
@@ -539,7 +545,8 @@
     const prevLayout = themeCfg.layout;
     const prevWidth = Number(themeCfg.consoleWidth || 0);
     const stored = sanitizeTheme(cfg);
-    const view = themeOwner ? stored : { ...stored, ...OFFICIAL_ART };
+    const clientBg = CLIENT_ARTS.has(stored.bgSrc) ? stored.bgSrc : OFFICIAL_ART.bgSrc;
+    const view = themeOwner ? stored : { ...stored, ...OFFICIAL_ART, bgSrc: clientBg };
     themeCfg = view;
     const root = document.documentElement;
     root.setAttribute('data-theme', themeCfg.theme);
@@ -659,6 +666,9 @@
     });
     document.querySelectorAll('[data-bg-preset]').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.bgPreset === themeCfg.bgSrc));
+    });
+    document.querySelectorAll('[data-client-bg]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.clientBg === themeCfg.bgSrc));
     });
     document.querySelectorAll('[data-fit-opt]').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.fitOpt === themeCfg.fit));
@@ -1074,6 +1084,26 @@
 
   document.querySelectorAll('[data-bg-preset]').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, bgSrc: btn.dataset.bgPreset }));
+  });
+  document.querySelectorAll('[data-client-bg]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      applyTheme({ ...themeCfg, bgSrc: btn.dataset.clientBg });
+      if (!sessionAuthed || themeOwner) return;
+      themeCfg.updatedAt = Date.now();
+      try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+      try {
+        const r = await fetch('/v1/panel-config', {
+          method: 'POST',
+          headers: tokenHeaders(),
+          body: JSON.stringify({ config: themeCfg }),
+        });
+        const data = await r.json();
+        if (r.ok && data.ok) showToast('Arte salva nesta conta.', 'ok');
+        else showToast(data.error || 'Não salvou a arte.', 'err');
+      } catch {
+        showToast('Sem conexão com o servidor.', 'err');
+      }
+    });
   });
   document.querySelectorAll('[data-fit-opt]').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, fit: btn.dataset.fitOpt }));

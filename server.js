@@ -841,8 +841,14 @@ function sendQuotaBlockMessage(sendQuota) {
   return `Limite ${ciclo} de disparos atingido (${sendQuota?.used || 0}/${sendQuota?.limit || 0}) e sem crédito extra.`;
 }
 
+const CLIENT_ARTS = [
+  '/assets/dispatch-art-duo.webp',
+  '/assets/dispatch-art-par.webp',
+  '/assets/dispatch-art-oficial.webp',
+];
+
 const OFFICIAL_ART = {
-  bgSrc: '/assets/yuba-dispatch.webp',
+  bgSrc: '/assets/dispatch-art-oficial.webp',
   fit: 'contain',
   zoom: 100,
   posX: 50,
@@ -857,7 +863,8 @@ const OFFICIAL_ART = {
 
 function lockClientPanelTheme(cfg) {
   const base = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
-  return { ...base, ...OFFICIAL_ART };
+  const bg = CLIENT_ARTS.includes(base.bgSrc) ? base.bgSrc : OFFICIAL_ART.bgSrc;
+  return { ...base, ...OFFICIAL_ART, bgSrc: bg };
 }
 
 async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, channelId = '') {
@@ -1860,7 +1867,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.3.6',
+    version: '3.3.7',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),

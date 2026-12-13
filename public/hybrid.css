@@ -1154,6 +1154,7 @@ body.auth-locked .auth-overlay { display: flex; }
 }
 
 body:not(.is-theme-owner) .theme-owner-only { display: none !important; }
+body.is-theme-owner .theme-client-only { display: none !important; }
 
 .welcome-strip {
   display: flex;
