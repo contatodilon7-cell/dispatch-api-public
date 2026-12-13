@@ -104,9 +104,6 @@
     { id: 'anon-br', label: 'Anônimo BR' },
     { id: 'anon-j', label: 'Anônimo (J)' },
     { id: 'hood-anon', label: 'Capuz BR' },
-    { id: 'br-escudo', label: 'Bandeira J' },
-    { id: 'globo-ordem', label: 'Globo BR' },
-    { id: 'losango-j', label: 'Losango J' },
   ];
 
   const SYMBOL_PACKS = {
@@ -357,24 +354,15 @@
       fav.href = CLEAN_LOGIN_FAVICON;
       return;
     }
-    if (themeCfg.customLogo) {
-      fav.href = themeCfg.customLogo;
-      return;
-    }
     const rawSvg = makeLogoSvg(themeCfg.logoPreset || 'anon-br');
     const wrapped = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="8" fill="#050706"/>${rawSvg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')}</svg>`;
     fav.href = 'data:image/svg+xml,' + encodeURIComponent(wrapped);
   }
 
   function renderLogoVisuals() {
-    const html = themeCfg.customLogo
-      ? `<img src="${themeCfg.customLogo}" alt="Logo" />`
-      : makeLogoSvg(themeCfg.logoPreset || 'anon-br');
+    const html = makeLogoSvg(themeCfg.logoPreset || 'anon-br');
     $('brandMarkInner').innerHTML = html;
-    $('stageSigilLogo').innerHTML = themeCfg.customLogo
-      ? `<img src="${themeCfg.customLogo}" alt="" />`
-      : makeLogoSvg(themeCfg.logoPreset || 'anon-br');
-    $('btnClearCustomLogo').style.display = themeCfg.customLogo ? '' : 'none';
+    $('stageSigilLogo').innerHTML = html;
     updateFaviconFromLogo();
   }
 
@@ -397,6 +385,7 @@
     const merged = { ...DEFAULT_THEME, ...(cfg || {}) };
     if (REMOVED_BGS.has(merged.bgSrc)) merged.bgSrc = DEFAULT_THEME.bgSrc;
     if (!LOGO_PRESETS.some((p) => p.id === merged.logoPreset)) merged.logoPreset = DEFAULT_THEME.logoPreset;
+    merged.customLogo = '';
     if (!SYMBOL_PACKS[merged.symbolPack]) merged.symbolPack = DEFAULT_THEME.symbolPack;
     if (!['tatico', 'cyber', 'imperial', 'brutal'].includes(merged.fontPack)) merged.fontPack = DEFAULT_THEME.fontPack;
     const cw = Number(merged.consoleWidth || 0);
@@ -695,7 +684,7 @@
     $('cfgMotto').value = themeCfg.motto;
 
     document.querySelectorAll('[data-logo-preset]').forEach((b) => {
-      b.setAttribute('aria-pressed', String(!themeCfg.customLogo && b.dataset.logoPreset === themeCfg.logoPreset));
+      b.setAttribute('aria-pressed', String(b.dataset.logoPreset === themeCfg.logoPreset));
     });
     document.querySelectorAll('[data-logo-frame-opt]').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.logoFrameOpt === themeCfg.logoFrame));
@@ -1100,41 +1089,6 @@
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, flagBar: btn.dataset.flagBarOpt }));
   });
   $('rngLogoSize').addEventListener('input', (e) => applyTheme({ ...themeCfg, logoSize: Number(e.target.value) }));
-
-  $('logoFileUpload').addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (file.type === 'image/svg+xml') {
-        applyTheme({ ...themeCfg, customLogo: reader.result });
-        showToast('Logo SVG aplicada.', 'ok');
-        return;
-      }
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 256;
-        const ratio = Math.min(1, maxDim / img.naturalWidth, maxDim / img.naturalHeight);
-        const w = Math.max(1, Math.round(img.naturalWidth * ratio));
-        const h = Math.max(1, Math.round(img.naturalHeight * ratio));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/png');
-        applyTheme({ ...themeCfg, customLogo: dataUrl });
-        showToast('Logo própria aplicada.', 'ok');
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  });
-
-  $('btnClearCustomLogo').addEventListener('click', () => {
-    applyTheme({ ...themeCfg, customLogo: '' });
-    showToast('Logo voltou para o vetor selecionado.', 'ok');
-  });
 
   document.querySelectorAll('[data-bg-preset]').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, bgSrc: btn.dataset.bgPreset }));
