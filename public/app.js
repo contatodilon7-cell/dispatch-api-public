@@ -169,7 +169,23 @@
     'aco-br': { hex: '#E8ECEF', ink: '#07080A' },
   };
 
+  const OFFICIAL_ART = {
+    bgSrc: '/assets/yuba-dispatch.webp',
+    fit: 'contain',
+    zoom: 100,
+    posX: 50,
+    posY: 50,
+    bright: 100,
+    scrim: 14,
+    layout: 'split',
+    consoleWidth: 0,
+    consoleAutoHover: false,
+    stageOverlay: 'checker',
+  };
+
   let themeCfg = { ...DEFAULT_THEME };
+  let themeOwner = false;
+  let themePainted = false;
   let allLogs = [];
   let logFilter = 'all';
   let checkerFilter = 'all';
@@ -520,7 +536,11 @@
   }
 
   function applyTheme(cfg, persistLocal = true) {
-    themeCfg = sanitizeTheme(cfg);
+    const prevLayout = themeCfg.layout;
+    const prevWidth = Number(themeCfg.consoleWidth || 0);
+    const stored = sanitizeTheme(cfg);
+    const view = themeOwner ? stored : { ...stored, ...OFFICIAL_ART };
+    themeCfg = view;
     const root = document.documentElement;
     root.setAttribute('data-theme', themeCfg.theme);
     root.setAttribute('data-font', themeCfg.fontPack);
@@ -653,8 +673,14 @@
       b.setAttribute('aria-pressed', String(Number(b.dataset.radiusOpt) === Number(themeCfg.radius)));
     });
 
-    consoleHoverExpanded = false;
-    syncConsoleWidthState();
+    const layoutChanged = !themePainted
+      || themeCfg.layout !== prevLayout
+      || Number(themeCfg.consoleWidth || 0) !== prevWidth;
+    themePainted = true;
+    if (layoutChanged) {
+      consoleHoverExpanded = false;
+      syncConsoleWidthState();
+    }
 
     if (persistLocal) {
       themeCfg.updatedAt = Date.now();
@@ -3632,9 +3658,27 @@
         renderLogs();
         document.title = 'Dispatch · J & Yuba';
         updateFaviconFromLogo();
+        themeOwner = false;
+        document.body.classList.remove('is-theme-owner');
       } else {
         applyTheme(themeCfg, false);
       }
+    },
+    setThemeOwner(isOwner) {
+      const next = Boolean(isOwner);
+      const turningOn = next && !themeOwner;
+      themeOwner = next;
+      document.body.classList.toggle('is-theme-owner', next);
+      if (turningOn) {
+        try {
+          const raw = JSON.parse(localStorage.getItem(THEME_LS) || 'null');
+          if (raw) {
+            applyTheme(raw, false);
+            return;
+          }
+        } catch {}
+      }
+      applyTheme(themeCfg, false);
     },
     setWorkspaceApiKey(k) {
       if (tokenInput) tokenInput.value = k || '';

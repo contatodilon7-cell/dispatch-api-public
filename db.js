@@ -545,6 +545,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     addColIfMissing('workspaces', 'plan_expires_at', "plan_expires_at TEXT NOT NULL DEFAULT ''");
     addColIfMissing('workspaces', 'auto_pause_expired', 'auto_pause_expired INTEGER NOT NULL DEFAULT 1');
     addColIfMissing('workspaces', 'plan_name', "plan_name TEXT NOT NULL DEFAULT 'Pro'");
+    addColIfMissing('workspaces', 'plan_cycle', "plan_cycle TEXT NOT NULL DEFAULT 'monthly'");
+    addColIfMissing('workspaces', 'credit_balance', 'credit_balance INTEGER NOT NULL DEFAULT 0');
     addColIfMissing('workspaces', 'webhook_stop_on_reply', 'webhook_stop_on_reply INTEGER NOT NULL DEFAULT 1');
     addColIfMissing('workspaces', 'auto_optout_enabled', 'auto_optout_enabled INTEGER NOT NULL DEFAULT 1');
     addColIfMissing('workspaces', 'auto_optout_keywords', "auto_optout_keywords TEXT NOT NULL DEFAULT 'sair,parar,pare,stop,cancelar,remover,descadastrar,nao quero,não quero'");
@@ -1063,6 +1065,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       planExpiresAt: r.plan_expires_at || '',
       autoPauseExpired: r.auto_pause_expired === undefined ? true : Boolean(r.auto_pause_expired),
       planName: r.plan_name || 'Pro',
+      planCycle: r.plan_cycle === 'weekly' ? 'weekly' : 'monthly',
+      creditBalance: Math.max(0, Math.round(Number(r.credit_balance || 0))),
       maxChannels: Number(r.max_channels || 1),
       webhookAutoEnabled: Boolean(r.webhook_auto_enabled),
       webhookAutoPosVenda: Boolean(r.webhook_auto_pos_venda),
@@ -1166,37 +1170,93 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     }
   }
 
-  // ---- Monthly Send Quota Accounting ----
+  function addDaysYmd(ymd, days) {
+    const [y, m, d] = String(ymd || '').split('-').map(Number);
+    if (!y || !m || !d) return '';
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    dt.setUTCDate(dt.getUTCDate() + days);
+    return dt.toISOString().slice(0, 10);
+  }
+
+  function periodKeyForCycle(cycle, date = new Date()) {
+    if (cycle !== 'weekly') return currentMonthKey(date);
+    const [y, m, d] = todayKeyBr(date).split('-').map(Number);
+    const utc = new Date(Date.UTC(y, m - 1, d));
+    const day = utc.getUTCDay() || 7;
+    utc.setUTCDate(utc.getUTCDate() + 4 - day);
+    const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+    const week = Math.ceil((((utc - yearStart) / 86400000) + 1) / 7);
+    return `${utc.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+  }
+
+  function resolvePlanPreset(preset) {
+    const p = String(preset || '').trim().toLowerCase();
+    if (!p) return null;
+    const exp = (days) => addDaysYmd(todayKeyBr(), days);
+    if (p === 'teste' || p === 'test') {
+      return { planName: 'Teste', planCycle: 'weekly', monthlySendLimit: 200, maxChannels: 1, aiMonthlyQuota: 50, aiMode: 'included', planExpiresAt: exp(7) };
+    }
+    if (p === 'semanal' || p === 'weekly') {
+      return { planName: 'Semanal', planCycle: 'weekly', monthlySendLimit: 800, maxChannels: 1, aiMonthlyQuota: 400, planExpiresAt: exp(7) };
+    }
+    if (p === 'mensal' || p === 'monthly') {
+      return { planName: 'Mensal', planCycle: 'monthly', monthlySendLimit: 4000, maxChannels: 2, aiMonthlyQuota: 2000, planExpiresAt: exp(30) };
+    }
+    return null;
+  }
+
+  // ---- Send quota: period allowance first, then credits that do not reset ----
   function getSendQuotaState(workspaceId) {
     const ws = getWorkspaceById(workspaceId);
-    const month = currentMonthKey();
-    if (!ws) return { limit: 0, used: 0, remaining: 0, unlimited: true, exceeded: false, month };
-    let used = ws.sendUsedCount;
-    if (ws.sendUsedMonth !== month) {
-      used = 0;
-      db.prepare('UPDATE workspaces SET send_used_month = ?, send_used_count = 0 WHERE id = ?').run(month, workspaceId);
+    const cycle = ws?.planCycle === 'weekly' ? 'weekly' : 'monthly';
+    const period = periodKeyForCycle(cycle);
+    if (!ws) {
+      return { limit: 0, used: 0, remaining: 0, credits: 0, totalRemaining: 0, unlimited: true, exceeded: false, month: period, period, cycle, planName: '' };
     }
+    let used = ws.sendUsedCount;
+    if (ws.sendUsedMonth !== period) {
+      used = 0;
+      db.prepare('UPDATE workspaces SET send_used_month = ?, send_used_count = 0 WHERE id = ?').run(period, workspaceId);
+    }
+    const credits = Math.max(0, Number(ws.creditBalance || 0));
     const unlimited = ws.id === ADMIN_WORKSPACE_ID || ws.monthlySendLimit <= 0;
-    const remaining = unlimited ? 9999999 : Math.max(0, ws.monthlySendLimit - used);
+    const planRemaining = unlimited ? 9999999 : Math.max(0, ws.monthlySendLimit - used);
+    const totalRemaining = unlimited ? 9999999 : planRemaining + credits;
     return {
       limit: ws.monthlySendLimit,
       used,
-      remaining,
+      remaining: planRemaining,
+      credits,
+      planRemaining,
+      totalRemaining,
       unlimited,
-      exceeded: !unlimited && remaining <= 0,
-      month,
+      exceeded: !unlimited && planRemaining <= 0 && credits <= 0,
+      month: period,
+      period,
+      cycle,
+      planName: ws.planName || '',
     };
   }
 
   function incrementSendUsage(workspaceId, delta = 1) {
-    const month = currentMonthKey();
+    const n = Math.max(0, Math.round(Number(delta) || 0));
+    if (!n) return;
     const ws = getWorkspaceById(workspaceId);
     if (!ws) return;
-    if (ws.sendUsedMonth !== month) {
-      db.prepare('UPDATE workspaces SET send_used_month = ?, send_used_count = ? WHERE id = ?').run(month, delta, workspaceId);
-    } else {
-      db.prepare('UPDATE workspaces SET send_used_count = send_used_count + ? WHERE id = ?').run(delta, workspaceId);
+    const cycle = ws.planCycle === 'weekly' ? 'weekly' : 'monthly';
+    const period = periodKeyForCycle(cycle);
+    let used = ws.sendUsedMonth === period ? ws.sendUsedCount : 0;
+    let credits = Math.max(0, Number(ws.creditBalance || 0));
+    const unlimited = ws.id === ADMIN_WORKSPACE_ID || ws.monthlySendLimit <= 0;
+    if (unlimited) {
+      db.prepare('UPDATE workspaces SET send_used_month = ?, send_used_count = ? WHERE id = ?').run(period, used + n, workspaceId);
+      return;
     }
+    const room = Math.max(0, ws.monthlySendLimit - used);
+    const fromPlan = Math.min(n, room);
+    const fromCredit = Math.min(Math.max(0, n - fromPlan), credits);
+    db.prepare('UPDATE workspaces SET send_used_month = ?, send_used_count = ?, credit_balance = ? WHERE id = ?')
+      .run(period, used + fromPlan, credits - fromCredit, workspaceId);
   }
 
   // ---- User 2FA (TOTP) Helpers ----
@@ -1234,12 +1294,15 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     email,
     userName,
     password,
-    aiMode = 'included',
-    aiMonthlyQuota = 2000,
-    monthlySendLimit = 0,
-    planExpiresAt = '',
-    planName = 'Pro',
-    maxChannels = 1,
+    aiMode,
+    aiMonthlyQuota,
+    monthlySendLimit,
+    planExpiresAt,
+    planName,
+    planCycle,
+    planPreset = '',
+    creditBalance = 0,
+    maxChannels,
     phonePrefix = '55',
   }) {
     const cleanEmail = String(email || '').trim().toLowerCase();
@@ -1262,20 +1325,39 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       slug = `${baseSlug}-${++suffix}`;
     }
 
-    const validAiMode = ['included', 'byok', 'disabled'].includes(aiMode) ? aiMode : 'included';
-    const quota = Math.max(0, Math.round(Number(aiMonthlyQuota) || 0));
-    const sendLim = Math.max(0, Math.round(Number(monthlySendLimit) || 0));
-    const maxCh = Math.min(10, Math.max(1, Math.round(Number(maxChannels) || 1)));
-    const expClean = /^\d{4}-\d{2}-\d{2}$/.test(String(planExpiresAt || '').trim()) ? String(planExpiresAt).trim() : '';
-    const planClean = String(planName || 'Pro').trim().slice(0, 32) || 'Pro';
+    const preset = resolvePlanPreset(planPreset);
+    const validAiMode = ['included', 'byok', 'disabled'].includes(aiMode)
+      ? aiMode
+      : (preset?.aiMode || 'included');
+    const quota = aiMonthlyQuota !== undefined && aiMonthlyQuota !== null && String(aiMonthlyQuota) !== ''
+      ? Math.max(0, Math.round(Number(aiMonthlyQuota) || 0))
+      : (preset ? preset.aiMonthlyQuota : 2000);
+    const sendLim = monthlySendLimit !== undefined && monthlySendLimit !== null && String(monthlySendLimit) !== ''
+      ? Math.max(0, Math.round(Number(monthlySendLimit) || 0))
+      : (preset ? preset.monthlySendLimit : 0);
+    const maxCh = maxChannels !== undefined && maxChannels !== null && String(maxChannels) !== ''
+      ? Math.min(10, Math.max(1, Math.round(Number(maxChannels) || 1)))
+      : (preset ? preset.maxChannels : 1);
+    const expRaw = String(planExpiresAt || '').trim();
+    const expClean = /^\d{4}-\d{2}-\d{2}$/.test(expRaw) ? expRaw : (preset?.planExpiresAt || '');
+    const cycleAsked = String(planCycle || '').trim().toLowerCase();
+    const cycleClean = cycleAsked === 'weekly' || cycleAsked === 'semanal'
+      ? 'weekly'
+      : cycleAsked === 'monthly' || cycleAsked === 'mensal'
+        ? 'monthly'
+        : (preset?.planCycle || 'monthly');
+    const planClean = String(planName || preset?.planName || 'Pro').trim().slice(0, 32) || 'Pro';
+    const credits = Math.max(0, Math.round(Number(creditBalance) || 0));
+    const period = periodKeyForCycle(cycleClean);
 
     db.prepare(`
       INSERT INTO workspaces (
         id, name, slug, status, api_key, webhook_token,
         ai_mode, ai_monthly_quota, ai_used_month, ai_used_count,
         monthly_send_limit, send_used_month, send_used_count, plan_expires_at, plan_name,
+        plan_cycle, credit_balance,
         max_channels, phone_prefix, created_at
-      ) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       wsId,
       cleanWsName,
@@ -1286,9 +1368,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       quota,
       currentMonthKey(),
       sendLim,
-      currentMonthKey(),
+      period,
       expClean,
       planClean,
+      cycleClean,
+      credits,
       maxCh,
       String(phonePrefix || '55').replace(/\D/g, '') || '55',
       now
@@ -1342,6 +1426,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   function updateWorkspaceAdmin(workspaceId, patch = {}) {
     const ws = getWorkspaceById(workspaceId);
     if (!ws) throw new Error('Conta não encontrada.');
+    const preset = resolvePlanPreset(patch.planPreset);
     const name = patch.name !== undefined ? String(patch.name).trim() || ws.name : ws.name;
     const status =
       workspaceId === ADMIN_WORKSPACE_ID
@@ -1353,19 +1438,32 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const aiMonthlyQuota =
       patch.aiMonthlyQuota !== undefined
         ? Math.max(0, Math.round(Number(patch.aiMonthlyQuota) || 0))
-        : ws.aiMonthlyQuota;
+        : (preset?.aiMonthlyQuota ?? ws.aiMonthlyQuota);
     const monthlySendLimit =
       patch.monthlySendLimit !== undefined
         ? Math.max(0, Math.round(Number(patch.monthlySendLimit) || 0))
-        : ws.monthlySendLimit;
+        : (preset ? preset.monthlySendLimit : ws.monthlySendLimit);
     const planExpiresAt =
       patch.planExpiresAt !== undefined
         ? (/^\d{4}-\d{2}-\d{2}$/.test(String(patch.planExpiresAt || '').trim()) ? String(patch.planExpiresAt).trim() : '')
-        : ws.planExpiresAt;
+        : (preset?.planExpiresAt || ws.planExpiresAt);
     const planName =
       patch.planName !== undefined
-        ? String(patch.planName || 'Pro').trim().slice(0, 32) || 'Pro'
-        : ws.planName;
+        ? String(patch.planName || preset?.planName || 'Pro').trim().slice(0, 32) || 'Pro'
+        : (preset?.planName || ws.planName);
+    const cycleAsked = patch.planCycle !== undefined ? String(patch.planCycle || '').trim().toLowerCase() : '';
+    const planCycle = cycleAsked === 'weekly' || cycleAsked === 'semanal'
+      ? 'weekly'
+      : cycleAsked === 'monthly' || cycleAsked === 'mensal'
+        ? 'monthly'
+        : (preset?.planCycle || ws.planCycle || 'monthly');
+    let creditBalance = Math.max(0, Math.round(Number(ws.creditBalance || 0)));
+    if (patch.creditBalance !== undefined && patch.creditBalance !== null && String(patch.creditBalance) !== '') {
+      creditBalance = Math.max(0, Math.round(Number(patch.creditBalance) || 0));
+    }
+    if (patch.addCredits !== undefined && patch.addCredits !== null && String(patch.addCredits) !== '') {
+      creditBalance = Math.max(0, creditBalance + Math.round(Number(patch.addCredits) || 0));
+    }
     const autoPauseExpired =
       patch.autoPauseExpired !== undefined
         ? (patch.autoPauseExpired ? 1 : 0)
@@ -1373,14 +1471,19 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const maxChannels =
       patch.maxChannels !== undefined
         ? Math.min(10, Math.max(1, Math.round(Number(patch.maxChannels) || 1)))
-        : ws.maxChannels;
+        : (preset?.maxChannels || ws.maxChannels);
 
     db.prepare(`
       UPDATE workspaces
       SET name = ?, status = ?, ai_mode = ?, ai_monthly_quota = ?, max_channels = ?,
-          monthly_send_limit = ?, plan_expires_at = ?, plan_name = ?, auto_pause_expired = ?
+          monthly_send_limit = ?, plan_expires_at = ?, plan_name = ?, plan_cycle = ?,
+          credit_balance = ?, auto_pause_expired = ?
       WHERE id = ?
-    `).run(name, status, aiMode, aiMonthlyQuota, maxChannels, monthlySendLimit, planExpiresAt, planName, autoPauseExpired, workspaceId);
+    `).run(
+      name, status, aiMode, aiMonthlyQuota, maxChannels,
+      monthlySendLimit, planExpiresAt, planName, planCycle,
+      creditBalance, autoPauseExpired, workspaceId
+    );
 
     if (status === 'paused') {
       db.prepare('DELETE FROM sessions WHERE workspace_id = ?').run(workspaceId);

@@ -86,7 +86,91 @@
     if ($('view-seguranca')) $('view-seguranca').classList.add('is-admin-hidden');
     $('accountModal')?.classList.remove('open');
     $('claimLoginModal')?.classList.remove('open');
+    $('planModal')?.classList.remove('open');
+    if ($('welcomeStrip')) $('welcomeStrip').style.display = 'none';
     syncWebKeyLoginPolicy(authState.allowWebKeyLogin);
+  }
+
+  function ymdPlusDays(days) {
+    const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const [y, m, d] = fmt.split('-').map(Number);
+    const u = new Date(Date.UTC(y, m - 1, d));
+    u.setUTCDate(u.getUTCDate() + days);
+    return u.toISOString().slice(0, 10);
+  }
+
+  const PLAN_PRESETS = {
+    teste: { planName: 'Teste', planCycle: 'weekly', days: 7, monthlySendLimit: 200, maxChannels: 1, aiMonthlyQuota: 50 },
+    semanal: { planName: 'Semanal', planCycle: 'weekly', days: 7, monthlySendLimit: 800, maxChannels: 1, aiMonthlyQuota: 400 },
+    mensal: { planName: 'Mensal', planCycle: 'monthly', days: 30, monthlySendLimit: 4000, maxChannels: 2, aiMonthlyQuota: 2000 },
+  };
+
+  function quotaLine(sq, ws) {
+    const plano = sq?.planName || ws?.planName || 'Plano';
+    const ciclo = (sq?.cycle || ws?.planCycle) === 'weekly' ? 'semanal' : 'mensal';
+    const cred = Number(sq?.credits ?? ws?.creditBalance ?? 0);
+    if (!sq || sq.unlimited) return `${plano} · envios sem limite`;
+    return `${plano} · ${ciclo} ${sq.used || 0}/${sq.limit || 0} · crédito ${cred}`;
+  }
+
+  function syncWelcomeStrip(meData) {
+    const strip = $('welcomeStrip');
+    if (!strip) return;
+    const isClient = meData?.user?.role !== 'admin' || meData?.impersonating?.active;
+    let hidden = false;
+    try { hidden = localStorage.getItem('dispatch_welcome_v1') === '1'; } catch {}
+    if (!isClient || hidden) {
+      strip.style.display = 'none';
+      return;
+    }
+    if ($('welcomePlanLine')) $('welcomePlanLine').textContent = quotaLine(meData.sendQuota, meData.workspace);
+    strip.style.display = 'flex';
+  }
+
+  function applyPresetFields(level, prefix) {
+    const preset = PLAN_PRESETS[level];
+    if (!preset) return;
+    const limit = $(prefix + 'Limit') || $(prefix === 'new' ? 'newCliSendLimit' : 'editPlanLimit');
+    const chips = $(prefix === 'new' ? 'newCliMaxChips' : 'editPlanChips');
+    const cycle = $(prefix === 'new' ? 'newCliPlanCycle' : 'editPlanCycle');
+    const exp = $(prefix === 'new' ? 'newCliPlanExpires' : 'editPlanExpires');
+    const ai = prefix === 'new' ? $('newCliAiQuota') : null;
+    if (limit) limit.value = String(preset.monthlySendLimit);
+    if (chips) chips.value = String(preset.maxChannels);
+    if (cycle) cycle.value = preset.planCycle;
+    if (exp) exp.value = ymdPlusDays(preset.days);
+    if (ai) ai.value = String(preset.aiMonthlyQuota);
+  }
+
+  function applyNewClientPreset(level) {
+    if ($('newCliPlan')) $('newCliPlan').value = PLAN_PRESETS[level] ? level : 'manual';
+    if (!PLAN_PRESETS[level]) return;
+    applyPresetFields(level, 'new');
+  }
+
+  let planEditId = '';
+  let planEditName = '';
+
+  function openPlanModal(btn) {
+    planEditId = btn.dataset.wsEdit || '';
+    planEditName = btn.dataset.wsPlan || 'Manual';
+    if ($('planModalAccount')) $('planModalAccount').textContent = btn.dataset.wsName || 'Conta';
+    if ($('editPlanLimit')) $('editPlanLimit').value = btn.dataset.wsLimit || '0';
+    if ($('editPlanChips')) $('editPlanChips').value = btn.dataset.wsChips || '1';
+    if ($('editPlanExpires')) $('editPlanExpires').value = btn.dataset.wsExp || '';
+    if ($('editPlanCycle')) $('editPlanCycle').value = btn.dataset.wsCycle === 'weekly' ? 'weekly' : 'monthly';
+    if ($('editPlanCredit')) $('editPlanCredit').value = '0';
+    if ($('editPlanCreditNow')) $('editPlanCreditNow').textContent = String(btn.dataset.wsCredits || '0');
+    const name = String(btn.dataset.wsPlan || '').toLowerCase();
+    const level = name.includes('teste') ? 'teste' : name.includes('seman') ? 'semanal' : name.includes('mensal') ? 'mensal' : 'manual';
+    if ($('editPlanLevel')) $('editPlanLevel').value = level;
+    setSt($('planModalStatus'), '', '');
+    $('planModal')?.classList.add('open');
+  }
+
+  function closePlanModal() {
+    planEditId = '';
+    $('planModal')?.classList.remove('open');
   }
 
   function syncImpersonationBanner(impersonating) {
@@ -113,6 +197,7 @@
       allowWebKeyLogin: meData.allowWebKeyLogin !== false,
     };
     const isAdmin = meData.user?.role === 'admin';
+    core()?.setThemeOwner(isAdmin && !meData.impersonating?.active);
     core()?.setAuthed(true);
     core()?.setWorkspaceApiKey(meData.workspace?.apiKey || '');
 
@@ -120,6 +205,7 @@
     if ($('login2faWrap')) $('login2faWrap').style.display = 'none';
     if ($('loginTotpCode')) $('loginTotpCode').value = '';
     syncImpersonationBanner(meData.impersonating);
+    syncWelcomeStrip(meData);
 
     if ($('btnAccountMenu')) {
       $('btnAccountMenu').style.display = '';
@@ -307,6 +393,7 @@
     const ws = authState.workspace || {};
     const u = authState.user || {};
     const q = authState.aiQuota || {};
+    if ($('accPlanLine')) $('accPlanLine').textContent = quotaLine(authState.sendQuota, ws);
     if ($('accWsName')) $('accWsName').textContent = ws.name || '—';
     if ($('accEmail')) $('accEmail').textContent = u.email || '—';
     if ($('accChannels')) $('accChannels').textContent = `${channelsCache.length || 1} / ${ws.maxChannels || 1} chip(s)`;
@@ -887,9 +974,17 @@
     if ($('ovKpiOptouts')) $('ovKpiOptouts').textContent = `${data.optoutsCount || 0} auto opt-out`;
     if ($('ovKpiQuota')) {
       const sq = data.sendQuota || {};
-      $('ovKpiQuota').textContent = sq.unlimited ? '∞' : `${sq.used || 0}/${sq.limit || 0}`;
+      const ciclo = sq.cycle === 'weekly' ? 'na semana' : 'no mês';
+      if ($('ovKpiQuotaLabel')) $('ovKpiQuotaLabel').textContent = sq.unlimited ? 'Plano' : `Restam ${ciclo}`;
+      $('ovKpiQuota').textContent = sq.unlimited ? '∞' : String(sq.totalRemaining ?? sq.remaining ?? 0);
+      if ($('ovKpiToday')) {
+        $('ovKpiToday').textContent = sq.unlimited
+          ? `${data.todayOk || 0} OK hoje`
+          : `${sq.used || 0}/${sq.limit || 0} · crédito ${sq.credits || 0}`;
+      }
+    } else if ($('ovKpiToday')) {
+      $('ovKpiToday').textContent = `${data.todayOk || 0} OK hoje`;
     }
-    if ($('ovKpiToday')) $('ovKpiToday').textContent = `${data.todayOk || 0} OK hoje`;
     if ($('ovChartLegend')) $('ovChartLegend').textContent = overviewDays === 1 ? 'hoje' : `últimos ${overviewDays} dias`;
 
     const chart = $('ovDailyChart');
@@ -1384,8 +1479,12 @@
       const aiTxt = w.aiMode === 'included'
         ? (w.aiMonthlyQuota === 0 ? 'IA inclusa ∞' : `IA ${w.aiUsedCount}/${w.aiMonthlyQuota}`)
         : w.aiMode === 'byok' ? 'BYOK' : 'Sem IA';
-      const sendTxt = w.monthlySendLimit > 0 ? `Mês ${w.sendUsedCount || 0}/${w.monthlySendLimit}` : 'Envios ∞';
+      const ciclo = w.planCycle === 'weekly' ? 'Semana' : 'Mês';
+      const sendTxt = w.monthlySendLimit > 0 ? `${ciclo} ${w.sendUsedCount || 0}/${w.monthlySendLimit}` : 'Envios ∞';
+      const cred = Number(w.creditBalance || 0);
       const expTag = w.planExpiresAt ? `<span class="mini-tag warn">Vence ${esc(w.planExpiresAt)}</span>` : '';
+      const planTag = `<span class="mini-tag">${esc(w.planName || 'Plano')}</span>`;
+      const credTag = `<span class="mini-tag">crédito ${cred}</span>`;
       return `
         <div class="item-row${paused ? ' is-paused' : ''}">
           <div class="item-row-main">
@@ -1393,8 +1492,10 @@
               <span>${esc(w.name)}</span>
               ${isAdminWs ? '<span class="mini-tag ok">ADMIN</span>' : paused ? '<span class="mini-tag warn">PAUSADA</span>' : '<span class="mini-tag ok">ATIVA</span>'}
               <span class="mini-tag">${w.waReadyCount}/${w.maxChannels} chip(s)</span>
+              ${planTag}
               <span class="mini-tag">${esc(aiTxt)}</span>
               <span class="mini-tag">${esc(sendTxt)}</span>
+              ${credTag}
               ${expTag}
             </div>
             <div class="item-row-meta">
@@ -1404,7 +1505,7 @@
           ${isAdminWs ? '' : `
           <div class="item-row-actions">
             <button class="btn btn-primary btn-sm" type="button" data-ws-impersonate="${esc(w.id)}" data-ws-name="${esc(w.name)}">Ver como</button>
-            <button class="btn btn-secondary btn-sm" type="button" data-ws-edit="${esc(w.id)}" data-ws-limit="${w.monthlySendLimit || 0}" data-ws-exp="${esc(w.planExpiresAt || '')}" data-ws-chips="${w.maxChannels || 1}">Plano</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-ws-edit="${esc(w.id)}" data-ws-name="${esc(w.name)}" data-ws-limit="${w.monthlySendLimit || 0}" data-ws-exp="${esc(w.planExpiresAt || '')}" data-ws-chips="${w.maxChannels || 1}" data-ws-cycle="${esc(w.planCycle || 'monthly')}" data-ws-credits="${cred}" data-ws-plan="${esc(w.planName || '')}">Plano</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-toggle="${esc(w.id)}" data-ws-next="${paused ? 'active' : 'paused'}">${paused ? 'Ativar' : 'Pausar'}</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-reset="${esc(w.id)}" data-ws-email="${esc(w.ownerEmail)}">Reset senha</button>
             <button class="btn btn-danger btn-sm" type="button" data-ws-del="${esc(w.id)}" data-ws-name="${esc(w.name)}">Excluir</button>
@@ -1413,6 +1514,43 @@
       `;
     }).join('');
   }
+
+  $('btnHideWelcome')?.addEventListener('click', () => {
+    try { localStorage.setItem('dispatch_welcome_v1', '1'); } catch {}
+    if ($('welcomeStrip')) $('welcomeStrip').style.display = 'none';
+  });
+
+  $('newCliPlan')?.addEventListener('change', () => applyNewClientPreset($('newCliPlan').value));
+  applyNewClientPreset($('newCliPlan')?.value || 'teste');
+
+  $('editPlanLevel')?.addEventListener('change', () => applyPresetFields($('editPlanLevel').value, 'edit'));
+  $('btnClosePlanModal')?.addEventListener('click', closePlanModal);
+  $('btnCancelPlan')?.addEventListener('click', closePlanModal);
+  $('btnSavePlan')?.addEventListener('click', async () => {
+    if (!planEditId) return;
+    const level = $('editPlanLevel')?.value || 'manual';
+    const preset = PLAN_PRESETS[level];
+    const addCredits = Math.round(Number($('editPlanCredit')?.value || 0));
+    setSt($('planModalStatus'), 'Salvando...', 'warn');
+    const { res, data } = await apiFetch(`/v1/admin/workspaces/${encodeURIComponent(planEditId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        planName: preset?.planName || planEditName || 'Manual',
+        planCycle: $('editPlanCycle')?.value === 'monthly' ? 'monthly' : 'weekly',
+        monthlySendLimit: Number($('editPlanLimit')?.value || 0),
+        maxChannels: Number($('editPlanChips')?.value || 1),
+        planExpiresAt: ($('editPlanExpires')?.value || '').trim(),
+        addCredits,
+      }),
+    });
+    if (res.ok && data.ok) {
+      toast('Plano da conta atualizado.', 'ok');
+      closePlanModal();
+      await loadAdminWorkspaces();
+    } else {
+      setSt($('planModalStatus'), data.error || 'Erro ao atualizar plano.', 'err');
+    }
+  });
 
   $('btnCreateClient')?.addEventListener('click', async () => {
     const workspaceName = ($('newCliWsName')?.value || '').trim();
@@ -1423,17 +1561,25 @@
     const maxChannels = Number($('newCliMaxChips')?.value || 1);
     const monthlySendLimit = Number($('newCliSendLimit')?.value || 0);
     const planExpiresAt = ($('newCliPlanExpires')?.value || '').trim();
+    const planLevel = $('newCliPlan')?.value || 'teste';
+    const preset = PLAN_PRESETS[planLevel];
+    const planName = preset?.planName || 'Manual';
+    const planCycle = $('newCliPlanCycle')?.value === 'monthly' ? 'monthly' : 'weekly';
+    const creditBalance = Math.max(0, Number($('newCliCredit')?.value || 0));
     setSt($('createClientStatus'), 'Criando conta...', 'warn');
     const { res, data } = await apiFetch('/v1/admin/workspaces', {
       method: 'POST',
-      body: JSON.stringify({ workspaceName, email, password, aiMode, aiMonthlyQuota, maxChannels, monthlySendLimit, planExpiresAt }),
+      body: JSON.stringify({
+        workspaceName, email, password, aiMode, aiMonthlyQuota, maxChannels,
+        monthlySendLimit, planExpiresAt, planName, planCycle, creditBalance,
+      }),
     });
     if (res.ok && data.ok) {
       $('newCliWsName').value = '';
       $('newCliEmail').value = '';
       $('newCliPass').value = '';
-      if ($('newCliSendLimit')) $('newCliSendLimit').value = '0';
-      if ($('newCliPlanExpires')) $('newCliPlanExpires').value = '';
+      if ($('newCliCredit')) $('newCliCredit').value = '0';
+      applyNewClientPreset('teste');
       setSt($('createClientStatus'), `Conta "${workspaceName}" criada! Login: ${email}`, 'ok');
       toast('Conta de cliente criada.', 'ok');
       await loadAdminWorkspaces();
@@ -1463,26 +1609,7 @@
     }
     const edt = e.target.closest('[data-ws-edit]');
     if (edt) {
-      const newLim = prompt('Limite mensal de disparos (0 = ilimitado):', edt.dataset.wsLimit || '0');
-      if (newLim === null) return;
-      const newExp = prompt('Vencimento do plano (YYYY-MM-DD ou vazio para sem vencimento):', edt.dataset.wsExp || '');
-      if (newExp === null) return;
-      const newCh = prompt('Máximo de chips WhatsApp (1 a 10):', edt.dataset.wsChips || '1');
-      if (newCh === null) return;
-      const { res, data } = await apiFetch(`/v1/admin/workspaces/${encodeURIComponent(edt.dataset.wsEdit)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          monthlySendLimit: Number(newLim) || 0,
-          planExpiresAt: newExp.trim(),
-          maxChannels: Number(newCh) || 1,
-        }),
-      });
-      if (res.ok && data.ok) {
-        toast('Plano da conta atualizado.', 'ok');
-        await loadAdminWorkspaces();
-      } else {
-        toast(data.error || 'Erro ao atualizar plano.', 'err');
-      }
+      openPlanModal(edt);
       return;
     }
     const tog = e.target.closest('[data-ws-toggle]');

@@ -157,13 +157,14 @@ html[data-layout="wide"] .global-bg { opacity: 1; }
 .global-bg-img {
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   display: block;
   object-fit: var(--art-fit);
   object-position: var(--art-x) var(--art-y);
   transform: scale(var(--art-zoom));
   filter: brightness(var(--art-bright));
-  transform-origin: var(--art-x) var(--art-y);
-  will-change: transform;
+  transform-origin: center center;
 }
 .global-bg-img[data-empty="1"] { opacity: 0; }
 .global-bg-scrim {
@@ -638,6 +639,7 @@ html[data-layout="wide"] .wide-telemetry { display: grid; }
 .stage-visual-area {
   position: relative;
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   width: 100%;
   display: flex;
@@ -647,6 +649,7 @@ html[data-layout="wide"] .wide-telemetry { display: grid; }
 .stage-canvas {
   position: relative;
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   width: 100%;
   overflow: hidden;
@@ -665,11 +668,16 @@ html[data-fit="cover"][data-stage-overlay="checker"] .stage-canvas { padding: 0;
 .stage-img {
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  flex: 1 1 auto;
   display: block;
   object-fit: var(--art-fit);
   object-position: var(--art-x) var(--art-y);
   transform: scale(var(--art-zoom));
-  transform-origin: var(--art-x) var(--art-y);
+  transform-origin: center center;
   filter: brightness(var(--art-bright));
   user-select: none;
   -webkit-user-drag: none;
@@ -682,9 +690,11 @@ html[data-fit="contain"] .stage-canvas::after {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background:
-    linear-gradient(90deg, var(--bg) 0%, transparent 4%, transparent 96%, var(--bg) 100%),
-    linear-gradient(180deg, var(--bg) 0%, transparent 4%, transparent 95%, var(--bg) 100%);
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.28) 0%, transparent 7%, transparent 93%, rgba(0, 0, 0, 0.28) 100%);
+}
+.shell.is-stage-compact .stage-canvas,
+.shell.is-stage-tight .stage-canvas {
+  padding-left: 16px;
 }
 .stage-scrim {
   position: absolute;

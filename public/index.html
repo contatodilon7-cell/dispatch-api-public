@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=12" />
-  <link rel="stylesheet" href="/hybrid.css?v=18" />
+  <link rel="stylesheet" href="/styles.css?v=13" />
+  <link rel="stylesheet" href="/hybrid.css?v=19" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -46,7 +46,7 @@
         <span id="userChipName" class="user-chip-name">Conta</span>
       </button>
 
-      <button id="btnPeekArt" class="icon-btn" type="button" aria-pressed="false" title="Ver arte limpa sem o console">
+      <button id="btnPeekArt" class="icon-btn theme-owner-only" type="button" aria-pressed="false" title="Ver arte limpa sem o console">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
           <circle cx="12" cy="12" r="3"/>
@@ -88,58 +88,16 @@
           </div>
         </div>
 
-        <div class="auth-hero-copy">
-          <h1 class="auth-headline">Operação de WhatsApp e recuperação em um só lugar.</h1>
-          <p class="auth-lead">Gerencie filas personalizadas, webhooks de checkout e múltiplos canais com controle de ritmo, histórico completo e workspaces isolados.</p>
+        <div class="auth-welcome">
+          <span class="auth-eyebrow"><i aria-hidden="true"></i>BEM-VINDO</span>
+          <h1 class="auth-headline">Seu teste começa aqui.</h1>
+          <p class="auth-lead">O painel abre vazio. Você escolhe o número e a lista.</p>
+          <ol class="auth-steps">
+            <li><strong>Canal</strong><span>Escaneie o QR com o WhatsApp da operação.</span></li>
+            <li><strong>Fila</strong><span>Cole a lista. Cada linha precisa de um número com DDI.</span></li>
+            <li><strong>Prévia</strong><span>Confira o texto e toque em Iniciar fila.</span></li>
+          </ol>
         </div>
-
-        <div class="auth-pipeline" aria-hidden="true">
-          <div class="auth-pipe-head">
-            <span class="auth-pipe-dot"></span>
-            <span>FLUXO OPERACIONAL</span>
-            <span class="auth-pipe-right">DISPATCH ENGINE</span>
-          </div>
-          <div class="auth-pipe-nodes">
-            <div class="auth-pipe-node">
-              <span class="auth-pipe-idx">01</span>
-              <strong>Origem</strong>
-              <small>Webhooks · Bases</small>
-            </div>
-            <div class="auth-pipe-link"><i class="auth-pipe-pulse"></i></div>
-            <div class="auth-pipe-node is-core">
-              <span class="auth-pipe-idx">02</span>
-              <strong>Dispatch</strong>
-              <small>Ocasiões · IA</small>
-            </div>
-            <div class="auth-pipe-link"><i class="auth-pipe-pulse delay"></i></div>
-            <div class="auth-pipe-node">
-              <span class="auth-pipe-idx">03</span>
-              <strong>Entrega</strong>
-              <small>Multi-WhatsApp</small>
-            </div>
-          </div>
-        </div>
-
-        <ul class="auth-pillars">
-          <li>
-            <span class="auth-pillar-ico" aria-hidden="true">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5l3.8 3.8L16 6"/></svg>
-            </span>
-            <div><strong>Recuperação inteligente</strong> — cancela automaticamente quando o pagamento é aprovado.</div>
-          </li>
-          <li>
-            <span class="auth-pillar-ico" aria-hidden="true">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3l2 4.5L17 9l-5 1.5L10 15l-2-4.5L3 9l5-1.5L10 3z"/></svg>
-            </span>
-            <div><strong>IA inclusa ou API própria</strong> — mensagens únicas por cliente preservando links e valores.</div>
-          </li>
-          <li>
-            <span class="auth-pillar-ico" aria-hidden="true">
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="9" width="12" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>
-            </span>
-            <div><strong>Ambiente blindado</strong> — contas isoladas, proteção ativa contra invasões e sessão criptografada.</div>
-          </li>
-        </ul>
 
         <div class="auth-showcase-foot">
           <span>Desenvolvido por <strong>J &amp; Yuba</strong></span>
@@ -165,7 +123,7 @@
           <div class="auth-card-top">
             <span class="auth-eyebrow"><i aria-hidden="true"></i>DISPATCH · ACESSO</span>
             <h2>Entrar na sua conta</h2>
-            <p>Informe seu acesso para operar campanhas, bases e automações.</p>
+            <p>E-mail e senha. A chave fica na outra aba.</p>
           </div>
 
           <div id="loginModeTabs" class="auth-mode-tabs" role="tablist" aria-label="Método de autenticação">
@@ -291,6 +249,10 @@
         <div class="account-meta-item">
           <span>E-mail</span>
           <strong id="accEmail">—</strong>
+        </div>
+        <div class="account-meta-item">
+          <span>Plano</span>
+          <strong id="accPlanLine">—</strong>
         </div>
         <div class="account-meta-item">
           <span>Plano de IA</span>
@@ -581,6 +543,18 @@
       </nav>
 
       <div class="console-body">
+        <div id="welcomeStrip" class="welcome-strip" style="display:none" role="status">
+          <div>
+            <strong>Bem-vindo. Três passos para o teste.</strong>
+            <span id="welcomePlanLine"></span>
+            <ol>
+              <li>Canal — escaneie o QR com o WhatsApp da operação.</li>
+              <li>Fila — cole a lista. Cada linha precisa de um número com DDI.</li>
+              <li>Prévia — confira o texto e toque em Iniciar fila.</li>
+            </ol>
+          </div>
+          <button id="btnHideWelcome" class="btn btn-secondary btn-sm" type="button">Entendi</button>
+        </div>
         <!-- VIEW: VISÃO GERAL / PLANEJAMENTO & ROI -->
         <div id="view-visao" class="view" role="tabpanel" aria-labelledby="tab-visao">
           <div class="section-head">
@@ -614,9 +588,9 @@
               <small id="ovKpiOptouts" class="kpi-sub">0 auto opt-out</small>
             </div>
             <div class="sec-kpi">
-              <span>Cota Mensal</span>
+              <span id="ovKpiQuotaLabel">Plano</span>
               <strong id="ovKpiQuota">∞</strong>
-              <small id="ovKpiToday" class="kpi-sub">0 hoje</small>
+              <small id="ovKpiToday" class="kpi-sub">crédito 0</small>
             </div>
           </div>
 
@@ -2418,7 +2392,29 @@
               </div>
               <div class="field" style="margin-bottom:8px">
                 <label for="newCliAiQuota">Cota IA / mês</label>
-                <input id="newCliAiQuota" class="mono" type="number" min="0" value="2000" />
+                <input id="newCliAiQuota" class="mono" type="number" min="0" value="50" />
+              </div>
+            </div>
+            <div class="grid-3">
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliPlan">Nível</label>
+                <select id="newCliPlan">
+                  <option value="teste" selected>Teste · 7 dias · 200</option>
+                  <option value="semanal">Semanal · 7 dias · 800</option>
+                  <option value="mensal">Mensal · 30 dias · 4000</option>
+                  <option value="manual">Manual</option>
+                </select>
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliPlanCycle">Ciclo</label>
+                <select id="newCliPlanCycle">
+                  <option value="weekly" selected>Semanal</option>
+                  <option value="monthly">Mensal</option>
+                </select>
+              </div>
+              <div class="field" style="margin-bottom:8px">
+                <label for="newCliCredit">Crédito extra</label>
+                <input id="newCliCredit" class="mono" type="number" min="0" value="0" />
               </div>
             </div>
             <div class="grid-3">
@@ -2427,11 +2423,11 @@
                 <input id="newCliMaxChips" class="mono" type="number" min="1" max="10" value="1" />
               </div>
               <div class="field" style="margin-bottom:8px">
-                <label for="newCliSendLimit">Limite envios/mês (0=∞)</label>
-                <input id="newCliSendLimit" class="mono" type="number" min="0" value="0" />
+                <label for="newCliSendLimit">Envios no ciclo (0=∞)</label>
+                <input id="newCliSendLimit" class="mono" type="number" min="0" value="200" />
               </div>
               <div class="field" style="margin-bottom:8px">
-                <label for="newCliPlanExpires">Vencimento (opcional)</label>
+                <label for="newCliPlanExpires">Vencimento</label>
                 <input id="newCliPlanExpires" class="mono" type="date" />
               </div>
             </div>
@@ -2818,7 +2814,7 @@
         </div>
       </div>
 
-      <div class="drawer-group">
+      <div class="drawer-group theme-owner-only">
         <h3 class="drawer-group-title">Arte de fundo</h3>
         <div class="art-grid" role="group" aria-label="Fundo oficial">
           <button class="art-card" type="button" data-bg-preset="/assets/yuba-dispatch.webp" aria-pressed="true">
@@ -2878,7 +2874,7 @@
         </div>
       </div>
 
-      <div class="drawer-group">
+      <div class="drawer-group theme-owner-only">
         <h3 class="drawer-group-title">Modo de tela</h3>
         <div class="choice-grid-3" role="group" aria-label="Layout do painel">
           <button class="choice-btn" type="button" data-layout-opt="split" aria-pressed="true">
@@ -2976,10 +2972,67 @@
     </div>
   </aside>
 
+  <div id="planModal" class="modal-backdrop is-front" role="dialog" aria-modal="true" aria-labelledby="planModalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="planModalTitle">Plano da conta</h3>
+        <button id="btnClosePlanModal" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+      </div>
+      <p id="planModalAccount" class="helper" style="margin-top:0"></p>
+      <div class="grid-2">
+        <div class="field" style="margin-bottom:8px">
+          <label for="editPlanLevel">Nível</label>
+          <select id="editPlanLevel">
+            <option value="teste">Teste · 7 dias · 200</option>
+            <option value="semanal">Semanal · 7 dias · 800</option>
+            <option value="mensal">Mensal · 30 dias · 4000</option>
+            <option value="manual">Manual</option>
+          </select>
+        </div>
+        <div class="field" style="margin-bottom:8px">
+          <label for="editPlanCycle">Ciclo</label>
+          <select id="editPlanCycle">
+            <option value="weekly">Semanal</option>
+            <option value="monthly">Mensal</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid-3">
+        <div class="field" style="margin-bottom:8px">
+          <label for="editPlanLimit">Envios no ciclo (0=∞)</label>
+          <input id="editPlanLimit" class="mono" type="number" min="0" value="200" />
+        </div>
+        <div class="field" style="margin-bottom:8px">
+          <label for="editPlanChips">Chips</label>
+          <input id="editPlanChips" class="mono" type="number" min="1" max="10" value="1" />
+        </div>
+        <div class="field" style="margin-bottom:8px">
+          <label for="editPlanExpires">Vencimento</label>
+          <input id="editPlanExpires" class="mono" type="date" />
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field" style="margin-bottom:8px">
+          <label for="editPlanCredit">Adicionar crédito</label>
+          <input id="editPlanCredit" class="mono" type="number" value="0" />
+        </div>
+        <div class="field" style="margin-bottom:8px">
+          <label>Saldo atual</label>
+          <strong id="editPlanCreditNow" style="display:block;padding-top:8px">0</strong>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="btnSavePlan" class="btn btn-primary btn-sm" type="button">Salvar plano</button>
+        <button id="btnCancelPlan" class="btn btn-secondary btn-sm" type="button">Cancelar</button>
+        <span id="planModalStatus" class="inline-status"></span>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=20" defer></script>
-  <script src="/workspace.js?v=8" defer></script>
+  <script src="/app.js?v=21" defer></script>
+  <script src="/workspace.js?v=9" defer></script>
   <script src="/voice-studio.js?v=2" defer></script>
 </body>
 </html>

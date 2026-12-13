@@ -836,13 +836,37 @@ function deepReplace(value, phone, message) {
   return value;
 }
 
+function sendQuotaBlockMessage(sendQuota) {
+  const ciclo = sendQuota?.cycle === 'weekly' ? 'semanal' : 'mensal';
+  return `Limite ${ciclo} de disparos atingido (${sendQuota?.used || 0}/${sendQuota?.limit || 0}) e sem crédito extra.`;
+}
+
+const OFFICIAL_ART = {
+  bgSrc: '/assets/yuba-dispatch.webp',
+  fit: 'contain',
+  zoom: 100,
+  posX: 50,
+  posY: 50,
+  bright: 100,
+  scrim: 14,
+  layout: 'split',
+  consoleWidth: 0,
+  consoleAutoHover: false,
+  stageOverlay: 'checker',
+};
+
+function lockClientPanelTheme(cfg) {
+  const base = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
+  return { ...base, ...OFFICIAL_ART };
+}
+
 async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, channelId = '') {
   const sendQuota = store.getSendQuotaState(workspaceId);
   if (sendQuota.exceeded) {
     return {
       ok: false,
       status: 429,
-      response: `Limite mensal de disparos da conta atingido (${sendQuota.used}/${sendQuota.limit}).`,
+      response: sendQuotaBlockMessage(sendQuota),
       provider: cfg.transport || 'whatsapp',
       channelId: '',
       mediaKind: '',
@@ -1668,6 +1692,8 @@ function publicWorkspaceSummary(ws) {
     monthlySendLimit: ws.monthlySendLimit || 0,
     planExpiresAt: ws.planExpiresAt || '',
     planName: ws.planName || 'Pro',
+    planCycle: ws.planCycle === 'weekly' ? 'weekly' : 'monthly',
+    creditBalance: Math.max(0, Number(ws.creditBalance || 0)),
     autoPauseExpired: Boolean(ws.autoPauseExpired),
     maxChannels: ws.maxChannels,
     phonePrefix: ws.phonePrefix,
@@ -1834,7 +1860,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.3.5',
+    version: '3.3.6',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2304,8 +2330,10 @@ app.get('/v1/panel-config', (req, res) => {
   const ctx = resolveRequestAuth(req);
   if (!ctx) return res.json({ ok: true, config: null });
   const wsId = ctx.workspace.id;
+  const ownsArt = ctx.user.role === 'admin' && !ctx.impersonating?.active;
   const saved = store.kvGet(wsId, 'panel_theme') || (wsId !== ADMIN_WORKSPACE_ID ? store.kvGet(ADMIN_WORKSPACE_ID, 'panel_theme') : null);
-  return res.json({ ok: true, config: saved?.value || null });
+  const config = saved?.value || null;
+  return res.json({ ok: true, config: ownsArt ? config : lockClientPanelTheme(config), artLocked: !ownsArt });
 });
 
 app.post('/v1/panel-config', requireAuth, (req, res) => {
@@ -2314,11 +2342,13 @@ app.post('/v1/panel-config', requireAuth, (req, res) => {
     if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
       return res.status(400).json({ ok: false, error: 'config invalida' });
     }
-    if (JSON.stringify(incoming).length > 3_500_000) {
+    const ownsArt = req.ctx.user.role === 'admin' && !req.ctx.impersonating?.active;
+    const stored = ownsArt ? incoming : lockClientPanelTheme(incoming);
+    if (JSON.stringify(stored).length > 3_500_000) {
       return res.status(413).json({ ok: false, error: 'imagem ou config grande demais (max 3MB)' });
     }
-    const savedAt = store.kvSet(req.ctx.workspace.id, 'panel_theme', incoming);
-    return res.json({ ok: true, savedAt });
+    const savedAt = store.kvSet(req.ctx.workspace.id, 'panel_theme', stored);
+    return res.json({ ok: true, savedAt, artLocked: !ownsArt });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || String(err) });
   }
@@ -3624,7 +3654,7 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
   }
   const sendQuota = store.getSendQuotaState(ws.id);
   if (sendQuota.exceeded) {
-    return res.status(429).json({ ok: false, error: `Limite mensal de disparos da conta atingido (${sendQuota.used}/${sendQuota.limit}).` });
+    return res.status(429).json({ ok: false, error: sendQuotaBlockMessage(sendQuota) });
   }
 
   const cfg = readConfig();
@@ -4338,15 +4368,19 @@ app.post('/v1/admin/workspaces', requireAuth, requireAdmin, (req, res) => {
       email: req.body?.email,
       userName: req.body?.userName,
       password: req.body?.password,
-      aiMode: req.body?.aiMode || 'included',
-      aiMonthlyQuota: req.body?.aiMonthlyQuota ?? 2000,
-      monthlySendLimit: req.body?.monthlySendLimit ?? 0,
-      planExpiresAt: req.body?.planExpiresAt || '',
-      planName: req.body?.planName || 'Pro',
-      maxChannels: req.body?.maxChannels ?? 1,
+      aiMode: req.body?.aiMode,
+      aiMonthlyQuota: req.body?.aiMonthlyQuota,
+      monthlySendLimit: req.body?.monthlySendLimit,
+      planExpiresAt: req.body?.planExpiresAt,
+      planName: req.body?.planName,
+      planCycle: req.body?.planCycle,
+      planPreset: req.body?.planPreset,
+      creditBalance: req.body?.creditBalance,
+      maxChannels: req.body?.maxChannels,
       phonePrefix: req.body?.phonePrefix || '55',
     });
-    audit(req, 'CLIENT_CREATED', created.workspace.name, `${created.user.email} · IA=${created.workspace.aiMode} · Limite=${created.workspace.monthlySendLimit || '∞'}/mês`);
+    const ciclo = created.workspace.planCycle === 'weekly' ? 'semana' : 'mês';
+    audit(req, 'CLIENT_CREATED', created.workspace.name, `${created.user.email} · ${created.workspace.planName} · ${created.workspace.monthlySendLimit || '∞'}/${ciclo} · crédito ${created.workspace.creditBalance || 0}`);
     return res.status(201).json({ ok: true, ...created });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
@@ -4356,7 +4390,8 @@ app.post('/v1/admin/workspaces', requireAuth, requireAdmin, (req, res) => {
 app.patch('/v1/admin/workspaces/:id', requireAuth, requireAdmin, (req, res) => {
   try {
     const updated = store.updateWorkspaceAdmin(req.params.id, req.body || {});
-    audit(req, 'CLIENT_UPDATED', updated.name, `status=${updated.status}, chips=${updated.maxChannels}, lim=${updated.monthlySendLimit || '∞'}, venc=${updated.planExpiresAt || '—'}`);
+    const ciclo = updated.planCycle === 'weekly' ? 'semana' : 'mês';
+    audit(req, 'CLIENT_UPDATED', updated.name, `status=${updated.status}, ${updated.planName}, chips=${updated.maxChannels}, lim=${updated.monthlySendLimit || '∞'}/${ciclo}, crédito=${updated.creditBalance || 0}, venc=${updated.planExpiresAt || '—'}`);
     return res.json({ ok: true, workspace: publicWorkspaceSummary(updated) });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });

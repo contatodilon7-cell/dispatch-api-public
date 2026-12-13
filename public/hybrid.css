@@ -668,14 +668,56 @@ body.auth-locked .auth-overlay { display: flex; }
   letter-spacing: -0.03em;
   line-height: 1.1;
   color: #F6F9F7;
-  max-width: 18ch;
+  max-width: 22ch;
 }
 .auth-lead {
   margin: 0;
   font-size: 0.94rem;
   line-height: 1.58;
   color: #93A199;
-  max-width: 48ch;
+  max-width: 42ch;
+}
+.auth-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.auth-steps li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 4px 10px;
+  align-items: baseline;
+}
+.auth-steps li::before {
+  content: counter(step);
+  counter-increment: step;
+  grid-row: span 2;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 194, 71, 0.35);
+  background: rgba(0, 194, 71, 0.08);
+  color: #00C247;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+.auth-steps { counter-reset: step; }
+.auth-steps strong {
+  color: #F3F6F4;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.auth-steps span {
+  grid-column: 2;
+  color: #8E9B94;
+  font-size: 0.8rem;
+  line-height: 1.4;
 }
 
 .auth-pipeline {
@@ -1102,12 +1144,46 @@ body.auth-locked .auth-overlay { display: flex; }
 @media (max-width: 959px) {
   .auth-shell {
     grid-template-columns: 1fr;
-    max-width: 430px;
-    gap: 20px;
+    max-width: 460px;
+    gap: 18px;
   }
-  .auth-showcase { display: none; }
-  .auth-mobile-brand { display: inline-flex; }
+  .auth-showcase { gap: 14px; }
+  .auth-headline { font-size: 1.45rem; }
+  .auth-mobile-brand { display: none; }
   .auth-card { padding: 24px 20px 20px; }
+}
+
+body:not(.is-theme-owner) .theme-owner-only { display: none !important; }
+
+.welcome-strip {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid rgba(0, 194, 71, 0.28);
+  border-radius: 10px;
+  background: rgba(0, 194, 71, 0.06);
+}
+.welcome-strip strong {
+  display: block;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+.welcome-strip ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+  font-size: 0.8rem;
+}
+.welcome-strip li + li { margin-top: 2px; }
+#welcomePlanLine {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--accent);
 }
 
 /* Topbar user pill */
