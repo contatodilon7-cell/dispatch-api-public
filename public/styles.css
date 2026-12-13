@@ -580,7 +580,9 @@ html[data-layout="full"] .shell {
   grid-template-columns: minmax(0, 1fr) var(--console-width, clamp(420px, 38vw, 520px));
   background: transparent;
 }
-html[data-layout="full"] .stage-pane { background: transparent; }
+html[data-layout="full"] .stage-pane,
+html[data-layout="full"] .stage-visual-area,
+html[data-layout="full"] .stage-canvas { background: transparent; }
 html[data-layout="full"] .stage-canvas { visibility: hidden; pointer-events: none; }
 html[data-layout="full"] .stage-checker {
   background: linear-gradient(90deg, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.36) 76%, transparent 100%);

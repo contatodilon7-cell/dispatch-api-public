@@ -868,6 +868,11 @@ function lockClientPanelTheme(cfg) {
   let consoleWidth = Number(base.consoleWidth);
   if (!Number.isFinite(consoleWidth)) consoleWidth = 0;
   consoleWidth = Math.max(0, Math.min(1120, Math.round(consoleWidth)));
+  const clampNum = (n, min, max, fallback) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(v)));
+  };
   return {
     ...base,
     ...OFFICIAL_ART,
@@ -875,6 +880,11 @@ function lockClientPanelTheme(cfg) {
     layout,
     consoleWidth,
     consoleAutoHover: base.consoleAutoHover === true,
+    zoom: clampNum(base.zoom, 70, 150, 100),
+    posX: clampNum(base.posX, 0, 100, 50),
+    posY: clampNum(base.posY, 0, 100, 50),
+    bright: clampNum(base.bright, 30, 125, 100),
+    scrim: clampNum(base.scrim, 0, 85, 14),
   };
 }
 
@@ -1878,7 +1888,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.3.11',
+    version: '3.3.12',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),

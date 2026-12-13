@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=15" />
+  <link rel="stylesheet" href="/styles.css?v=16" />
   <link rel="stylesheet" href="/hybrid.css?v=20" />
 </head>
 <body class="auth-loading">
@@ -2804,7 +2804,7 @@
 
       <div class="drawer-group theme-client-only">
         <h3 class="drawer-group-title">Arte de fundo</h3>
-        <p class="helper" style="margin-top:0">Três artes. Escolha uma. O enquadramento fica fixo.</p>
+        <p class="helper" style="margin-top:0">Três artes. Escolha uma. O zoom e a posição ficam logo abaixo.</p>
         <div class="art-grid" role="group" aria-label="Artes do cliente">
           <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-duo.webp" aria-pressed="false">
             <img class="art-thumb" src="/assets/dispatch-art-duo.webp" alt="Duas máscaras com a bandeira" />
@@ -2818,6 +2818,30 @@
             <img class="art-thumb" src="/assets/dispatch-art-oficial.webp" alt="Máscara e bandeira" />
             <span class="art-caption">Oficial</span>
           </button>
+        </div>
+      </div>
+
+      <div class="drawer-group">
+        <h3 class="drawer-group-title">Ajuste da arte</h3>
+        <div class="slider-row">
+          <div class="slider-head"><span>Zoom da arte</span><span class="slider-val" id="valZoom">100%</span></div>
+          <input id="rngZoom" type="range" min="70" max="150" value="100" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Posição horizontal (X)</span><span class="slider-val" id="valPosX">50%</span></div>
+          <input id="rngPosX" type="range" min="0" max="100" value="50" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Posição vertical (Y)</span><span class="slider-val" id="valPosY">50%</span></div>
+          <input id="rngPosY" type="range" min="0" max="100" value="50" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Brilho da imagem</span><span class="slider-val" id="valBright">100%</span></div>
+          <input id="rngBright" type="range" min="30" max="125" value="100" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Película escura sobre a arte</span><span class="slider-val" id="valScrim">14%</span></div>
+          <input id="rngScrim" type="range" min="0" max="85" value="14" />
         </div>
       </div>
 
@@ -2857,27 +2881,6 @@
         <div class="choice-grid-2" role="group" aria-label="Enquadramento">
           <button class="choice-btn" type="button" data-fit-opt="contain" aria-pressed="true">Inteira (Sem corte)</button>
           <button class="choice-btn" type="button" data-fit-opt="cover" aria-pressed="false">Preencher Full</button>
-        </div>
-
-        <div class="slider-row">
-          <div class="slider-head"><span>Zoom da arte</span><span class="slider-val" id="valZoom">100%</span></div>
-          <input id="rngZoom" type="range" min="70" max="150" value="100" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Posição horizontal (X)</span><span class="slider-val" id="valPosX">50%</span></div>
-          <input id="rngPosX" type="range" min="0" max="100" value="50" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Posição vertical (Y)</span><span class="slider-val" id="valPosY">50%</span></div>
-          <input id="rngPosY" type="range" min="0" max="100" value="50" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Brilho da imagem</span><span class="slider-val" id="valBright">100%</span></div>
-          <input id="rngBright" type="range" min="30" max="125" value="100" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Película escura sobre a arte</span><span class="slider-val" id="valScrim">14%</span></div>
-          <input id="rngScrim" type="range" min="0" max="85" value="14" />
         </div>
       </div>
 
@@ -3038,7 +3041,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=25" defer></script>
+  <script src="/app.js?v=26" defer></script>
   <script src="/workspace.js?v=9" defer></script>
   <script src="/voice-studio.js?v=2" defer></script>
 </body>

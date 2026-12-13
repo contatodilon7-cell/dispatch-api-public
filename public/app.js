@@ -543,6 +543,11 @@
     let consoleWidth = Number(stored.consoleWidth);
     if (!Number.isFinite(consoleWidth)) consoleWidth = 0;
     consoleWidth = Math.max(0, Math.min(1120, Math.round(consoleWidth)));
+    const clampNum = (n, min, max, fallback) => {
+      const v = Number(n);
+      if (!Number.isFinite(v)) return fallback;
+      return Math.max(min, Math.min(max, Math.round(v)));
+    };
     return {
       ...stored,
       ...OFFICIAL_ART,
@@ -550,6 +555,11 @@
       layout,
       consoleWidth,
       consoleAutoHover: stored.consoleAutoHover === true,
+      zoom: clampNum(stored.zoom, 70, 150, 100),
+      posX: clampNum(stored.posX, 0, 100, 50),
+      posY: clampNum(stored.posY, 0, 100, 50),
+      bright: clampNum(stored.bright, 30, 125, 100),
+      scrim: clampNum(stored.scrim, 0, 85, 14),
     };
   }
 
@@ -1115,11 +1125,11 @@
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, radius: Number(btn.dataset.radiusOpt) }));
   });
 
-  $('rngZoom').addEventListener('input', (e) => applyTheme({ ...themeCfg, zoom: Number(e.target.value) }));
-  $('rngPosX').addEventListener('input', (e) => applyTheme({ ...themeCfg, posX: Number(e.target.value) }));
-  $('rngPosY').addEventListener('input', (e) => applyTheme({ ...themeCfg, posY: Number(e.target.value) }));
-  $('rngBright').addEventListener('input', (e) => applyTheme({ ...themeCfg, bright: Number(e.target.value) }));
-  $('rngScrim').addEventListener('input', (e) => applyTheme({ ...themeCfg, scrim: Number(e.target.value) }));
+  $('rngZoom').addEventListener('input', (e) => { applyTheme({ ...themeCfg, zoom: Number(e.target.value) }); scheduleClientThemeSave(); });
+  $('rngPosX').addEventListener('input', (e) => { applyTheme({ ...themeCfg, posX: Number(e.target.value) }); scheduleClientThemeSave(); });
+  $('rngPosY').addEventListener('input', (e) => { applyTheme({ ...themeCfg, posY: Number(e.target.value) }); scheduleClientThemeSave(); });
+  $('rngBright').addEventListener('input', (e) => { applyTheme({ ...themeCfg, bright: Number(e.target.value) }); scheduleClientThemeSave(); });
+  $('rngScrim').addEventListener('input', (e) => { applyTheme({ ...themeCfg, scrim: Number(e.target.value) }); scheduleClientThemeSave(); });
   $('rngAlpha').addEventListener('input', (e) => applyTheme({ ...themeCfg, panelAlpha: Number(e.target.value) }));
   $('rngBlur').addEventListener('input', (e) => applyTheme({ ...themeCfg, panelBlur: Number(e.target.value) }));
   $('customAccent').addEventListener('input', (e) => applyTheme({ ...themeCfg, customAccent: e.target.value }));
