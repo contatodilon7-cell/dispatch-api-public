@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=18" />
-  <link rel="stylesheet" href="/hybrid.css?v=28" />
+  <link rel="stylesheet" href="/hybrid.css?v=29" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -1240,8 +1240,11 @@
             <div id="copyGenDock" class="copy-gen-dock" style="display:none">
               <div class="copy-gen-head">
                 <div class="copy-gen-title">
-                  <strong>Gerador de Copy IA · Leitor de Página / Oferta</strong>
-                  <span>Lê a URL da página (ou texto livre) e escreve copy pronta usando suas variáveis</span>
+                  <div class="copy-gen-title-row">
+                    <strong>Gerador de Copy IA · Leitor de Página / Oferta</strong>
+                    <span class="copy-gen-free-pill">IA Grátis Ativa</span>
+                  </div>
+                  <span>Lê a URL da oferta (ou briefing), adapta ao nicho e escreve copy persuasiva pronta com suas variáveis</span>
                 </div>
                 <button id="btnCopyGenClose" class="link-btn" type="button" aria-label="Fechar gerador">Fechar</button>
               </div>
@@ -1251,11 +1254,26 @@
                   <input id="copyGenUrl" class="mono" type="url" placeholder="https://sua-oferta.com/pagina" autocomplete="off" />
                 </div>
                 <div class="field" style="margin-bottom:0">
-                  <label for="copyGenContext">Ou cole o texto, detalhes da oferta, preço, bônus ou ângulo</label>
-                  <textarea id="copyGenContext" rows="2" placeholder="Ex.: Empréstimo aprovado na hora sem consulta, liberação via SPEI/Pix, reforçar segurança e quebrar objeção de golpe..."></textarea>
+                  <label for="copyGenContext">Ou descreva a oferta, produto, público, preço, bônus ou ângulo</label>
+                  <textarea id="copyGenContext" rows="2" placeholder="Ex.: Curso de tráfego pago R$ 297, bônus mentoria ao vivo, quebrar objeção de quem não tem tempo e chamar pro WhatsApp..."></textarea>
                 </div>
               </div>
-              <div class="grid-2 copy-gen-opts">
+              <div class="copy-gen-opts copy-gen-opts-3">
+                <div class="field" style="margin-bottom:0">
+                  <label for="copyGenNiche">Nicho / Tipo de oferta</label>
+                  <select id="copyGenNiche">
+                    <option value="auto" selected>Automático (detectar)</option>
+                    <option value="infoproduto">Infoproduto / Curso / Mentoria</option>
+                    <option value="ecommerce">E-commerce / Produto Físico</option>
+                    <option value="saude_bemestar">Saúde / Bem-estar / Estética</option>
+                    <option value="financeiro_credito">Financeiro / Crédito / Consórcio</option>
+                    <option value="servicos_local">Serviço Local / Clínica / Delivery</option>
+                    <option value="saas_digital">SaaS / Software / Assinatura</option>
+                    <option value="causa_solidaria">Causa Solidária / Apoio Médico</option>
+                    <option value="comunidade_vip">Comunidade / Grupo VIP</option>
+                    <option value="b2b_consultoria">B2B / Agência / Consultoria</option>
+                  </select>
+                </div>
                 <div class="field" style="margin-bottom:0">
                   <label for="copyGenStyle">Estilo / Ângulo da copy</label>
                   <select id="copyGenStyle">
@@ -1357,24 +1375,28 @@
 
             <div id="aiConfigPanel" class="ai-config-panel" style="display:none">
               <div class="ai-config-head">
-                <span>Usar sua própria API (opcional · sobrescreve cota)</span>
-                <span id="aiConfigSource" class="field-meta">não configurada</span>
+                <span>Motor de IA (já vem com IA Grátis Embutida · chave própria é opcional)</span>
+                <span id="aiConfigSource" class="field-meta">IA grátis embutida</span>
               </div>
               <div class="grid-2">
                 <div class="field" style="margin-bottom:8px">
-                  <label for="aiProvider">Provedor (API ou Open-Source)</label>
+                  <label for="aiProvider">Provedor (Grátis ou API própria)</label>
                   <select id="aiProvider">
-                    <option value="groq">Groq (Llama 4 / GPT-OSS · Ultra rápido)</option>
-                    <option value="gemini">Google Gemini (3.8 Flash / 4)</option>
-                    <option value="anthropic">Anthropic Claude (Sonnet 5.5 / Haiku 5.5)</option>
-                    <option value="openai">OpenAI (GPT-5.4 / GPT-6)</option>
-                    <option value="openrouter">OpenRouter (Multi-modelo)</option>
+                    <option value="free_auto">IA Grátis Dispatch (Sem Chave · GPT-6 Luna + Free-AI)</option>
+                    <option value="groq">Groq (Grátis sem cartão · GPT-OSS 120B / Qwen 3.8)</option>
+                    <option value="gemini">Google Gemini (Grátis AI Studio · 3.8 Flash / 4)</option>
+                    <option value="sambanova">SambaNova (Grátis sem cartão · GPT-OSS / Gemma 4)</option>
+                    <option value="mistral">Mistral AI (Grátis sem cartão)</option>
+                    <option value="openrouter">OpenRouter (Modelos :free + Multi-modelo)</option>
+                    <option value="pollinations">Pollinations (Chave grátis sem cooldown)</option>
+                    <option value="anthropic">Anthropic Claude (Pago · Sonnet 5.5 / Haiku 5.5)</option>
+                    <option value="openai">OpenAI (Pago · GPT-5.4 / GPT-6)</option>
                     <option value="custom">Custom / Ollama (Open-Source local)</option>
                   </select>
                 </div>
                 <div class="field" style="margin-bottom:8px">
                   <label for="aiModel">Modelo</label>
-                  <input id="aiModel" class="mono" type="text" list="aiModelHints" placeholder="meta-llama/llama-4-maverick-17b-128e-instruct" />
+                  <input id="aiModel" class="mono" type="text" list="aiModelHints" placeholder="auto-free-pool" />
                   <datalist id="aiModelHints"></datalist>
                 </div>
               </div>
@@ -1382,17 +1404,18 @@
                 <label for="aiBaseUrl">Endpoint URL (chat/completions ou Ollama)</label>
                 <input id="aiBaseUrl" class="mono" type="url" placeholder="https://seu-ollama.com/v1/chat/completions" />
               </div>
-              <div class="field" style="margin-bottom:8px">
+              <div id="aiApiKeyField" class="field" style="margin-bottom:8px">
                 <div class="field-row">
                   <label for="aiApiKey">API Key do provedor</label>
                   <span id="aiKeyHint" class="field-meta">salva só na VPS</span>
                 </div>
-                <input id="aiApiKey" class="mono" type="password" placeholder="Cole sua chave (Groq, Gemini, OpenAI...)" autocomplete="off" />
+                <input id="aiApiKey" class="mono" type="password" placeholder="Cole sua chave (auto-detecta Groq, Gemini, OpenRouter, OpenAI...)" autocomplete="off" />
               </div>
+              <p id="aiFreeAutoHint" class="helper" style="display:none;margin:0 0 8px;color:#86efac">Pronto pra rodar sem chave e sem cartão: alterna automaticamente entre GPT-6 Luna (Pollinations) e Free-AI.</p>
               <div class="btn-row" style="margin-top:8px">
-                <button id="btnSaveAiCfg" class="btn btn-primary btn-sm" type="button">Salvar minha chave</button>
+                <button id="btnSaveAiCfg" class="btn btn-primary btn-sm" type="button">Salvar configuração</button>
                 <button id="btnTestAi" class="btn btn-secondary btn-sm" type="button">Testar IA</button>
-                <button id="btnDeleteAiCfg" class="btn btn-danger btn-sm" type="button" style="display:none">Voltar p/ IA inclusa</button>
+                <button id="btnDeleteAiCfg" class="btn btn-danger btn-sm" type="button" style="display:none">Voltar p/ padrão grátis</button>
               </div>
               <div id="aiCfgStatus" class="inline-status" style="margin-top:8px"></div>
             </div>
@@ -2648,17 +2671,21 @@
               <div class="field" style="margin-bottom:8px">
                 <label for="masterAiProvider">Provedor mestre</label>
                 <select id="masterAiProvider">
-                  <option value="groq">Groq (Llama 4 / GPT-OSS · Grátis/Barato)</option>
-                  <option value="gemini">Google Gemini (3.8 Flash / 4)</option>
-                  <option value="anthropic">Anthropic Claude (Sonnet 5.5 / Haiku 5.5)</option>
-                  <option value="openai">OpenAI (GPT-5.4 / GPT-6)</option>
-                  <option value="openrouter">OpenRouter (Multi-modelo)</option>
+                  <option value="free_auto">IA Grátis Dispatch (Sem Chave · GPT-6 Luna + Free-AI)</option>
+                  <option value="groq">Groq (Grátis sem cartão · GPT-OSS 120B / Qwen 3.8)</option>
+                  <option value="gemini">Google Gemini (Grátis AI Studio · 3.8 Flash / 4)</option>
+                  <option value="sambanova">SambaNova (Grátis sem cartão · GPT-OSS / Gemma 4)</option>
+                  <option value="mistral">Mistral AI (Grátis sem cartão)</option>
+                  <option value="openrouter">OpenRouter (Modelos :free + Multi-modelo)</option>
+                  <option value="pollinations">Pollinations (Chave grátis sem cooldown)</option>
+                  <option value="anthropic">Anthropic Claude (Pago · Sonnet 5.5 / Haiku 5.5)</option>
+                  <option value="openai">OpenAI (Pago · GPT-5.4 / GPT-6)</option>
                   <option value="custom">Custom / Ollama (Open-Source próprio)</option>
                 </select>
               </div>
               <div class="field" style="margin-bottom:8px">
                 <label for="masterAiModel">Modelo mestre</label>
-                <input id="masterAiModel" class="mono" type="text" list="masterAiModelHints" placeholder="meta-llama/llama-4-maverick-17b-128e-instruct" />
+                <input id="masterAiModel" class="mono" type="text" list="masterAiModelHints" placeholder="auto-free-pool" />
                 <datalist id="masterAiModelHints"></datalist>
               </div>
             </div>
@@ -2666,13 +2693,14 @@
               <label for="masterAiBaseUrl">Endpoint URL (Ollama / Custom)</label>
               <input id="masterAiBaseUrl" class="mono" type="url" placeholder="https://seu-ollama.com/v1/chat/completions" />
             </div>
-            <div class="field" style="margin-bottom:8px">
+            <div id="masterAiKeyWrap" class="field" style="margin-bottom:8px">
               <div class="field-row">
                 <label for="masterAiKey">API Key mestre (nunca exibida para clientes)</label>
                 <span id="masterAiHint" class="field-meta">salva na VPS</span>
               </div>
-              <input id="masterAiKey" class="mono" type="password" placeholder="Cole sua chave Groq / Gemini / OpenAI" autocomplete="off" />
+              <input id="masterAiKey" class="mono" type="password" placeholder="Cole sua chave (auto-detecta Groq, Gemini, OpenRouter...)" autocomplete="off" />
             </div>
+            <p id="masterAiFreeHint" class="helper" style="display:none;margin:0 0 8px;color:#86efac">Ativo sem chave e sem cartão: todos os clientes já conseguem gerar copies persuasivas por oferta e nicho usando o pool gratuito (GPT-6 Luna + Free-AI).</p>
             <div class="btn-row">
               <button id="btnSaveMasterAi" class="btn btn-primary btn-sm" type="button">Salvar IA Mestre</button>
               <button id="btnTestMasterAi" class="btn btn-secondary btn-sm" type="button">Testar</button>
@@ -3716,8 +3744,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=36" defer></script>
-  <script src="/workspace.js?v=17" defer></script>
+  <script src="/app.js?v=37" defer></script>
+  <script src="/workspace.js?v=18" defer></script>
   <script src="/voice-studio.js?v=4" defer></script>
 </body>
 </html>

@@ -1744,24 +1744,53 @@
 
   // ===== ADMIN: MASTER AI & CLIENT ACCOUNTS =====
   const MASTER_AI_MODELS = {
-    groq: ['meta-llama/llama-4-maverick-17b-128e-instruct', 'meta-llama/llama-4-scout-17b-16e-instruct', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'],
+    free_auto: ['auto-free-pool', 'pollinations/gpt-6-luna', 'apiaifree/free-ai'],
+    groq: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'meta-llama/llama-4-maverick-17b-128e-instruct'],
     gemini: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'],
+    sambanova: ['gpt-oss-120b', 'gemma-4-31B-it', 'GLM-5.3-Flash', 'MiniMax-M3.1-Flash'],
+    mistral: ['mistral-small-latest', 'mistral-medium-latest', 'open-mistral-nemo'],
+    openrouter: ['openrouter/free', 'google/gemma-4-31b-it:free', 'nvidia/nemotron-3-ultra:free', 'meta/muse-ember-1.1:free', 'anthropic/claude-sonnet-5-5', 'google/gemini-3.8-flash', 'openai/gpt-5.4-mini'],
+    pollinations: ['openai-fast', 'openai', 'mistral', 'deepseek'],
     anthropic: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'],
     openai: ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.4', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'],
-    openrouter: ['anthropic/claude-sonnet-5-5', 'google/gemini-3.8-flash', 'openai/gpt-5.4-mini', 'meta-llama/llama-4-maverick'],
     custom: ['llama4'],
   };
+
+  function detectMasterProviderByKey(key) {
+    const k = String(key || '').trim();
+    if (!k) return null;
+    if (/^gsk_[A-Za-z0-9_-]{12,}/.test(k)) return 'groq';
+    if (/^AIza[A-Za-z0-9_-]{20,}/.test(k)) return 'gemini';
+    if (/^sk-or-/.test(k)) return 'openrouter';
+    if (/^sk-ant-/.test(k)) return 'anthropic';
+    if (/^plln_/.test(k)) return 'pollinations';
+    if (/^sk-(?:proj-)?[A-Za-z0-9_-]{20,}/.test(k)) return 'openai';
+    return null;
+  }
 
   function fillMasterAiHints(prov, setDefault = false) {
     const list = MASTER_AI_MODELS[prov] || [];
     const dl = $('masterAiModelHints');
     if (dl) dl.innerHTML = list.map((m) => `<option value="${esc(m)}"></option>`).join('');
     if (setDefault && $('masterAiModel')) $('masterAiModel').value = list[0] || '';
+    const isFree = prov === 'free_auto';
     if ($('masterAiBaseUrlWrap')) $('masterAiBaseUrlWrap').style.display = prov === 'custom' ? '' : 'none';
+    if ($('masterAiKeyWrap')) $('masterAiKeyWrap').style.display = isFree ? 'none' : '';
+    if ($('masterAiFreeHint')) $('masterAiFreeHint').style.display = isFree ? '' : 'none';
   }
 
   $('masterAiProvider')?.addEventListener('change', (e) => {
     fillMasterAiHints(e.target.value, true);
+  });
+
+  $('masterAiKey')?.addEventListener('input', (e) => {
+    const det = detectMasterProviderByKey(e.target.value);
+    const sel = $('masterAiProvider');
+    if (det && sel && sel.value !== det && sel.value !== 'custom') {
+      sel.value = det;
+      fillMasterAiHints(det, true);
+      setSt($('masterAiStatus'), `Provedor detectado automaticamente pela chave: ${det}.`, 'ok');
+    }
   });
 
   async function loadMasterAiConfig() {
@@ -1770,9 +1799,11 @@
     const pill = $('masterAiPill');
     if (pill) {
       pill.className = 'ai-pill ' + (data.configured ? 'ok' : 'warn');
-      pill.textContent = data.configured ? `ativa · ${data.provider}` : 'não configurada';
+      pill.textContent = data.source === 'free_builtin'
+        ? 'grátis embutida · ativa'
+        : (data.configured ? `ativa · ${data.provider}` : 'não configurada');
     }
-    const prov = data.provider || 'groq';
+    const prov = data.provider || 'free_auto';
     if ($('masterAiProvider')) $('masterAiProvider').value = prov;
     fillMasterAiHints(prov, false);
     if ($('masterAiModel') && data.model) $('masterAiModel').value = data.model;

@@ -4,58 +4,179 @@ import dns from 'dns/promises';
 import net from 'net';
 
 export const AI_PROVIDERS = {
-  openai: {
-    id: 'openai',
-    label: 'OpenAI',
-    defaultModel: 'gpt-5.4-mini',
-    baseUrl: 'https://api.openai.com/v1/chat/completions',
-    models: ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.4', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'],
+  free_auto: {
+    id: 'free_auto',
+    label: 'IA Grátis Dispatch (Sem Chave · Automática)',
+    defaultModel: 'auto-free-pool',
+    baseUrl: 'https://text.pollinations.ai/openai',
+    noKeyRequired: true,
+    freeTier: true,
+    models: ['auto-free-pool', 'pollinations/gpt-6-luna', 'apiaifree/free-ai'],
+  },
+  groq: {
+    id: 'groq',
+    label: 'Groq (Grátis sem cartão · Ultra rápido)',
+    defaultModel: 'openai/gpt-oss-120b',
+    baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
+    freeTier: true,
+    models: [
+      'openai/gpt-oss-120b',
+      'qwen/qwen3.8-27b',
+      'openai/gpt-oss-20b',
+      'llama-3.3-70b-versatile',
+      'meta-llama/llama-4-maverick-17b-128e-instruct',
+    ],
   },
   gemini: {
     id: 'gemini',
-    label: 'Google Gemini',
+    label: 'Google Gemini (Grátis AI Studio · 3.8 Flash / 4)',
     defaultModel: 'gemini-3.8-flash',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    freeTier: true,
     models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'],
+  },
+  sambanova: {
+    id: 'sambanova',
+    label: 'SambaNova (Grátis sem cartão · GPT-OSS / Gemma 4)',
+    defaultModel: 'gpt-oss-120b',
+    baseUrl: 'https://api.sambanova.ai/v1/chat/completions',
+    freeTier: true,
+    models: ['gpt-oss-120b', 'gemma-4-31B-it', 'GLM-5.3-Flash', 'MiniMax-M3.1-Flash'],
+  },
+  mistral: {
+    id: 'mistral',
+    label: 'Mistral AI (Grátis sem cartão)',
+    defaultModel: 'mistral-small-latest',
+    baseUrl: 'https://api.mistral.ai/v1/chat/completions',
+    freeTier: true,
+    models: ['mistral-small-latest', 'mistral-medium-latest', 'open-mistral-nemo'],
+  },
+  openrouter: {
+    id: 'openrouter',
+    label: 'OpenRouter (Modelos :free + Multi-modelo)',
+    defaultModel: 'openrouter/free',
+    baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
+    freeTier: true,
+    models: [
+      'openrouter/free',
+      'google/gemma-4-31b-it:free',
+      'nvidia/nemotron-3-ultra:free',
+      'meta/muse-ember-1.1:free',
+      'anthropic/claude-sonnet-5-5',
+      'google/gemini-3.8-flash',
+      'openai/gpt-5.4-mini',
+    ],
+  },
+  pollinations: {
+    id: 'pollinations',
+    label: 'Pollinations (Chave grátis sem cooldown)',
+    defaultModel: 'openai-fast',
+    baseUrl: 'https://gen.pollinations.ai/v1/chat/completions',
+    freeTier: true,
+    models: ['openai-fast', 'openai', 'mistral', 'deepseek'],
   },
   anthropic: {
     id: 'anthropic',
-    label: 'Anthropic Claude',
+    label: 'Anthropic Claude (Pago · Sonnet 5.5 / Haiku 5.5)',
     defaultModel: 'claude-sonnet-5-5',
     baseUrl: 'https://api.anthropic.com/v1/messages',
     models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'],
   },
-  groq: {
-    id: 'groq',
-    label: 'Groq (Ultra rápido)',
-    defaultModel: 'meta-llama/llama-4-maverick-17b-128e-instruct',
-    baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
-    models: [
-      'meta-llama/llama-4-maverick-17b-128e-instruct',
-      'meta-llama/llama-4-scout-17b-16e-instruct',
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
-      'llama-3.3-70b-versatile',
-    ],
-  },
-  openrouter: {
-    id: 'openrouter',
-    label: 'OpenRouter',
-    defaultModel: 'anthropic/claude-sonnet-5-5',
-    baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
-    models: [
-      'anthropic/claude-sonnet-5-5',
-      'google/gemini-3.8-flash',
-      'openai/gpt-5.4-mini',
-      'meta-llama/llama-4-maverick',
-    ],
+  openai: {
+    id: 'openai',
+    label: 'OpenAI (Pago · GPT-5.4 / GPT-6)',
+    defaultModel: 'gpt-5.4-mini',
+    baseUrl: 'https://api.openai.com/v1/chat/completions',
+    models: ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.4', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'],
   },
   custom: {
     id: 'custom',
-    label: 'Custom (OpenAI-compat)',
+    label: 'Custom / Ollama (Open-Source próprio)',
     defaultModel: 'llama4',
     baseUrl: '',
     models: [],
+  },
+};
+
+export function detectProviderFromApiKey(apiKey) {
+  const k = String(apiKey || '').trim();
+  if (!k) return null;
+  if (/^gsk_[A-Za-z0-9_-]{12,}/.test(k)) return 'groq';
+  if (/^AIza[A-Za-z0-9_-]{20,}/.test(k)) return 'gemini';
+  if (/^sk-or-v1-[A-Za-z0-9_-]{16,}/.test(k) || /^sk-or-/.test(k)) return 'openrouter';
+  if (/^sk-ant-[A-Za-z0-9_-]{16,}/.test(k)) return 'anthropic';
+  if (/^(?:plln_|pk_|sk_)[A-Za-z0-9_-]{16,}/.test(k) && k.startsWith('plln_')) return 'pollinations';
+  if (/^sk-(?:proj-)?[A-Za-z0-9_-]{20,}/.test(k)) return 'openai';
+  return null;
+}
+
+export function isAiConfigRunnable(aiConfig) {
+  if (!aiConfig || !aiConfig.configured) return false;
+  if (aiConfig.provider === 'free_auto') return true;
+  return Boolean(String(aiConfig.apiKey || '').trim());
+}
+
+export const FREE_BUILTIN_AI_CONFIG = Object.freeze({
+  configured: true,
+  source: 'free_builtin',
+  usesQuota: false,
+  quotaExceeded: false,
+  provider: 'free_auto',
+  apiKey: '',
+  model: 'auto-free-pool',
+  baseUrl: 'https://text.pollinations.ai/openai',
+});
+
+export const NICHE_PRESETS = {
+  auto: {
+    id: 'auto',
+    label: 'Automático (detectar da página/oferta)',
+    strategy: 'Identifique automaticamente o nicho exato pela página ou contexto (infoproduto, e-commerce, saúde, financeiro, serviço local, SaaS, causa solidária, B2B etc.) e adapte totalmente o vocabulário, os gatilhos mentais, a quebra de objeção e o CTA para o perfil real do cliente daquela oferta.',
+  },
+  infoproduto: {
+    id: 'infoproduto',
+    label: 'Infoproduto / Curso / Mentoria',
+    strategy: 'Nicho Infoproduto/Educação: foque na transformação prática e no método (sem promessas irreais), quebre objeções de "não tenho tempo" ou "será que funciona pra mim", destaque acesso imediato/suporte/garantia extraídos da oferta e feche com pergunta leve que convida à conversa.',
+  },
+  ecommerce: {
+    id: 'ecommerce',
+    label: 'E-commerce / Produto Físico / Loja',
+    strategy: 'Nicho E-commerce/Loja: destaque o benefício tangível do produto no dia a dia, facilidade de entrega/frete/garantia, escassez real de estoque ou condição ativa e convide o cliente a confirmar tamanho/cor/envio ou concluir o pedido sem atrito.',
+  },
+  saude_bemestar: {
+    id: 'saude_bemestar',
+    label: 'Saúde / Bem-estar / Estética / Suplemento',
+    strategy: 'Nicho Saúde/Bem-estar/Estética: abordagem empática, confiável e específica para a dor ou objetivo do cliente (rotina simples, cuidado real, autoestima), sem promessas milagrosas bloqueáveis, com foco em segurança e orientação direta no WhatsApp.',
+  },
+  financeiro_credito: {
+    id: 'financeiro_credito',
+    label: 'Financeiro / Crédito / Empréstimo / Consórcio',
+    strategy: 'Nicho Financeiro/Crédito: priorize clareza absoluta, transparência, segurança e agilidade (valor simulado/aprovado, etapa pendente, confirmação rápida). Quebre objeções de insegurança com tom calmo, profissional e objetivo, sem parecer spam.',
+  },
+  servicos_local: {
+    id: 'servicos_local',
+    label: 'Serviço Local / Clínica / Estética / Delivery',
+    strategy: 'Nicho Serviço Local/Atendimento: tom próximo de atendimento humano da cidade/bairro, praticidade para agendar ou confirmar horário/entrega hoje, reduzindo ao máximo o esforço do cliente para responder.',
+  },
+  saas_digital: {
+    id: 'saas_digital',
+    label: 'SaaS / Software / Assinatura / Ferramenta',
+    strategy: 'Nicho SaaS/Ferramenta Digital: destaque ganho de tempo, automação, resultado prático e facilidade de ativação em poucos minutos. Mostre que o cliente não perde tempo configurando e ofereça destravar o acesso agora.',
+  },
+  causa_solidaria: {
+    id: 'causa_solidaria',
+    label: 'Causa Solidária / Vaquinha / Apoio Médico',
+    strategy: 'Nicho Causa Solidária / Apoio Humano: escreva com empatia genuína, calor humano, respeito e transparência total sobre a história/necessidade real (ex.: medicamentos, tratamento, urgência familiar). Jamais use jargão de venda agressiva ("compre agora", "desconto imperdível"); convide com delicadeza para contribuir com qualquer valor ou compartilhar.',
+  },
+  comunidade_vip: {
+    id: 'comunidade_vip',
+    label: 'Comunidade / Grupo VIP / Assinatura',
+    strategy: 'Nicho Comunidade/Grupo VIP: destaque pertencimento, acesso direto a alertas/benefícios exclusivos da comunidade, simplicidade para entrar hoje e pergunta rápida para liberar o link de acesso.',
+  },
+  b2b_consultoria: {
+    id: 'b2b_consultoria',
+    label: 'B2B / Agência / Consultoria / High-Ticket',
+    strategy: 'Nicho B2B/Consultoria High-Ticket: postura de par/especialista executivo (zero bajulação, zero textão vendedor), diagnóstico objetivo focado em ROI/eficiência e pergunta direta para validar se faz sentido alinhar os próximos passos.',
   },
 };
 
@@ -1267,6 +1388,160 @@ export async function fetchAndExtractPageBrief(rawUrl, timeoutMs = 13000) {
   };
 }
 
+let pollinationsAnonCooldownUntil = 0;
+
+async function callSingleFreeEndpoint({
+  name,
+  endpoint,
+  model,
+  systemPrompt,
+  userPrompt,
+  temperature = 0.75,
+  maxTokens = 900,
+  timeoutMs = 20000,
+}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const started = Date.now();
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        temperature,
+        max_tokens: maxTokens,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+    const raw = await res.text();
+    if (!res.ok) {
+      if (name === 'pollinations' && (res.status === 402 || res.status === 429)) {
+        const retryMatch = raw.match(/after\s+(\d+)\s*s/i) || raw.match(/wait\s+(\d+)\s*s/i);
+        const waitSec = retryMatch ? Math.max(10, Math.min(60, Number(retryMatch[1]) + 2)) : 46;
+        pollinationsAnonCooldownUntil = Date.now() + waitSec * 1000;
+      }
+      let detail = raw.slice(0, 200);
+      try { detail = JSON.parse(raw)?.error?.message || detail; } catch {}
+      return { ok: false, error: `${name} HTTP ${res.status}: ${detail}` };
+    }
+    const parsed = JSON.parse(raw);
+    const text = String(parsed?.choices?.[0]?.message?.content || '').trim();
+    const resolvedModel = String(parsed?.model || model || name).trim();
+    if (name === 'pollinations') {
+      pollinationsAnonCooldownUntil = Date.now() + 46000;
+    }
+    if (!text) return { ok: false, error: `${name} retornou resposta vazia` };
+    return {
+      ok: true,
+      text,
+      provider: 'free_auto',
+      model: `${name}/${resolvedModel}`,
+      latencyMs: Date.now() - started,
+    };
+  } catch (err) {
+    const msg = err?.name === 'AbortError'
+      ? `${name} tempo limite excedido`
+      : (err?.message || String(err));
+    return { ok: false, error: msg };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callFreeAiPool({
+  preferModel = 'auto-free-pool',
+  systemPrompt,
+  userPrompt,
+  temperature = 0.78,
+  maxTokens = 1000,
+  timeoutMs = 24000,
+}) {
+  const candidates = [];
+  const pollReady = Date.now() >= pollinationsAnonCooldownUntil;
+  const pollSpec = {
+    name: 'pollinations',
+    endpoint: 'https://text.pollinations.ai/openai',
+    model: 'openai-fast',
+  };
+  const apiFreeSpec = {
+    name: 'apiaifree',
+    endpoint: 'https://api.apiaifree.com/v1/chat/completions',
+    model: 'free-ai',
+  };
+
+  if (preferModel === 'apiaifree/free-ai') {
+    candidates.push(apiFreeSpec);
+    if (pollReady) candidates.push(pollSpec);
+  } else if (preferModel === 'pollinations/gpt-6-luna') {
+    if (pollReady) candidates.push(pollSpec);
+    candidates.push(apiFreeSpec);
+  } else {
+    // Auto pool: prefer Pollinations (GPT-6 Luna) when cooldown is ready; instant fallback to ApiAiFree (no 45s cooldown)
+    if (pollReady) candidates.push(pollSpec);
+    candidates.push(apiFreeSpec);
+  }
+
+  const errors = [];
+  const perAttemptMs = Math.max(10000, Math.min(timeoutMs, 22000));
+  for (const cand of candidates) {
+    const res = await callSingleFreeEndpoint({
+      ...cand,
+      systemPrompt,
+      userPrompt,
+      temperature,
+      maxTokens,
+      timeoutMs: perAttemptMs,
+    });
+    if (res.ok) return res;
+    errors.push(res.error);
+  }
+  return { ok: false, error: errors.join(' | ') || 'Pool gratuito temporariamente indisponível' };
+}
+
+function normalizeMustacheVars(text, knownVars = []) {
+  let out = String(text || '');
+  if (!out) return out;
+  const known = new Set([
+    'primeiro_nome',
+    'nome',
+    'saudacao',
+    'ocasiao',
+    'valor_simulado',
+    'valor_pedido',
+    'oferta',
+    'etapa',
+    'onde_parou',
+    'email',
+    'documento',
+    'referencia',
+    'obs',
+    'clabe',
+    'pix',
+    'link',
+    'produto',
+    'metodo_pagamento',
+    'status_pagamento',
+    ...(Array.isArray(knownVars) ? knownVars.map((v) => String(v || '').replace(/[{}]/g, '').trim().toLowerCase()) : []),
+  ]);
+  // Fix single-brace variable mistakes like {primeiro_nome} or {valor_pedido|seu pedido} -> {{...}}
+  // without touching valid spintax like {Oi|Olá|Fala}
+  out = out.replace(/(?<!\{)\{([a-zA-Z_][a-zA-Z0-9_]*(?:\|[^\{\}\n]{1,40})?)\}(?!\})/g, (match, inner) => {
+    const firstKey = inner.split('|')[0].trim().toLowerCase();
+    if (known.has(firstKey)) {
+      return `{{${inner}}}`;
+    }
+    return match;
+  });
+  // Remove stray trailing closing braces occasionally appended by open models (e.g. "ajudar?}}")
+  out = out.replace(/([.!?…])\s*\}{1,2}\s*$/g, '$1');
+  return out;
+}
+
 async function callAiCompletion({
   aiConfig,
   systemPrompt,
@@ -1276,6 +1551,16 @@ async function callAiCompletion({
   timeoutMs = 20000,
   jsonMode = false,
 }) {
+  if (aiConfig?.provider === 'free_auto') {
+    return callFreeAiPool({
+      preferModel: aiConfig.model || 'auto-free-pool',
+      systemPrompt,
+      userPrompt,
+      temperature,
+      maxTokens,
+      timeoutMs,
+    });
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = Date.now();
@@ -1395,6 +1680,37 @@ async function callAiCompletion({
   }
 }
 
+function escapeRawNewlinesInJsonStrings(str) {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (esc) {
+      out += ch;
+      esc = false;
+      continue;
+    }
+    if (ch === '\\' && inStr) {
+      out += ch;
+      esc = true;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = !inStr;
+      out += ch;
+      continue;
+    }
+    if (inStr) {
+      if (ch === '\n') { out += '\\n'; continue; }
+      if (ch === '\r') { continue; }
+      if (ch === '\t') { out += '\\t'; continue; }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 function parseJsonLoose(raw) {
   let s = String(raw || '').trim();
   const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -1404,7 +1720,12 @@ function parseJsonLoose(raw) {
   if (firstBrace >= 0 && lastBrace > firstBrace) {
     s = s.slice(firstBrace, lastBrace + 1);
   }
-  return JSON.parse(s);
+  try {
+    return JSON.parse(s);
+  } catch {
+    const repaired = escapeRawNewlinesInJsonStrings(s).replace(/,\s*([}\]])/g, '$1');
+    return JSON.parse(repaired);
+  }
 }
 
 export function buildSmartHeuristicCopy({
@@ -1584,6 +1905,7 @@ export async function generateCampaignCopyWithAI({
   aiConfig,
   pageBrief = null,
   userBrief = '',
+  niche = 'auto',
   occasion = 'default',
   mode = 'single',
   style = 'direto_conversao',
@@ -1591,13 +1913,14 @@ export async function generateCampaignCopyWithAI({
   availableVars = [],
   sampleLead = null,
   currentCopy = '',
-  timeoutMs = 32000,
+  timeoutMs = 34000,
 }) {
-  if (!aiConfig || !aiConfig.configured || !aiConfig.apiKey) {
+  if (!isAiConfigRunnable(aiConfig)) {
     return { ok: false, error: 'IA não configurada. Conecte uma chave de IA ou ative sua cota.' };
   }
 
   const styleObj = COPY_STYLES[style] || COPY_STYLES.direto_conversao;
+  const nicheObj = NICHE_PRESETS[niche] || NICHE_PRESETS.auto;
   const cleanVars = Array.from(
     new Set(
       (Array.isArray(availableVars) ? availableVars : [])
@@ -1658,16 +1981,23 @@ export async function generateCampaignCopyWithAI({
   const currentOccDesc = occGuides[occKey] || `Lead na ocasião "${occKey}". Crie copy sob medida para esse momento exato do funil.`;
 
   const systemPrompt = [
-    'Você é um copywriter sênior especialista em resposta direta e fechamento X1 no WhatsApp.',
-    'Sua missão é transformar o conteúdo real de uma página/oferta (ou briefing) em mensagens de WhatsApp de ALTÍSSIMA CONVERSÃO — humanas, específicas, persuasivas e prontas para disparo.',
+    'Você é um copywriter sênior especialista em resposta direta, psicologia de persuasão e fechamento X1 no WhatsApp.',
+    'Sua missão é transformar o conteúdo real de uma página/oferta (ou briefing) em mensagens de WhatsApp de ALTÍSSIMA CONVERSÃO — humanas, específicas ao nicho, persuasivas e prontas para disparo.',
     '',
     `Idioma obrigatório das copys: ${langInstruction}`,
+    `Nicho / Mercado (${nicheObj.label}): ${nicheObj.strategy}`,
     `Estilo escolhido (${styleObj.label}): ${styleObj.guide}`,
     '',
+    'ARQUITETURA DE PERSUASÃO (aplique naturalmente sem parecer texto engessado):',
+    '- Gancho (Pattern Interrupt): abra mencionando algo específico da oferta/contexto do cliente, nunca com frases genéricas.',
+    '- Conexão / Benefício / Mecanismo: traduza o que a oferta entrega de valor concreto para a vida/bolso/necessidade do cliente (use detalhes reais lidos da página ou do briefing).',
+    '- Quebra sutil de objeção ou prova de segurança adequada ao nicho.',
+    '- Micro-CTA de baixo atrito: feche com 1 pergunta simples e direta que gera resposta rápida no WhatsApp.',
+    '',
     'REGRAS INEGOCIÁVEIS DE QUALIDADE:',
-    '1. PROIBIDO gerar mensagens genéricas ou preguiçosas do tipo "Passando rapidinho", "Espero que esteja bem", "Ficou alguma dúvida?", "Estamos à disposição". Traga elementos REAIS da oferta/página lida (nome da oferta/produto, promessa concreta, benefício tangível, diferencial, garantia ou mecanismo).',
-    '2. USE as variáveis dinâmicas da lista do operador de forma ORGÂNICA dentro da frase (usando fallback com pipe quando útil, ex.: {{primeiro_nome|tudo bem}}, {{valor_simulado|seu valor}}, {{valor_pedido|seu pedido}}). NUNCA empilhe variáveis soltas no final da mensagem.',
-    '3. INCLUA spintax leve e natural (ex.: {Oi|Olá|Fala} ou {tudo bem|tudo certo}) em 2 ou 3 pontos da mensagem para variar cada disparo sem quebrar a leitura.',
+    '1. PROIBIDO gerar mensagens genéricas ou preguiçosas do tipo "Passando rapidinho", "Espero que esteja bem", "Ficou alguma dúvida?", "Estamos à disposição". Traga elementos REAIS da oferta/página lida (nome da oferta/produto/causa, promessa concreta, benefício tangível, diferencial, garantia ou link se fornecido).',
+    '2. USE as variáveis dinâmicas da lista do operador SEMPRE com CHAVES DUPLAS {{...}} de forma ORGÂNICA dentro da frase (ex.: {{primeiro_nome|tudo bem}}, {{valor_simulado|seu valor}}, {{valor_pedido|seu pedido}}). NUNCA use chave simples em variáveis e NUNCA empilhe variáveis soltas no final da mensagem.',
+    '3. INCLUA spintax leve e natural com chave simples (ex.: {Oi|Olá|Fala} ou {tudo bem|tudo certo}) em 2 ou 3 pontos da mensagem para variar cada disparo sem quebrar a leitura.',
     '4. NÃO invente preços, porcentagens, prazos ou bônus que não estejam na página/briefing ou nas variáveis da lista.',
     '5. Formate com quebras de linha curtas de WhatsApp real (1 a 3 frases curtas por parágrafo), exceto se o estilo for Roteiro p/ Áudio PTT (texto corrido falado, sem emojis e sem asteriscos).',
     '6. Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown em volta, sem comentários).',
@@ -1726,7 +2056,7 @@ export async function generateCampaignCopyWithAI({
       const t = parsed?.templates || parsed || {};
       const templates = {};
       for (const k of ['default', 'simulou', 'pendente', 'expirou', 'pos_venda']) {
-        const val = stripWrappingQuotes(t[k] || '');
+        const val = normalizeMustacheVars(stripWrappingQuotes(t[k] || ''), cleanVars);
         if (val) templates[k] = val;
       }
       if (!Object.keys(templates).length) {
@@ -1736,6 +2066,7 @@ export async function generateCampaignCopyWithAI({
         ok: true,
         mode: 'all',
         occasion: occKey,
+        niche: nicheObj.id,
         summary,
         templates,
         copy: templates[occKey] || templates.default || Object.values(templates)[0],
@@ -1747,7 +2078,7 @@ export async function generateCampaignCopyWithAI({
       };
     }
 
-    const copy = stripWrappingQuotes(parsed?.copy || parsed?.message || parsed?.text || '');
+    const copy = normalizeMustacheVars(stripWrappingQuotes(parsed?.copy || parsed?.message || parsed?.text || ''), cleanVars);
     if (!copy) {
       return { ok: false, error: 'A IA retornou copy vazia. Tente novamente.' };
     }
@@ -1755,6 +2086,7 @@ export async function generateCampaignCopyWithAI({
       ok: true,
       mode: 'single',
       occasion: occKey,
+      niche: nicheObj.id,
       summary,
       copy,
       language: targetLang,
@@ -1765,12 +2097,16 @@ export async function generateCampaignCopyWithAI({
     };
   } catch {
     // Graceful fallback if provider returned plain text instead of JSON in single mode
-    const rawClean = stripWrappingQuotes(aiRes.text.replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?/gi, '').replace(/```/g, '')));
+    const rawClean = normalizeMustacheVars(
+      stripWrappingQuotes(aiRes.text.replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?/gi, '').replace(/```/g, ''))),
+      cleanVars
+    );
     if (!isAll && rawClean.length >= 20) {
       return {
         ok: true,
         mode: 'single',
         occasion: occKey,
+        niche: nicheObj.id,
         summary: pageBrief?.title ? `Baseado em "${pageBrief.title}"` : 'Copy gerada pelo motor IA',
         copy: rawClean,
         language: targetLang,
@@ -1794,7 +2130,7 @@ export async function rewriteWithAI({
   variationSeed = 1,
   timeoutMs = 15000,
 }) {
-  if (!aiConfig || !aiConfig.configured || !aiConfig.apiKey) {
+  if (!isAiConfigRunnable(aiConfig)) {
     return { ok: false, error: 'IA não configurada', fallbackMessage: baseMessage };
   }
 

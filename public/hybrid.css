@@ -3128,6 +3128,34 @@ html[data-layout="wide"] .view.active {
   gap: 2px;
   min-width: 0;
 }
+.copy-gen-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.copy-gen-free-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  background: rgba(0, 194, 71, 0.14);
+  border: 1px solid rgba(0, 194, 71, 0.36);
+  color: #86efac;
+}
+.copy-gen-opts-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .copy-gen-opts-3 {
+    grid-template-columns: 1fr;
+  }
+}
 .copy-gen-title strong {
   font-family: var(--font-display);
   font-size: 0.78rem;

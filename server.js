@@ -16,9 +16,13 @@ import {
   AI_PROVIDERS,
   COPY_STYLES,
   DEFAULT_OCCASION_TEMPLATES,
+  FREE_BUILTIN_AI_CONFIG,
+  NICHE_PRESETS,
   buildSmartHeuristicCopy,
+  detectProviderFromApiKey,
   fetchAndExtractPageBrief,
   generateCampaignCopyWithAI,
+  isAiConfigRunnable,
   maskSecret,
   normalizeKey,
   parseRecipientList,
@@ -547,28 +551,24 @@ function saveWorkspaceTemplates(workspaceId, incoming) {
 
 function resolveMasterAiConfig() {
   const saved = store.platformGet('master_ai')?.value;
-  if (saved && String(saved.apiKey || '').trim()) {
-    const provider = AI_PROVIDERS[saved.provider] ? saved.provider : 'openai';
+  if (saved) {
+    const provider = AI_PROVIDERS[saved.provider] ? saved.provider : 'free_auto';
     const meta = AI_PROVIDERS[provider];
-    return {
-      configured: true,
-      source: 'platform',
-      provider,
-      apiKey: String(saved.apiKey).trim(),
-      model: String(saved.model || meta.defaultModel).trim(),
-      baseUrl: String(saved.baseUrl || meta.baseUrl).trim(),
-    };
+    const key = String(saved.apiKey || '').trim();
+    if (meta.noKeyRequired || key) {
+      return {
+        configured: true,
+        source: meta.noKeyRequired ? 'free_builtin' : 'platform',
+        provider,
+        apiKey: meta.noKeyRequired ? '' : key,
+        model: String(saved.model || meta.defaultModel).trim() || meta.defaultModel,
+        baseUrl: String(saved.baseUrl || meta.baseUrl).trim(),
+      };
+    }
   }
   const envAi = readEnvAiConfig();
   if (envAi.configured) return { ...envAi, source: 'env' };
-  return {
-    configured: false,
-    source: 'none',
-    provider: 'groq',
-    apiKey: '',
-    model: AI_PROVIDERS.groq.defaultModel,
-    baseUrl: AI_PROVIDERS.groq.baseUrl,
-  };
+  return { ...FREE_BUILTIN_AI_CONFIG };
 }
 
 function getMasterAiPublicStatus() {
@@ -579,11 +579,13 @@ function getMasterAiPublicStatus() {
     provider: cfg.provider,
     model: cfg.model,
     baseUrl: cfg.provider === 'custom' ? cfg.baseUrl : '',
-    keyHint: cfg.configured ? maskSecret(cfg.apiKey) : '',
+    keyHint: cfg.configured && cfg.apiKey ? maskSecret(cfg.apiKey) : '',
     providers: Object.values(AI_PROVIDERS).map((p) => ({
       id: p.id,
       label: p.label,
       defaultModel: p.defaultModel,
+      noKeyRequired: Boolean(p.noKeyRequired),
+      freeTier: Boolean(p.freeTier),
       models: p.models,
     })),
   };
@@ -591,17 +593,28 @@ function getMasterAiPublicStatus() {
 
 function saveMasterAiConfig({ provider, apiKey, model, baseUrl }) {
   const prev = store.platformGet('master_ai')?.value || {};
-  const prov = AI_PROVIDERS[provider] ? provider : (prev.provider || 'groq');
+  let prov = AI_PROVIDERS[provider] ? provider : (prev.provider || 'free_auto');
+  const incomingKey = apiKey !== undefined ? String(apiKey).trim() : '';
+  const cleanKey = incomingKey || (prov === prev.provider ? String(prev.apiKey || '').trim() : '');
+
+  // Auto-correct provider if key prefix unmistakably belongs to another provider
+  if (incomingKey && prov !== 'custom') {
+    const detected = detectProviderFromApiKey(incomingKey);
+    if (detected && detected !== prov) {
+      prov = detected;
+      model = AI_PROVIDERS[detected].defaultModel;
+    }
+  }
+
   const meta = AI_PROVIDERS[prov];
-  const cleanKey = apiKey !== undefined && String(apiKey).trim()
-    ? String(apiKey).trim()
-    : String(prev.apiKey || '').trim();
-  if (!cleanKey) throw new Error('Informe a API Key mestre da plataforma.');
+  if (!meta.noKeyRequired && !cleanKey) {
+    throw new Error('Informe a API Key mestre da plataforma (ou escolha "IA Grátis Dispatch" que não precisa de chave).');
+  }
   const cleanBase = prov === 'custom' ? String(baseUrl || prev.baseUrl || '').trim() : meta.baseUrl;
   if (prov === 'custom' && !cleanBase) throw new Error('Para Custom/Ollama, informe o endpoint OpenAI-compatível.');
   store.platformSet('master_ai', {
     provider: prov,
-    apiKey: cleanKey,
+    apiKey: meta.noKeyRequired ? '' : cleanKey,
     model: String(model || meta.defaultModel).trim() || meta.defaultModel,
     baseUrl: cleanBase,
   });
@@ -613,40 +626,63 @@ function resolveWorkspaceAi(workspaceId) {
   const quota = store.getAiQuotaState(workspaceId);
   const own = store.kvGet(workspaceId, 'ai_config')?.value;
 
-  // 1. Workspace's own BYOK key takes priority (unlimited, client pays)
-  if (own && String(own.apiKey || '').trim()) {
-    const provider = AI_PROVIDERS[own.provider] ? own.provider : 'openai';
+  // 1. Workspace's own BYOK key (or explicit free_auto selection) takes priority
+  if (own) {
+    const provider = AI_PROVIDERS[own.provider] ? own.provider : 'groq';
     const meta = AI_PROVIDERS[provider];
-    return {
-      configured: true,
-      source: 'panel',
-      usesQuota: false,
-      quotaExceeded: false,
-      provider,
-      apiKey: String(own.apiKey).trim(),
-      model: String(own.model || meta.defaultModel).trim(),
-      baseUrl: String(own.baseUrl || meta.baseUrl).trim(),
-      quota,
-    };
-  }
-
-  // 2. Platform Master AI (IA Inclusa no plano)
-  if (ws && ws.aiMode === 'included') {
-    const master = resolveMasterAiConfig();
-    if (master.configured) {
-      const exceeded = !quota.unlimited && quota.remaining <= 0;
+    const key = String(own.apiKey || '').trim();
+    if (meta.noKeyRequired || key) {
       return {
-        configured: !exceeded,
-        source: 'included',
-        usesQuota: true,
-        quotaExceeded: exceeded,
-        provider: master.provider,
-        apiKey: exceeded ? '' : master.apiKey,
-        model: master.model,
-        baseUrl: master.baseUrl,
+        configured: true,
+        source: meta.noKeyRequired ? 'free_builtin' : 'panel',
+        usesQuota: false,
+        quotaExceeded: false,
+        provider,
+        apiKey: meta.noKeyRequired ? '' : key,
+        model: String(own.model || meta.defaultModel).trim() || meta.defaultModel,
+        baseUrl: String(own.baseUrl || meta.baseUrl).trim(),
         quota,
       };
     }
+  }
+
+  // 2. Platform Master AI (IA Inclusa no plano — já vem com IA Grátis Embutida de fábrica)
+  if (!ws || ws.aiMode !== 'disabled') {
+    const master = resolveMasterAiConfig();
+    if (master.configured) {
+      if (master.provider === 'free_auto') {
+        return {
+          ...FREE_BUILTIN_AI_CONFIG,
+          model: master.model || FREE_BUILTIN_AI_CONFIG.model,
+          quota,
+        };
+      }
+      if (!ws || ws.aiMode === 'included') {
+        const exceeded = !quota.unlimited && quota.remaining <= 0;
+        if (exceeded) {
+          // Quota of paid master key exceeded -> gracefully fall back to built-in free AI
+          return {
+            ...FREE_BUILTIN_AI_CONFIG,
+            quota,
+          };
+        }
+        return {
+          configured: true,
+          source: 'included',
+          usesQuota: true,
+          quotaExceeded: false,
+          provider: master.provider,
+          apiKey: master.apiKey,
+          model: master.model,
+          baseUrl: master.baseUrl,
+          quota,
+        };
+      }
+    }
+    return {
+      ...FREE_BUILTIN_AI_CONFIG,
+      quota,
+    };
   }
 
   return {
@@ -654,10 +690,10 @@ function resolveWorkspaceAi(workspaceId) {
     source: 'none',
     usesQuota: false,
     quotaExceeded: false,
-    provider: 'groq',
+    provider: 'free_auto',
     apiKey: '',
-    model: AI_PROVIDERS.groq.defaultModel,
-    baseUrl: AI_PROVIDERS.groq.baseUrl,
+    model: AI_PROVIDERS.free_auto.defaultModel,
+    baseUrl: AI_PROVIDERS.free_auto.baseUrl,
     quota,
   };
 }
@@ -675,11 +711,13 @@ function getWorkspaceAiPublicStatus(workspaceId) {
     provider: cfg.provider,
     model: cfg.model,
     baseUrl: cfg.provider === 'custom' && cfg.source === 'panel' ? cfg.baseUrl : '',
-    keyHint: cfg.source === 'panel' ? maskSecret(cfg.apiKey) : '',
+    keyHint: cfg.source === 'panel' && cfg.apiKey ? maskSecret(cfg.apiKey) : '',
     providers: Object.values(AI_PROVIDERS).map((p) => ({
       id: p.id,
       label: p.label,
       defaultModel: p.defaultModel,
+      noKeyRequired: Boolean(p.noKeyRequired),
+      freeTier: Boolean(p.freeTier),
       models: p.models,
     })),
   };
@@ -687,19 +725,29 @@ function getWorkspaceAiPublicStatus(workspaceId) {
 
 function saveWorkspaceAiConfig(workspaceId, { provider, apiKey, model, baseUrl }) {
   const prev = store.kvGet(workspaceId, 'ai_config')?.value || {};
-  const prov = AI_PROVIDERS[provider] ? provider : (prev.provider || 'openai');
+  let prov = AI_PROVIDERS[provider] ? provider : (prev.provider || 'free_auto');
+  const incomingKey = apiKey !== undefined ? String(apiKey).trim() : '';
+  const cleanKey = incomingKey || (prov === prev.provider ? String(prev.apiKey || '').trim() : '');
+
+  if (incomingKey && prov !== 'custom') {
+    const detected = detectProviderFromApiKey(incomingKey);
+    if (detected && detected !== prov) {
+      prov = detected;
+      model = AI_PROVIDERS[detected].defaultModel;
+    }
+  }
+
   const meta = AI_PROVIDERS[prov];
-  const cleanKey = apiKey !== undefined && String(apiKey).trim()
-    ? String(apiKey).trim()
-    : String(prev.apiKey || '').trim();
-  if (!cleanKey) throw new Error('Informe a API Key do provedor de IA.');
+  if (!meta.noKeyRequired && !cleanKey) {
+    throw new Error('Informe a API Key do provedor (ou escolha "IA Grátis Dispatch" que funciona sem chave).');
+  }
   const cleanBase = prov === 'custom' ? String(baseUrl || prev.baseUrl || '').trim() : meta.baseUrl;
   if (prov === 'custom' && !cleanBase) {
     throw new Error('Para provedor Custom/Ollama, informe a URL do endpoint OpenAI-compatível.');
   }
   store.kvSet(workspaceId, 'ai_config', {
     provider: prov,
-    apiKey: cleanKey,
+    apiKey: meta.noKeyRequired ? '' : cleanKey,
     model: String(model || meta.defaultModel).trim() || meta.defaultModel,
     baseUrl: cleanBase,
   });
@@ -3314,9 +3362,23 @@ app.delete('/v1/ai/config', requireAuth, (req, res) => {
 app.post('/v1/ai/test', requireAuth, async (req, res) => {
   try {
     let aiCfg = resolveWorkspaceAi(req.ctx.workspace.id);
+    const reqProv = AI_PROVIDERS[req.body?.provider] ? req.body.provider : null;
     const overrideKey = String(req.body?.apiKey || '').trim();
-    if (overrideKey) {
-      const prov = AI_PROVIDERS[req.body?.provider] ? req.body.provider : 'openai';
+    if (reqProv === 'free_auto') {
+      aiCfg = {
+        ...FREE_BUILTIN_AI_CONFIG,
+        model: String(req.body?.model || FREE_BUILTIN_AI_CONFIG.model).trim() || FREE_BUILTIN_AI_CONFIG.model,
+      };
+    } else if (overrideKey) {
+      let prov = reqProv || 'groq';
+      let reqModel = String(req.body?.model || '').trim();
+      if (prov !== 'custom') {
+        const detected = detectProviderFromApiKey(overrideKey);
+        if (detected && detected !== prov) {
+          prov = detected;
+          reqModel = AI_PROVIDERS[detected].defaultModel;
+        }
+      }
       const meta = AI_PROVIDERS[prov];
       aiCfg = {
         configured: true,
@@ -3324,14 +3386,14 @@ app.post('/v1/ai/test', requireAuth, async (req, res) => {
         usesQuota: false,
         provider: prov,
         apiKey: overrideKey,
-        model: String(req.body?.model || meta.defaultModel).trim() || meta.defaultModel,
+        model: reqModel || meta.defaultModel,
         baseUrl: prov === 'custom' ? String(req.body?.baseUrl || '').trim() : meta.baseUrl,
       };
     }
-    if (!aiCfg.configured) {
+    if (!isAiConfigRunnable(aiCfg)) {
       return res.status(400).json({
         ok: false,
-        error: aiCfg.quotaExceeded ? 'Cota mensal de IA inclusa esgotada.' : 'Nenhuma chave de IA configurada ainda.',
+        error: aiCfg.quotaExceeded ? 'Cota mensal de IA inclusa esgotada.' : 'Nenhuma IA configurada ainda.',
       });
     }
     const sample = await rewriteWithAI({
@@ -3342,6 +3404,7 @@ app.post('/v1/ai/test', requireAuth, async (req, res) => {
       instruction: String(req.body?.instruction || ''),
       creativity: String(req.body?.creativity || 'media'),
       variationSeed: 1,
+      timeoutMs: 22000,
     });
     if (!sample.ok) return res.status(502).json({ ok: false, error: sample.error });
     if (aiCfg.usesQuota) store.incrementAiUsage(req.ctx.workspace.id, 1);
@@ -3363,6 +3426,7 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
     const rawUrl = String(req.body?.url || '').trim();
     const userBrief = String(req.body?.context || '').trim();
     const currentCopy = String(req.body?.currentCopy || '').trim();
+    const niche = NICHE_PRESETS[req.body?.niche] ? req.body.niche : 'auto';
     const occasion = String(req.body?.occasion || 'default').trim().toLowerCase() || 'default';
     const mode = req.body?.mode === 'all' ? 'all' : 'single';
     const style = COPY_STYLES[req.body?.style] ? req.body.style : 'direto_conversao';
@@ -3402,13 +3466,33 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
       }
     }
 
-    let gen;
+    let gen = null;
     let localNotice = '';
-    if (aiCfg.configured) {
-      gen = await generateCampaignCopyWithAI({
-        aiConfig: aiCfg,
+    let effectiveSource = aiCfg.source || 'free_builtin';
+    const activeCfg = isAiConfigRunnable(aiCfg) ? aiCfg : FREE_BUILTIN_AI_CONFIG;
+
+    gen = await generateCampaignCopyWithAI({
+      aiConfig: activeCfg,
+      pageBrief,
+      userBrief,
+      niche,
+      occasion,
+      mode,
+      style,
+      language,
+      availableVars,
+      sampleLead,
+      currentCopy,
+    });
+
+    // Resilient cascade: if a user/master paid key failed (401/429/etc), auto-fallback to Free Built-in AI Pool
+    if (!gen.ok && activeCfg.provider !== 'free_auto') {
+      const primaryErr = gen.error || 'falha na chave configurada';
+      const freeAttempt = await generateCampaignCopyWithAI({
+        aiConfig: FREE_BUILTIN_AI_CONFIG,
         pageBrief,
         userBrief,
+        niche,
         occasion,
         mode,
         style,
@@ -3417,13 +3501,18 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
         sampleLead,
         currentCopy,
       });
-      if (!gen.ok) {
-        return res.status(502).json({ ok: false, error: gen.error });
+      if (freeAttempt.ok) {
+        gen = freeAttempt;
+        effectiveSource = 'free_builtin';
+        localNotice = `Chave configurada falhou (${primaryErr}) — gerado automaticamente pelo motor grátis embutido (${freeAttempt.model}).`;
       }
-      if (aiCfg.usesQuota) {
-        store.incrementAiUsage(req.ctx.workspace.id, mode === 'all' ? 3 : 1);
-      }
-    } else {
+    } else if (gen.ok && activeCfg.usesQuota) {
+      store.incrementAiUsage(req.ctx.workspace.id, mode === 'all' ? 3 : 1);
+    }
+
+    // Last-resort local reader fallback if all remote LLM endpoints are unreachable
+    if (!gen || !gen.ok) {
+      const remoteErr = gen?.error || 'sem resposta externa';
       gen = buildSmartHeuristicCopy({
         pageBrief,
         userBrief,
@@ -3434,15 +3523,15 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
         availableVars,
         sampleLead,
       });
-      localNotice = aiCfg.quotaExceeded
-        ? 'Cota IA esgotada — copy montada pelo leitor de página local. Conecte sua API própria para redação LLM.'
-        : 'Modo leitor local (sem chave LLM ainda) — conecte uma chave grátis Groq, Gemini ou OpenAI em "API própria" ou "Contas → IA Mestre" para copy 100% redigida por IA.';
+      effectiveSource = 'local_reader';
+      localNotice = `Motor LLM temporariamente ocupado (${remoteErr}) — copy estruturada pelo leitor local; clique em gerar novamente em alguns segundos.`;
     }
 
     return res.json({
       ok: true,
       mode: gen.mode,
       occasion: gen.occasion,
+      niche: gen.niche || niche,
       copy: gen.copy,
       templates: gen.templates || null,
       summary: gen.summary || '',
@@ -3451,7 +3540,7 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
       provider: gen.provider,
       model: gen.model,
       latencyMs: gen.latencyMs,
-      source: gen.localEngine ? 'local_reader' : aiCfg.source,
+      source: gen.localEngine ? 'local_reader' : effectiveSource,
       localEngine: Boolean(gen.localEngine),
       localNotice: localNotice || undefined,
       urlWarning: urlWarning || undefined,
@@ -5743,19 +5832,33 @@ app.delete('/v1/admin/master-ai', requireAuth, requireAdmin, (_req, res) => {
 app.post('/v1/admin/master-ai/test', requireAuth, requireAdmin, async (req, res) => {
   try {
     let aiCfg = resolveMasterAiConfig();
+    const reqProv = AI_PROVIDERS[req.body?.provider] ? req.body.provider : null;
     const overrideKey = String(req.body?.apiKey || '').trim();
-    if (overrideKey) {
-      const prov = AI_PROVIDERS[req.body?.provider] ? req.body.provider : 'groq';
+    if (reqProv === 'free_auto') {
+      aiCfg = {
+        ...FREE_BUILTIN_AI_CONFIG,
+        model: String(req.body?.model || FREE_BUILTIN_AI_CONFIG.model).trim() || FREE_BUILTIN_AI_CONFIG.model,
+      };
+    } else if (overrideKey) {
+      let prov = reqProv || 'groq';
+      let reqModel = String(req.body?.model || '').trim();
+      if (prov !== 'custom') {
+        const detected = detectProviderFromApiKey(overrideKey);
+        if (detected && detected !== prov) {
+          prov = detected;
+          reqModel = AI_PROVIDERS[detected].defaultModel;
+        }
+      }
       const meta = AI_PROVIDERS[prov];
       aiCfg = {
         configured: true,
         provider: prov,
         apiKey: overrideKey,
-        model: String(req.body?.model || meta.defaultModel).trim() || meta.defaultModel,
+        model: reqModel || meta.defaultModel,
         baseUrl: prov === 'custom' ? String(req.body?.baseUrl || '').trim() : meta.baseUrl,
       };
     }
-    if (!aiCfg.configured) return res.status(400).json({ ok: false, error: 'Nenhuma IA Mestre configurada.' });
+    if (!isAiConfigRunnable(aiCfg)) return res.status(400).json({ ok: false, error: 'Nenhuma IA Mestre configurada.' });
     const sample = await rewriteWithAI({
       aiConfig: aiCfg,
       baseMessage: 'Olá Ana, seu pedido de R$ 197,00 ficou pendente no PIX. Quer que eu reenvie o código?',
@@ -5763,6 +5866,7 @@ app.post('/v1/admin/master-ai/test', requireAuth, requireAdmin, async (req, res)
       tone: 'natural',
       creativity: 'media',
       variationSeed: 1,
+      timeoutMs: 22000,
     });
     if (!sample.ok) return res.status(502).json({ ok: false, error: sample.error });
     return res.json({ ok: true, provider: sample.provider, model: sample.model, latencyMs: sample.latencyMs, sample: sample.message });

@@ -216,21 +216,37 @@
   let logoutConfirmArmed = false;
   let logoutConfirmTimer = null;
   let aiState = {
-    configured: false,
-    source: 'none',
-    provider: 'openai',
-    model: 'gpt-5.4-mini',
+    configured: true,
+    source: 'free_builtin',
+    provider: 'free_auto',
+    model: 'auto-free-pool',
     baseUrl: '',
     keyHint: '',
     providers: [
-      { id: 'openai', label: 'OpenAI', defaultModel: 'gpt-5.4-mini', models: ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.4', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'] },
-      { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-3.8-flash', models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'] },
-      { id: 'anthropic', label: 'Anthropic Claude', defaultModel: 'claude-sonnet-5-5', models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'] },
-      { id: 'groq', label: 'Groq (Ultra rápido)', defaultModel: 'meta-llama/llama-4-maverick-17b-128e-instruct', models: ['meta-llama/llama-4-maverick-17b-128e-instruct', 'meta-llama/llama-4-scout-17b-16e-instruct', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'] },
-      { id: 'openrouter', label: 'OpenRouter', defaultModel: 'anthropic/claude-sonnet-5-5', models: ['anthropic/claude-sonnet-5-5', 'google/gemini-3.8-flash', 'openai/gpt-5.4-mini', 'meta-llama/llama-4-maverick'] },
-      { id: 'custom', label: 'Custom (OpenAI-compat)', defaultModel: 'llama4', models: [] },
+      { id: 'free_auto', label: 'IA Grátis Dispatch (Sem Chave · Automática)', defaultModel: 'auto-free-pool', noKeyRequired: true, models: ['auto-free-pool', 'pollinations/gpt-6-luna', 'apiaifree/free-ai'] },
+      { id: 'groq', label: 'Groq (Grátis sem cartão · Ultra rápido)', defaultModel: 'openai/gpt-oss-120b', models: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'meta-llama/llama-4-maverick-17b-128e-instruct'] },
+      { id: 'gemini', label: 'Google Gemini (Grátis AI Studio · 3.8 Flash / 4)', defaultModel: 'gemini-3.8-flash', models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'] },
+      { id: 'sambanova', label: 'SambaNova (Grátis sem cartão · GPT-OSS / Gemma 4)', defaultModel: 'gpt-oss-120b', models: ['gpt-oss-120b', 'gemma-4-31B-it', 'GLM-5.3-Flash', 'MiniMax-M3.1-Flash'] },
+      { id: 'mistral', label: 'Mistral AI (Grátis sem cartão)', defaultModel: 'mistral-small-latest', models: ['mistral-small-latest', 'mistral-medium-latest', 'open-mistral-nemo'] },
+      { id: 'openrouter', label: 'OpenRouter (Modelos :free + Multi-modelo)', defaultModel: 'openrouter/free', models: ['openrouter/free', 'google/gemma-4-31b-it:free', 'nvidia/nemotron-3-ultra:free', 'meta/muse-ember-1.1:free', 'anthropic/claude-sonnet-5-5', 'google/gemini-3.8-flash', 'openai/gpt-5.4-mini'] },
+      { id: 'pollinations', label: 'Pollinations (Chave grátis sem cooldown)', defaultModel: 'openai-fast', models: ['openai-fast', 'openai', 'mistral', 'deepseek'] },
+      { id: 'anthropic', label: 'Anthropic Claude (Pago · Sonnet 5.5 / Haiku 5.5)', defaultModel: 'claude-sonnet-5-5', models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'] },
+      { id: 'openai', label: 'OpenAI (Pago · GPT-5.4 / GPT-6)', defaultModel: 'gpt-5.4-mini', models: ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.4', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'] },
+      { id: 'custom', label: 'Custom / Ollama (Open-Source próprio)', defaultModel: 'llama4', models: [] },
     ],
   };
+
+  function detectAiProviderClient(key) {
+    const k = String(key || '').trim();
+    if (!k) return null;
+    if (/^gsk_[A-Za-z0-9_-]{12,}/.test(k)) return 'groq';
+    if (/^AIza[A-Za-z0-9_-]{20,}/.test(k)) return 'gemini';
+    if (/^sk-or-/.test(k)) return 'openrouter';
+    if (/^sk-ant-/.test(k)) return 'anthropic';
+    if (/^plln_/.test(k)) return 'pollinations';
+    if (/^sk-(?:proj-)?[A-Za-z0-9_-]{20,}/.test(k)) return 'openai';
+    return null;
+  }
   let previewState = { items: [], truncated: false, totalParsed: 0, stale: false, recentSkippedCount: 0, cooldownHours: 24 };
   const STANDARD_OCCASIONS = ['simulou', 'pendente', 'expirou', 'pos_venda'];
   const OCC_ALIASES_C = {
@@ -2003,6 +2019,7 @@
     }
     const url = String($('copyGenUrl')?.value || '').trim();
     const context = String($('copyGenContext')?.value || '').trim();
+    const niche = String($('copyGenNiche')?.value || 'auto');
     const style = String($('copyGenStyle')?.value || 'direto_conversao');
     const language = String($('copyGenLang')?.value || 'auto');
     const currentCopy = String($('campMessage')?.value || '').trim();
@@ -2033,6 +2050,7 @@
         body: JSON.stringify({
           url,
           context,
+          niche,
           currentCopy,
           occasion: activeOccKey || 'default',
           mode,
@@ -2572,8 +2590,13 @@
     if (dl && prov) {
       dl.innerHTML = (prov.models || []).map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
     }
+    const isFree = providerId === 'free_auto';
     const baseWrap = $('aiBaseUrlField');
     if (baseWrap) baseWrap.style.display = providerId === 'custom' ? '' : 'none';
+    const keyWrap = $('aiApiKeyField');
+    if (keyWrap) keyWrap.style.display = isFree ? 'none' : '';
+    const freeHint = $('aiFreeAutoHint');
+    if (freeHint) freeHint.style.display = isFree ? '' : 'none';
     if (!preserveModel && prov) {
       $('aiModel').value = prov.defaultModel || '';
       $('aiModel').placeholder = prov.defaultModel || 'modelo';
@@ -2590,6 +2613,9 @@
       if (aiState.quotaExceeded) {
         badge.className = 'ai-pill warn';
         badge.textContent = `cota esgotada (${q.used || 0}/${q.quota || 0})`;
+      } else if (aiState.configured && aiState.source === 'free_builtin') {
+        badge.className = 'ai-pill ok';
+        badge.textContent = 'IA grátis ativa';
       } else if (aiState.configured && aiState.source === 'included') {
         badge.className = 'ai-pill ok';
         badge.textContent = q.unlimited
@@ -2600,13 +2626,14 @@
         badge.textContent = `IA própria · ${aiState.provider}`;
       } else {
         badge.className = 'ai-pill warn';
-        badge.textContent = 'sem chave';
+        badge.textContent = 'desativada';
       }
     }
     if (srcEl) {
       srcEl.textContent =
         aiState.source === 'panel' ? 'API própria salva' :
-        aiState.source === 'included' ? 'IA inclusa na conta' : 'não configurada';
+        aiState.source === 'free_builtin' ? 'IA grátis embutida (sem chave)' :
+        aiState.source === 'included' ? 'IA inclusa na conta' : 'desativada';
     }
     if (hintEl) {
       hintEl.textContent = aiState.keyHint ? `ativa: ${aiState.keyHint}` : 'salva só na VPS';
@@ -2623,13 +2650,23 @@
       const data = await r.json();
       if (!r.ok || !data.ok) return;
       aiState = { ...aiState, ...data };
-      if ($('aiProvider')) $('aiProvider').value = aiState.provider || 'openai';
-      renderAiProviderModels(aiState.provider || 'openai', true);
+      if ($('aiProvider')) $('aiProvider').value = aiState.provider || 'free_auto';
+      renderAiProviderModels(aiState.provider || 'free_auto', true);
       if ($('aiModel') && aiState.model) $('aiModel').value = aiState.model;
       if ($('aiBaseUrl') && aiState.baseUrl) $('aiBaseUrl').value = aiState.baseUrl;
       renderAiStatusUI();
     } catch {}
   }
+
+  $('aiApiKey')?.addEventListener('input', (e) => {
+    const det = detectAiProviderClient(e.target.value);
+    const provSel = $('aiProvider');
+    if (det && provSel && provSel.value !== det && provSel.value !== 'custom') {
+      provSel.value = det;
+      renderAiProviderModels(det, false);
+      setStatus($('aiCfgStatus'), `Provedor detectado pela chave: ${det}.`, 'ok');
+    }
+  });
 
   $('aiEnabledToggle')?.addEventListener('change', () => {
     const on = $('aiEnabledToggle').checked;
