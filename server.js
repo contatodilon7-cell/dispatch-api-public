@@ -885,6 +885,7 @@ function lockClientPanelTheme(cfg) {
     posY: clampNum(base.posY, 0, 100, 50),
     bright: clampNum(base.bright, 30, 125, 100),
     scrim: clampNum(base.scrim, 0, 85, 14),
+    stageOverlay: base.stageOverlay === 'limpo' ? 'limpo' : 'checker',
   };
 }
 
@@ -1888,7 +1889,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.3.12',
+    version: '3.3.13',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),

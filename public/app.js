@@ -387,6 +387,7 @@
     if (!LOGO_PRESETS.some((p) => p.id === merged.logoPreset)) merged.logoPreset = DEFAULT_THEME.logoPreset;
     merged.customLogo = '';
     merged.title = 'DISPATCH';
+    merged.stageOverlay = merged.stageOverlay === 'limpo' ? 'limpo' : 'checker';
     if (!SYMBOL_PACKS[merged.symbolPack]) merged.symbolPack = DEFAULT_THEME.symbolPack;
     if (!['tatico', 'cyber', 'imperial', 'brutal'].includes(merged.fontPack)) merged.fontPack = DEFAULT_THEME.fontPack;
     const cw = Number(merged.consoleWidth || 0);
@@ -560,6 +561,7 @@
       posY: clampNum(stored.posY, 0, 100, 50),
       bright: clampNum(stored.bright, 30, 125, 100),
       scrim: clampNum(stored.scrim, 0, 85, 14),
+      stageOverlay: stored.stageOverlay === 'limpo' ? 'limpo' : 'checker',
     };
   }
 
@@ -1093,7 +1095,11 @@
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, mottoStyle: btn.dataset.mottoStyleOpt }));
   });
   document.querySelectorAll('[data-stage-overlay-opt]').forEach((btn) => {
-    btn.addEventListener('click', () => applyTheme({ ...themeCfg, stageOverlay: btn.dataset.stageOverlayOpt }));
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.stageOverlayOpt === 'limpo' ? 'limpo' : 'checker';
+      applyTheme({ ...themeCfg, stageOverlay: next });
+      saveClientThemeNow('');
+    });
   });
   document.querySelectorAll('[data-flag-bar-opt]').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, flagBar: btn.dataset.flagBarOpt }));
