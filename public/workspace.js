@@ -164,10 +164,10 @@
   }
 
   const PLAN_PRESETS = {
-    teste: { planName: 'Teste', planCycle: 'weekly', days: 7, monthlySendLimit: 200, maxChannels: 1, aiMonthlyQuota: 50 },
-    semanal: { planName: 'Semanal', planCycle: 'weekly', days: 7, monthlySendLimit: 1200, maxChannels: 1, aiMonthlyQuota: 400 },
-    mensal: { planName: 'Mensal', planCycle: 'monthly', days: 30, monthlySendLimit: 5000, maxChannels: 2, aiMonthlyQuota: 2000 },
-    pro: { planName: 'Pro', planCycle: 'monthly', days: 30, monthlySendLimit: 15000, maxChannels: 5, aiMonthlyQuota: 5000 },
+    teste: { planName: 'Teste', planCycle: 'weekly', days: 3, monthlySendLimit: 100, maxChannels: 1, aiMonthlyQuota: 30 },
+    semanal: { planName: 'Semanal', planCycle: 'weekly', days: 7, monthlySendLimit: 250, maxChannels: 1, aiMonthlyQuota: 100 },
+    mensal: { planName: 'Mensal', planCycle: 'monthly', days: 30, monthlySendLimit: 800, maxChannels: 2, aiMonthlyQuota: 350 },
+    pro: { planName: 'Pro', planCycle: 'monthly', days: 30, monthlySendLimit: 2500, maxChannels: 5, aiMonthlyQuota: 1000 },
   };
 
   function quotaLine(sq, ws) {
@@ -2068,13 +2068,13 @@
       const wsName = chkBtn.dataset.wsName || 'Conta';
       const choice = prompt(
         `Gerar Pix QR Code Mercado Pago para "${wsName}":\n` +
-        `1 = Mensal (30d · 5.000)\n` +
-        `2 = Semanal (7d · 1.200)\n` +
-        `3 = Pro (30d · 15.000)\n` +
-        `4 = Teste (7d · 200)\n` +
-        `5 = +1.000 créditos\n` +
-        `6 = +3.000 créditos\n` +
-        `7 = +5.000 créditos\n` +
+        `1 = Mensal (30d · 800 · R$ 697)\n` +
+        `2 = Semanal (7d · 250 · R$ 297)\n` +
+        `3 = Pro (30d · 2.500 · R$ 1.497)\n` +
+        `4 = Teste (3d · 100 · R$ 97)\n` +
+        `5 = Start (+500 · R$ 197)\n` +
+        `6 = Turbo (+1.300 · R$ 397)\n` +
+        `7 = Escala (+3.300 · R$ 797)\n` +
         `(Ou digite S1/S2/S3 para link Stripe)`,
         '1'
       );
@@ -2738,19 +2738,19 @@
       if ($('billSupportWa') && !$('billSupportWa').matches(':focus')) $('billSupportWa').value = c.supportWhatsapp || '';
       if ($('billPublicSignup')) $('billPublicSignup').checked = c.publicSignupEnabled !== false;
       if ($('billSignupRecovery')) $('billSignupRecovery').checked = c.signupRecoveryEnabled !== false;
-      if ($('billTestPrice') && !$('billTestPrice').matches(':focus')) $('billTestPrice').value = ((c.testPriceCents || 3700) / 100).toFixed(2);
-      if ($('billWeeklyPrice') && !$('billWeeklyPrice').matches(':focus')) $('billWeeklyPrice').value = (c.weeklyPriceCents / 100).toFixed(2);
-      if ($('billMonthlyPrice') && !$('billMonthlyPrice').matches(':focus')) $('billMonthlyPrice').value = (c.monthlyPriceCents / 100).toFixed(2);
-      if ($('billProPrice') && !$('billProPrice').matches(':focus')) $('billProPrice').value = ((c.proPriceCents || 59700) / 100).toFixed(2);
-      if ($('billCredit1Amt') && !$('billCredit1Amt').matches(':focus')) $('billCredit1Amt').value = String(c.creditPack1Amount || c.creditPackAmount || 1000);
+      if ($('billTestPrice') && !$('billTestPrice').matches(':focus')) $('billTestPrice').value = ((c.testPriceCents || 9700) / 100).toFixed(2);
+      if ($('billWeeklyPrice') && !$('billWeeklyPrice').matches(':focus')) $('billWeeklyPrice').value = ((c.weeklyPriceCents || 29700) / 100).toFixed(2);
+      if ($('billMonthlyPrice') && !$('billMonthlyPrice').matches(':focus')) $('billMonthlyPrice').value = ((c.monthlyPriceCents || 69700) / 100).toFixed(2);
+      if ($('billProPrice') && !$('billProPrice').matches(':focus')) $('billProPrice').value = ((c.proPriceCents || 149700) / 100).toFixed(2);
+      if ($('billCredit1Amt') && !$('billCredit1Amt').matches(':focus')) $('billCredit1Amt').value = String(c.creditPack1Amount || c.creditPackAmount || 500);
       if ($('billCredit1Bonus') && !$('billCredit1Bonus').matches(':focus')) $('billCredit1Bonus').value = String(c.creditPack1Bonus ?? 0);
-      if ($('billCreditPrice') && !$('billCreditPrice').matches(':focus')) $('billCreditPrice').value = ((c.creditPack1PriceCents || c.creditPackPriceCents || 7900) / 100).toFixed(2);
-      if ($('billCredit2Amt') && !$('billCredit2Amt').matches(':focus')) $('billCredit2Amt').value = String(c.creditPack2Amount || 3000);
-      if ($('billCredit2Bonus') && !$('billCredit2Bonus').matches(':focus')) $('billCredit2Bonus').value = String(c.creditPack2Bonus ?? 500);
-      if ($('billCredit2Price') && !$('billCredit2Price').matches(':focus')) $('billCredit2Price').value = ((c.creditPack2PriceCents || 18900) / 100).toFixed(2);
-      if ($('billCredit3Amt') && !$('billCredit3Amt').matches(':focus')) $('billCredit3Amt').value = String(c.creditPack3Amount || 5000);
-      if ($('billCredit3Bonus') && !$('billCredit3Bonus').matches(':focus')) $('billCredit3Bonus').value = String(c.creditPack3Bonus ?? 1500);
-      if ($('billCredit3Price') && !$('billCredit3Price').matches(':focus')) $('billCredit3Price').value = ((c.creditPack3PriceCents || 27900) / 100).toFixed(2);
+      if ($('billCreditPrice') && !$('billCreditPrice').matches(':focus')) $('billCreditPrice').value = ((c.creditPack1PriceCents || c.creditPackPriceCents || 19700) / 100).toFixed(2);
+      if ($('billCredit2Amt') && !$('billCredit2Amt').matches(':focus')) $('billCredit2Amt').value = String(c.creditPack2Amount || 1000);
+      if ($('billCredit2Bonus') && !$('billCredit2Bonus').matches(':focus')) $('billCredit2Bonus').value = String(c.creditPack2Bonus ?? 300);
+      if ($('billCredit2Price') && !$('billCredit2Price').matches(':focus')) $('billCredit2Price').value = ((c.creditPack2PriceCents || 39700) / 100).toFixed(2);
+      if ($('billCredit3Amt') && !$('billCredit3Amt').matches(':focus')) $('billCredit3Amt').value = String(c.creditPack3Amount || 2500);
+      if ($('billCredit3Bonus') && !$('billCredit3Bonus').matches(':focus')) $('billCredit3Bonus').value = String(c.creditPack3Bonus ?? 800);
+      if ($('billCredit3Price') && !$('billCredit3Price').matches(':focus')) $('billCredit3Price').value = ((c.creditPack3PriceCents || 79700) / 100).toFixed(2);
       if ($('billStripeKey') && !$('billStripeKey').matches(':focus')) {
         $('billStripeKey').value = '';
         $('billStripeKey').placeholder = c.hasStripeSecretKey ? `Ativa (${c.stripeSecretKeyMasked || 'env'}) · vazio mantém` : 'sk_live_...';
@@ -2806,19 +2806,19 @@
         supportWhatsapp: ($('billSupportWa')?.value || '').trim(),
         publicSignupEnabled: Boolean($('billPublicSignup')?.checked),
         signupRecoveryEnabled: Boolean($('billSignupRecovery')?.checked),
-        testPriceCents: Math.round((Number($('billTestPrice')?.value || 37) || 37) * 100),
-        weeklyPriceCents: Math.round((Number($('billWeeklyPrice')?.value || 97) || 97) * 100),
-        monthlyPriceCents: Math.round((Number($('billMonthlyPrice')?.value || 297) || 297) * 100),
-        proPriceCents: Math.round((Number($('billProPrice')?.value || 597) || 597) * 100),
-        creditPack1Amount: Math.max(50, Math.round(Number($('billCredit1Amt')?.value || 1000) || 1000)),
+        testPriceCents: Math.round((Number($('billTestPrice')?.value || 97) || 97) * 100),
+        weeklyPriceCents: Math.round((Number($('billWeeklyPrice')?.value || 297) || 297) * 100),
+        monthlyPriceCents: Math.round((Number($('billMonthlyPrice')?.value || 697) || 697) * 100),
+        proPriceCents: Math.round((Number($('billProPrice')?.value || 1497) || 1497) * 100),
+        creditPack1Amount: Math.max(50, Math.round(Number($('billCredit1Amt')?.value || 500) || 500)),
         creditPack1Bonus: Math.max(0, Math.round(Number($('billCredit1Bonus')?.value || 0) || 0)),
-        creditPack1PriceCents: Math.round((Number($('billCreditPrice')?.value || 79) || 79) * 100),
-        creditPack2Amount: Math.max(50, Math.round(Number($('billCredit2Amt')?.value || 3000) || 3000)),
+        creditPack1PriceCents: Math.round((Number($('billCreditPrice')?.value || 197) || 197) * 100),
+        creditPack2Amount: Math.max(50, Math.round(Number($('billCredit2Amt')?.value || 1000) || 1000)),
         creditPack2Bonus: Math.max(0, Math.round(Number($('billCredit2Bonus')?.value || 0) || 0)),
-        creditPack2PriceCents: Math.round((Number($('billCredit2Price')?.value || 189) || 189) * 100),
-        creditPack3Amount: Math.max(50, Math.round(Number($('billCredit3Amt')?.value || 5000) || 5000)),
+        creditPack2PriceCents: Math.round((Number($('billCredit2Price')?.value || 397) || 397) * 100),
+        creditPack3Amount: Math.max(50, Math.round(Number($('billCredit3Amt')?.value || 2500) || 2500)),
         creditPack3Bonus: Math.max(0, Math.round(Number($('billCredit3Bonus')?.value || 0) || 0)),
-        creditPack3PriceCents: Math.round((Number($('billCredit3Price')?.value || 279) || 279) * 100),
+        creditPack3PriceCents: Math.round((Number($('billCredit3Price')?.value || 797) || 797) * 100),
         stripeSecretKey: sk || '__KEEP__',
         stripeWebhookSecret: wh || '__KEEP__',
       }),

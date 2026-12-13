@@ -24,47 +24,47 @@ export const DEFAULT_BILLING_CONFIG = {
   supportWhatsapp: '',
   stripeSecretKey: '',
   stripeWebhookSecret: '',
-  testPriceCents: 3700,
-  weeklyPriceCents: 9700,
-  monthlyPriceCents: 29700,
-  proPriceCents: 59700,
-  creditPack1Amount: 1000,
+  testPriceCents: 9700,
+  weeklyPriceCents: 29700,
+  monthlyPriceCents: 69700,
+  proPriceCents: 149700,
+  creditPack1Amount: 500,
   creditPack1Bonus: 0,
-  creditPack1PriceCents: 7900,
-  creditPack2Amount: 3000,
-  creditPack2Bonus: 500,
-  creditPack2PriceCents: 18900,
-  creditPack3Amount: 5000,
-  creditPack3Bonus: 1500,
-  creditPack3PriceCents: 27900,
-  creditPackAmount: 1000,
-  creditPackPriceCents: 7900,
+  creditPack1PriceCents: 19700,
+  creditPack2Amount: 1000,
+  creditPack2Bonus: 300,
+  creditPack2PriceCents: 39700,
+  creditPack3Amount: 2500,
+  creditPack3Bonus: 800,
+  creditPack3PriceCents: 79700,
+  creditPackAmount: 500,
+  creditPackPriceCents: 19700,
   currency: 'brl',
 };
 
 export function buildBillingCatalog(cfg = {}) {
   const c = { ...DEFAULT_BILLING_CONFIG, ...(cfg || {}) };
-  const testPrice = Math.max(100, Math.round(Number(c.testPriceCents || 3700)));
-  const weeklyPrice = Math.max(100, Math.round(Number(c.weeklyPriceCents || 9700)));
-  const monthlyPrice = Math.max(100, Math.round(Number(c.monthlyPriceCents || 29700)));
-  const proPrice = Math.max(100, Math.round(Number(c.proPriceCents || 59700)));
+  const testPrice = Math.max(100, Math.round(Number(c.testPriceCents || 9700)));
+  const weeklyPrice = Math.max(100, Math.round(Number(c.weeklyPriceCents || 29700)));
+  const monthlyPrice = Math.max(100, Math.round(Number(c.monthlyPriceCents || 69700)));
+  const proPrice = Math.max(100, Math.round(Number(c.proPriceCents || 149700)));
 
-  const p1Amt = Math.max(50, Math.round(Number(c.creditPack1Amount || c.creditPackAmount || 1000)));
+  const p1Amt = Math.max(50, Math.round(Number(c.creditPack1Amount || c.creditPackAmount || 500)));
   const p1Bonus = Math.max(0, Math.round(Number(c.creditPack1Bonus ?? 0) || 0));
   const p1Total = p1Amt + p1Bonus;
-  const p1Price = Math.max(100, Math.round(Number(c.creditPack1PriceCents || c.creditPackPriceCents || 7900)));
+  const p1Price = Math.max(100, Math.round(Number(c.creditPack1PriceCents || c.creditPackPriceCents || 19700)));
 
-  const p2Amt = Math.max(50, Math.round(Number(c.creditPack2Amount || 3000)));
-  const p2Bonus = Math.max(0, Math.round(Number(c.creditPack2Bonus ?? 500) || 0));
+  const p2Amt = Math.max(50, Math.round(Number(c.creditPack2Amount || 1000)));
+  const p2Bonus = Math.max(0, Math.round(Number(c.creditPack2Bonus ?? 300) || 0));
   const p2Total = p2Amt + p2Bonus;
-  const p2Price = Math.max(100, Math.round(Number(c.creditPack2PriceCents || 18900)));
+  const p2Price = Math.max(100, Math.round(Number(c.creditPack2PriceCents || 39700)));
 
-  const p3Amt = Math.max(50, Math.round(Number(c.creditPack3Amount || 5000)));
-  const p3Bonus = Math.max(0, Math.round(Number(c.creditPack3Bonus ?? 1500) || 0));
+  const p3Amt = Math.max(50, Math.round(Number(c.creditPack3Amount || 2500)));
+  const p3Bonus = Math.max(0, Math.round(Number(c.creditPack3Bonus ?? 800) || 0));
   const p3Total = p3Amt + p3Bonus;
-  const p3Price = Math.max(100, Math.round(Number(c.creditPack3PriceCents || 27900)));
+  const p3Price = Math.max(100, Math.round(Number(c.creditPack3PriceCents || 79700)));
 
-  const baseUnitCents = p1Total > 0 ? (p1Price / p1Total) : 7.9;
+  const baseUnitCents = p1Total > 0 ? (p1Price / p1Total) : 39.4;
   const p2Anchor = Math.round(p2Total * baseUnitCents);
   const p2SavingsPct = p2Anchor > p2Price ? Math.round((1 - (p2Price / p2Anchor)) * 100) : 0;
   const p3Anchor = Math.round(p3Total * baseUnitCents);
@@ -85,16 +85,16 @@ export function buildBillingCatalog(cfg = {}) {
       badge: 'Sem risco',
       featured: false,
       cycle: 'weekly',
-      days: 7,
-      sendLimit: 200,
+      days: 3,
+      sendLimit: 100,
       maxChannels: 1,
-      aiQuota: 50,
+      aiQuota: 30,
       priceCents: testPrice,
       anchorPriceCents: 0,
       savingsCents: 0,
-      dailyCents: Math.round(testPrice / 7),
+      dailyCents: Math.round(testPrice / 3),
       ctaLabel: 'Começar no Teste',
-      desc: 'Valide seu 1º disparo real com 1 chip e modo chip novo.',
+      desc: 'Valide seu 1º disparo real em 3 dias com 1 chip e modo chip novo.',
     },
     {
       key: 'semanal',
@@ -106,15 +106,15 @@ export function buildBillingCatalog(cfg = {}) {
       featured: false,
       cycle: 'weekly',
       days: 7,
-      sendLimit: 1200,
+      sendLimit: 250,
       maxChannels: 1,
-      aiQuota: 400,
+      aiQuota: 100,
       priceCents: weeklyPrice,
       anchorPriceCents: 0,
       savingsCents: 0,
       dailyCents: Math.round(weeklyPrice / 7),
       ctaLabel: 'Ativar Semanal',
-      desc: '7 dias intensos para girar caixa com validação de WhatsApp e tracking.',
+      desc: '7 dias de licença ativa com validação de WhatsApp, IA e recargas sob demanda.',
     },
     {
       key: 'mensal',
@@ -126,15 +126,15 @@ export function buildBillingCatalog(cfg = {}) {
       featured: true,
       cycle: 'monthly',
       days: 30,
-      sendLimit: 5000,
+      sendLimit: 800,
       maxChannels: 2,
-      aiQuota: 2000,
+      aiQuota: 350,
       priceCents: monthlyPrice,
       anchorPriceCents: monthlySavings >= 500 ? monthlyAnchor : 0,
       savingsCents: monthlySavings >= 500 ? monthlySavings : 0,
       dailyCents: Math.round(monthlyPrice / 30),
       ctaLabel: 'Ativar Mensal agora',
-      desc: '2 chips simultâneos, 4x mais disparos e custo diário menor que o semanal.',
+      desc: '2 chips simultâneos, 3x mais disparos iniciais e custo diário quase metade do semanal.',
     },
     {
       key: 'pro',
@@ -146,9 +146,9 @@ export function buildBillingCatalog(cfg = {}) {
       featured: false,
       cycle: 'monthly',
       days: 30,
-      sendLimit: 15000,
+      sendLimit: 2500,
       maxChannels: 5,
-      aiQuota: 5000,
+      aiQuota: 1000,
       priceCents: proPrice,
       anchorPriceCents: proSavings >= 500 ? proAnchor : 0,
       savingsCents: proSavings >= 500 ? proSavings : 0,

@@ -4992,21 +4992,21 @@ function getPublicBillingConfig(req) {
     stripeSecretKeyMasked: c.stripeSecretKey ? `${c.stripeSecretKey.slice(0, 7)}••••${c.stripeSecretKey.slice(-4)}` : '',
     hasStripeWebhookSecret: Boolean(c.stripeWebhookSecret),
     stripeWebhookSecretMasked: c.stripeWebhookSecret ? `${c.stripeWebhookSecret.slice(0, 8)}••••${c.stripeWebhookSecret.slice(-4)}` : '',
-    testPriceCents: Number(c.testPriceCents || 3700),
-    weeklyPriceCents: Number(c.weeklyPriceCents || 9700),
-    monthlyPriceCents: Number(c.monthlyPriceCents || 29700),
-    proPriceCents: Number(c.proPriceCents || 59700),
-    creditPack1Amount: Number(c.creditPack1Amount || c.creditPackAmount || 1000),
+    testPriceCents: Number(c.testPriceCents || 9700),
+    weeklyPriceCents: Number(c.weeklyPriceCents || 29700),
+    monthlyPriceCents: Number(c.monthlyPriceCents || 69700),
+    proPriceCents: Number(c.proPriceCents || 149700),
+    creditPack1Amount: Number(c.creditPack1Amount || c.creditPackAmount || 500),
     creditPack1Bonus: Number(c.creditPack1Bonus ?? 0),
-    creditPack1PriceCents: Number(c.creditPack1PriceCents || c.creditPackPriceCents || 7900),
-    creditPack2Amount: Number(c.creditPack2Amount || 3000),
-    creditPack2Bonus: Number(c.creditPack2Bonus ?? 500),
-    creditPack2PriceCents: Number(c.creditPack2PriceCents || 18900),
-    creditPack3Amount: Number(c.creditPack3Amount || 5000),
-    creditPack3Bonus: Number(c.creditPack3Bonus ?? 1500),
-    creditPack3PriceCents: Number(c.creditPack3PriceCents || 27900),
-    creditPackAmount: Number(c.creditPack1Amount || c.creditPackAmount || 1000),
-    creditPackPriceCents: Number(c.creditPack1PriceCents || c.creditPackPriceCents || 7900),
+    creditPack1PriceCents: Number(c.creditPack1PriceCents || c.creditPackPriceCents || 19700),
+    creditPack2Amount: Number(c.creditPack2Amount || 1000),
+    creditPack2Bonus: Number(c.creditPack2Bonus ?? 300),
+    creditPack2PriceCents: Number(c.creditPack2PriceCents || 39700),
+    creditPack3Amount: Number(c.creditPack3Amount || 2500),
+    creditPack3Bonus: Number(c.creditPack3Bonus ?? 800),
+    creditPack3PriceCents: Number(c.creditPack3PriceCents || 79700),
+    creditPackAmount: Number(c.creditPack1Amount || c.creditPackAmount || 500),
+    creditPackPriceCents: Number(c.creditPack1PriceCents || c.creditPackPriceCents || 19700),
     currency: c.currency || 'brl',
     catalog: buildBillingCatalog(c),
     mpWebhookUrl: `${base}/v1/billing/webhook/mercadopago`,
@@ -5291,11 +5291,11 @@ app.post('/v1/admin/billing/config', requireAuth, requireAdmin, (req, res) => {
   const cur = getBillingConfig();
   const b = req.body || {};
   const p1Amt = b.creditPack1Amount !== undefined
-    ? Math.max(50, Math.round(Number(b.creditPack1Amount) || 1000))
-    : (b.creditPackAmount !== undefined ? Math.max(50, Math.round(Number(b.creditPackAmount) || 1000)) : (cur.creditPack1Amount || cur.creditPackAmount || 1000));
+    ? Math.max(50, Math.round(Number(b.creditPack1Amount) || 500))
+    : (b.creditPackAmount !== undefined ? Math.max(50, Math.round(Number(b.creditPackAmount) || 500)) : (cur.creditPack1Amount || cur.creditPackAmount || 500));
   const p1Price = b.creditPack1PriceCents !== undefined
-    ? Math.max(100, Math.round(Number(b.creditPack1PriceCents) || 7900))
-    : (b.creditPackPriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPackPriceCents) || 7900)) : (cur.creditPack1PriceCents || cur.creditPackPriceCents || 7900));
+    ? Math.max(100, Math.round(Number(b.creditPack1PriceCents) || 19700))
+    : (b.creditPackPriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPackPriceCents) || 19700)) : (cur.creditPack1PriceCents || cur.creditPackPriceCents || 19700));
 
   const next = {
     ...cur,
@@ -5320,19 +5320,19 @@ app.post('/v1/admin/billing/config', requireAuth, requireAdmin, (req, res) => {
     stripeWebhookSecret: b.stripeWebhookSecret !== undefined && b.stripeWebhookSecret !== '__KEEP__'
       ? String(b.stripeWebhookSecret || '').trim().slice(0, 200)
       : cur.stripeWebhookSecret,
-    testPriceCents: b.testPriceCents !== undefined ? Math.max(100, Math.round(Number(b.testPriceCents) || 3700)) : (cur.testPriceCents || 3700),
-    weeklyPriceCents: b.weeklyPriceCents !== undefined ? Math.max(100, Math.round(Number(b.weeklyPriceCents) || 9700)) : cur.weeklyPriceCents,
-    monthlyPriceCents: b.monthlyPriceCents !== undefined ? Math.max(100, Math.round(Number(b.monthlyPriceCents) || 29700)) : cur.monthlyPriceCents,
-    proPriceCents: b.proPriceCents !== undefined ? Math.max(100, Math.round(Number(b.proPriceCents) || 59700)) : (cur.proPriceCents || 59700),
+    testPriceCents: b.testPriceCents !== undefined ? Math.max(100, Math.round(Number(b.testPriceCents) || 9700)) : (cur.testPriceCents || 9700),
+    weeklyPriceCents: b.weeklyPriceCents !== undefined ? Math.max(100, Math.round(Number(b.weeklyPriceCents) || 29700)) : (cur.weeklyPriceCents || 29700),
+    monthlyPriceCents: b.monthlyPriceCents !== undefined ? Math.max(100, Math.round(Number(b.monthlyPriceCents) || 69700)) : (cur.monthlyPriceCents || 69700),
+    proPriceCents: b.proPriceCents !== undefined ? Math.max(100, Math.round(Number(b.proPriceCents) || 149700)) : (cur.proPriceCents || 149700),
     creditPack1Amount: p1Amt,
     creditPack1Bonus: b.creditPack1Bonus !== undefined ? Math.max(0, Math.round(Number(b.creditPack1Bonus) || 0)) : Number(cur.creditPack1Bonus ?? 0),
     creditPack1PriceCents: p1Price,
-    creditPack2Amount: b.creditPack2Amount !== undefined ? Math.max(50, Math.round(Number(b.creditPack2Amount) || 3000)) : (cur.creditPack2Amount || 3000),
-    creditPack2Bonus: b.creditPack2Bonus !== undefined ? Math.max(0, Math.round(Number(b.creditPack2Bonus) || 0)) : Number(cur.creditPack2Bonus ?? 500),
-    creditPack2PriceCents: b.creditPack2PriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPack2PriceCents) || 18900)) : (cur.creditPack2PriceCents || 18900),
-    creditPack3Amount: b.creditPack3Amount !== undefined ? Math.max(50, Math.round(Number(b.creditPack3Amount) || 5000)) : (cur.creditPack3Amount || 5000),
-    creditPack3Bonus: b.creditPack3Bonus !== undefined ? Math.max(0, Math.round(Number(b.creditPack3Bonus) || 0)) : Number(cur.creditPack3Bonus ?? 1500),
-    creditPack3PriceCents: b.creditPack3PriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPack3PriceCents) || 27900)) : (cur.creditPack3PriceCents || 27900),
+    creditPack2Amount: b.creditPack2Amount !== undefined ? Math.max(50, Math.round(Number(b.creditPack2Amount) || 1000)) : (cur.creditPack2Amount || 1000),
+    creditPack2Bonus: b.creditPack2Bonus !== undefined ? Math.max(0, Math.round(Number(b.creditPack2Bonus) || 0)) : Number(cur.creditPack2Bonus ?? 300),
+    creditPack2PriceCents: b.creditPack2PriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPack2PriceCents) || 39700)) : (cur.creditPack2PriceCents || 39700),
+    creditPack3Amount: b.creditPack3Amount !== undefined ? Math.max(50, Math.round(Number(b.creditPack3Amount) || 2500)) : (cur.creditPack3Amount || 2500),
+    creditPack3Bonus: b.creditPack3Bonus !== undefined ? Math.max(0, Math.round(Number(b.creditPack3Bonus) || 0)) : Number(cur.creditPack3Bonus ?? 800),
+    creditPack3PriceCents: b.creditPack3PriceCents !== undefined ? Math.max(100, Math.round(Number(b.creditPack3PriceCents) || 79700)) : (cur.creditPack3PriceCents || 79700),
     creditPackAmount: p1Amt,
     creditPackPriceCents: p1Price,
     currency: String(b.currency || cur.currency || 'brl').toLowerCase().slice(0, 6),
