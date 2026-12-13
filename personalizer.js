@@ -227,30 +227,67 @@ export const DEFAULT_OCCASION_TEMPLATES = {
 
 const OCCASION_ALIASES = {
   simulacao: 'simulou',
+  simulacao_planos: 'simulou',
+  simulacao_plano: 'simulou',
   simulou_sem_gerar: 'simulou',
   abandonou: 'simulou',
+  abandono: 'simulou',
+  abandono_carrinho: 'simulou',
+  carrinho_abandonado: 'simulou',
   checkout: 'simulou',
+  checkout_abandonado: 'simulou',
+  iniciou_checkout: 'simulou',
+  cart_abandoned: 'simulou',
+  checkout_pix: 'pendente',
+  pix_pendente: 'pendente',
+  pix_gerado: 'pendente',
+  boleto_pendente: 'pendente',
+  boleto_gerado: 'pendente',
   pagamento_pendente: 'pendente',
+  aguardando_pagamento: 'pendente',
   processando: 'pendente',
   processando_pagamento: 'pendente',
   aguardando: 'pendente',
+  em_aberto: 'pendente',
   pending: 'pendente',
+  waiting_payment: 'pendente',
+  pix_expirado: 'expirou',
+  boleto_expirado: 'expirou',
+  boleto_vencido: 'expirou',
   pagamento_expirado: 'expirou',
   pagamento_falhou: 'expirou',
+  pagamento_recusado: 'expirou',
   deixou_de_pagar: 'expirou',
+  expirado: 'expirou',
+  vencido: 'expirou',
+  recusado: 'expirou',
+  cancelado: 'expirou',
   falhou: 'expirou',
   expired: 'expirou',
   failed: 'expirou',
+  refused: 'expirou',
   pago: 'pos_venda',
   aprovado: 'pos_venda',
+  pagamento_aprovado: 'pos_venda',
+  compra_aprovada: 'pos_venda',
+  pedido_aprovado: 'pos_venda',
+  venda_aprovada: 'pos_venda',
   paid: 'pos_venda',
+  approved: 'pos_venda',
+  completed: 'pos_venda',
   cliente: 'pos_venda',
+  pos_venda: 'pos_venda',
 };
 
 export function canonicalOccasionKey(raw) {
   const k = normalizeKey(raw);
   if (!k) return '';
-  return OCCASION_ALIASES[k] || k;
+  if (OCCASION_ALIASES[k]) return OCCASION_ALIASES[k];
+  if (/(aprovad|pago|paid|approved|pos_venda|concluid|complet)/.test(k) && !/(nao_|sem_|incomplet)/.test(k)) return 'pos_venda';
+  if (/(expir|vencid|falh|recusad|cancel|failed|refused|deixou_de_pagar)/.test(k)) return 'expirou';
+  if (/(pendente|aguard|processando|pending|waiting|em_aberto|checkout_pix|pix_gerad|boleto_gerad)/.test(k)) return 'pendente';
+  if (/(simul|abandon|carrinho|cart|iniciou_checkout)/.test(k)) return 'simulou';
+  return k;
 }
 
 export function resolveOccasionTemplate(recipient = {}, defaultMessage = '', occasionTemplates = null) {
@@ -296,6 +333,16 @@ export function resolveOccasionTemplate(recipient = {}, defaultMessage = '', occ
   };
 }
 
+export function isLegacyFactoryTemplate(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return (
+    /Passando rapidinho sobre \{\{\s*(?:ocasiao|etapa|onde_parou|assunto)/i.test(s) ||
+    /\{\{\s*primeiro_nome\s*\|\s*tudo\s+bem\s*\}\},\s*\{\{\s*saudacao\s*\}\}/i.test(s) ||
+    /Passando pra confirmar que está tudo certo com seu pedido/i.test(s)
+  );
+}
+
 export function createTemplateStore(filePath) {
   function readFileSafe() {
     try {
@@ -317,7 +364,7 @@ export function createTemplateStore(filePath) {
         const nk = normalizeKey(k);
         if (!nk || typeof v !== 'string') continue;
         const clean = v.trim();
-        if (clean) {
+        if (clean && !isLegacyFactoryTemplate(clean)) {
           merged[nk] = clean;
           if (!(nk in DEFAULT_OCCASION_TEMPLATES)) customKeys.push(nk);
         }
@@ -547,14 +594,20 @@ const HEADER_KNOWN = new Set([
   ...PHONE_HEADERS,
   ...NAME_HEADERS,
   'email', 'documento', 'valor_simulado', 'valor_pedido', 'etapa', 'ocasiao', 'obs', 'copy', 'mensagem', 'link',
+  'oferta', 'produto', 'status_pagamento', 'metodo_pagamento', 'referencia', 'onde_parou', 'moeda', 'pedido',
 ]);
 
 export function canonicalHeader(raw) {
   const k = normalizeKey(raw);
   return HEADER_ALIASES[k] || k;
 }
+const OCCASION_PRIMARY_HEADERS = new Set(['ocasiao', 'occasion']);
+const OCCASION_STAGE_HEADERS = new Set(['etapa', 'onde_parou', 'estagio', 'stage', 'evento', 'status_pagamento']);
+const OCCASION_FALLBACK_HEADERS = new Set(['assunto', 'motivo', 'campanha', 'tema', 'tipo', 'contexto']);
 const OCCASION_HEADERS = new Set([
-  'ocasiao', 'assunto', 'motivo', 'campanha', 'tema', 'evento', 'produto', 'servico', 'contexto', 'occasion', 'tipo',
+  ...OCCASION_PRIMARY_HEADERS,
+  ...OCCASION_STAGE_HEADERS,
+  ...OCCASION_FALLBACK_HEADERS,
 ]);
 const OBS_HEADERS = new Set([
   'obs', 'observacao', 'observacoes', 'nota', 'notas', 'detalhe', 'detalhes', 'info', 'extra', 'contexto_extra', 'notes', 'comentario',
@@ -614,7 +667,7 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
     return out;
   }
 
-  const text = String(input || '').replace(/^\uFEFF/, '');
+  const text = String(input || '').replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2060]/g, '');
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -691,6 +744,7 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
       let phoneIdx = headers.findIndex((h) => PHONE_HEADERS.has(h));
       if (phoneIdx < 0) phoneIdx = 0;
       rawPhone = String(cells[phoneIdx] || '').trim();
+      let occPriority = 0; // 3 = explicit ocasiao, 2 = etapa/stage, 1 = fallback topic
       for (let c = 0; c < headers.length; c++) {
         const key = headers[c];
         const val = String(cells[c] || '').trim();
@@ -698,9 +752,20 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
         vars[key] = val;
         if (c !== phoneIdx) {
           if (!name && (NAME_HEADERS.has(key) || key === 'nome')) name = val;
-          else if (!occasion && (OCCASION_HEADERS.has(key) || key === 'etapa')) occasion = canonicalOccasionKey(val) || val;
           else if (!obs && OBS_HEADERS.has(key)) obs = val;
           else if (!customCopy && MESSAGE_HEADERS.has(key)) customCopy = val;
+
+          const p = OCCASION_PRIMARY_HEADERS.has(key) ? 3
+            : (OCCASION_STAGE_HEADERS.has(key) || key === 'etapa') ? 2
+            : OCCASION_FALLBACK_HEADERS.has(key) ? 1
+            : 0;
+          if (p > occPriority) {
+            const mapped = canonicalOccasionKey(val) || val;
+            if (mapped) {
+              occasion = mapped;
+              occPriority = p;
+            }
+          }
           if (key === 'documento') {
             vars.documento = val;
             vars.cpf = val;
@@ -708,7 +773,6 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
           if (key === 'etapa') {
             vars.etapa = val;
             vars.onde_parou = val;
-            vars.ocasiao = vars.ocasiao || (canonicalOccasionKey(val) || val);
           }
           if (key === 'valor_simulado') vars.valor_simulado = val;
           if (key === 'email') vars.email = val;
@@ -720,17 +784,50 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
           }
         }
       }
+      if (occasion && !vars.ocasiao) {
+        vars.ocasiao = occasion;
+      }
     } else {
-      rawPhone = String(cells[0] || '').trim();
-      name = String(cells[1] || '').trim();
-      occasion = String(cells[2] || '').trim();
-      obs = String(cells[3] || '').trim();
+      let phoneCol = cells.findIndex((c) => looksLikePhone(c));
+      if (phoneCol < 0) phoneCol = 0;
+      rawPhone = String(cells[phoneCol] || '').trim();
+      const rest = cells.filter((_, idx) => idx !== phoneCol).map((c) => String(c || '').trim());
+      let linkVal = '';
+      let moneyVal = '';
+      const nonSpecial = [];
+      for (const cell of rest) {
+        if (!cell) continue;
+        if (!linkVal && /^https?:\/\/\S+$/i.test(cell)) {
+          linkVal = cell;
+        } else if (!moneyVal && /^(?:R\$|MXN|USD|US\$|€|\$)\s*\d|\d+[.,]\d{2}\s*(?:BRL|MXN|USD|reais|pesos)$/i.test(cell)) {
+          moneyVal = cell;
+        } else {
+          nonSpecial.push(cell);
+        }
+      }
+      name = String(nonSpecial[0] || '').trim();
+      const rawOccPos = String(nonSpecial[1] || '').trim();
+      occasion = rawOccPos ? (canonicalOccasionKey(rawOccPos) || rawOccPos) : '';
+      obs = String(nonSpecial[2] || '').trim();
       if (name) vars.nome = name;
-      if (occasion) vars.ocasiao = occasion;
+      if (rawOccPos) {
+        vars.ocasiao = occasion;
+        if (!vars.etapa) vars.etapa = rawOccPos;
+      }
       if (obs) vars.obs = obs;
-      for (let c = 4; c < cells.length; c++) {
-        const val = String(cells[c] || '').trim();
-        if (val) vars[`extra${c - 3}`] = val;
+      if (moneyVal) {
+        vars.valor_simulado = moneyVal;
+        if (!obs) { obs = moneyVal; vars.obs = moneyVal; }
+      }
+      if (linkVal) {
+        vars.link = linkVal;
+        vars.checkout = linkVal;
+        vars.checkout_url = linkVal;
+        vars.url = linkVal;
+      }
+      for (let c = 3; c < nonSpecial.length; c++) {
+        const val = String(nonSpecial[c] || '').trim();
+        if (val) vars[`extra${c - 2}`] = val;
       }
     }
 
@@ -803,17 +900,166 @@ export function resolveSpintax(text) {
   return { text: out, usedSpintax };
 }
 
+const SLUG_HUMAN_MAP = {
+  simulou: 'sua simulação',
+  simulacao: 'sua simulação',
+  simulacao_planos: 'simulação de planos',
+  simulacao_plano: 'simulação de plano',
+  simulou_sem_gerar: 'simulação iniciada',
+  abandono: 'carrinho em aberto',
+  abandonou: 'etapa final',
+  abandono_carrinho: 'carrinho em aberto',
+  carrinho_abandonado: 'carrinho em aberto',
+  checkout: 'checkout',
+  checkout_abandonado: 'checkout em aberto',
+  iniciou_checkout: 'checkout iniciado',
+  checkout_pix: 'pagamento via Pix',
+  pix_pendente: 'Pix pendente',
+  pix_gerado: 'Pix gerado',
+  boleto_pendente: 'boleto pendente',
+  boleto_gerado: 'boleto gerado',
+  pendente: 'pagamento pendente',
+  pagamento_pendente: 'pagamento pendente',
+  aguardando: 'aguardando confirmação',
+  aguardando_pagamento: 'aguardando pagamento',
+  processando: 'em processamento',
+  processando_pagamento: 'pagamento em processamento',
+  em_aberto: 'em aberto',
+  pending: 'pagamento pendente',
+  waiting_payment: 'aguardando pagamento',
+  expirou: 'pagamento expirado',
+  expirado: 'pagamento expirado',
+  pix_expirado: 'Pix expirado',
+  boleto_expirado: 'boleto vencido',
+  boleto_vencido: 'boleto vencido',
+  pagamento_expirado: 'pagamento expirado',
+  pagamento_falhou: 'tentativa de pagamento',
+  pagamento_recusado: 'pagamento recusado',
+  deixou_de_pagar: 'pagamento pendente',
+  vencido: 'vencido',
+  recusado: 'pagamento recusado',
+  cancelado: 'pedido cancelado',
+  falhou: 'tentativa anterior',
+  expired: 'expirado',
+  failed: 'falhou',
+  pos_venda: 'seu pedido',
+  pago: 'pagamento confirmado',
+  aprovado: 'pagamento aprovado',
+  pagamento_aprovado: 'pagamento aprovado',
+  compra_aprovada: 'compra aprovada',
+  pedido_aprovado: 'pedido aprovado',
+  venda_aprovada: 'pedido aprovado',
+  paid: 'confirmado',
+  approved: 'aprovado',
+  nao_iniciado: 'etapa de finalização',
+  nao_pago: 'pagamento em aberto',
+  sem_pagamento: 'pagamento em aberto',
+  gerou_pix: 'Pix gerado',
+  aguardando_pix: 'aguardando Pix',
+  pix_copia_e_cola: 'Pix Copia e Cola',
+  cartao_recusado: 'cartão recusado',
+  saldo_insuficiente: 'cartão não aprovado',
+  reembolsado: 'pedido reembolsado',
+  estornado: 'pedido estornado',
+  chargeback: 'contestação',
+  lead_quente: 'atendimento prioritário',
+  lead_frio: 'atendimento',
+  novo_lead: 'novo cadastro',
+  pix: 'Pix',
+  cartao: 'cartão',
+  cartao_credito: 'cartão de crédito',
+  credit_card: 'cartão de crédito',
+  boleto: 'boleto',
+};
+
+const HUMANIZABLE_VAR_KEYS = new Set([
+  'ocasiao', 'motivo', 'assunto', 'etapa', 'onde_parou', 'estagio', 'stage',
+  'status', 'status_pagamento', 'payment_status', 'metodo_pagamento', 'payment_method',
+  'evento', 'tipo', 'obs', 'observacao', 'detalhes',
+]);
+
+const NEVER_HUMANIZE_KEYS = new Set([
+  'link', 'url', 'checkout', 'checkout_url', 'link_checkout', 'link_pagamento', 'payment_url', 'pix_link',
+  'email', 'e_mail', 'correo', 'mail', 'documento', 'cpf', 'rfc', 'curp', 'dni', 'referencia', 'pedido',
+  'order_ref', 'order_id', 'pix', 'pix_code', 'clabe', 'codigo', 'phone', 'telefone', 'numero',
+]);
+
+export function isPlaceholderVarValue(val) {
+  const s = String(val ?? '').trim();
+  if (!s) return true;
+  return /^(-|--|—|n\/a|na|null|undefined|none|nil|vazio|sem_dados|\?)$/i.test(s);
+}
+
+export function humanizeVarValue(key, rawVal) {
+  const s = String(rawVal ?? '').trim();
+  if (isPlaceholderVarValue(s)) return '';
+  const nk = normalizeKey(key);
+  if (NEVER_HUMANIZE_KEYS.has(nk)) return s;
+  if (/^https?:\/\//i.test(s) || s.includes('@')) return s;
+
+  const exactSlug = s.toLowerCase().trim();
+  if (SLUG_HUMAN_MAP[exactSlug]) return SLUG_HUMAN_MAP[exactSlug];
+
+  const normVal = normalizeKey(s);
+  if (HUMANIZABLE_VAR_KEYS.has(nk) && SLUG_HUMAN_MAP[normVal]) {
+    return SLUG_HUMAN_MAP[normVal];
+  }
+
+  // Convert raw snake_case machine codes like "simulacao_especial_vip" -> "simulação especial vip"
+  if ((HUMANIZABLE_VAR_KEYS.has(nk) || /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(s)) && s.includes('_') && !/\s/.test(s)) {
+    return s
+      .replace(/_/g, ' ')
+      .replace(/\bsimulacao\b/gi, 'simulação')
+      .replace(/\bcartao\b/gi, 'cartão')
+      .replace(/\bnao\b/gi, 'não')
+      .replace(/\bconcluido\b/gi, 'concluído')
+      .replace(/\bconfirmacao\b/gi, 'confirmação')
+      .replace(/\bpix\b/gi, 'Pix')
+      .trim();
+  }
+  return s;
+}
+
+export function splitIntoHumanBubbles(text, maxBubbles = 3) {
+  const raw = String(text || '').trim();
+  if (!raw) return [];
+  // Explicit divider "---" always splits cleanly
+  if (/(?:^|\n)\s*---+\s*(?:\n|$)/.test(raw)) {
+    const parts = raw.split(/(?:^|\n)\s*---+\s*(?:\n|$)/).map((p) => p.trim()).filter(Boolean);
+    if (parts.length <= maxBubbles) return parts;
+    return [...parts.slice(0, maxBubbles - 1), parts.slice(maxBubbles - 1).join('\n\n')];
+  }
+  const blocks = raw.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+  if (blocks.length <= 1) return [raw];
+  if (blocks.length <= maxBubbles) return blocks;
+  // Merge middle blocks if more than maxBubbles paragraphs so greeting is #1, meat is #2, CTA/link is #3
+  if (maxBubbles === 2) {
+    return [blocks[0], blocks.slice(1).join('\n\n')];
+  }
+  return [
+    blocks[0],
+    blocks.slice(1, -1).join('\n\n'),
+    blocks[blocks.length - 1],
+  ];
+}
+
 export function cleanRenderedText(text) {
   return String(text || '')
     .split('\n')
     .map((line) =>
       line
-        .replace(/\(\s*\)/g, '')
-        .replace(/\[\s*\]/g, '')
+        .replace(/\(\s*[-—]?\s*\)/g, '')
+        .replace(/\[\s*[-—]?\s*\]/g, '')
+        // Clean dangling prepositions (including chained ones) caused by empty variables right before punctuation
+        .replace(/(?:\s+(?:no valor de|na etapa(?: de)?|em nome de|referente a|sobre))+\s*([,.;!?]|$)/gi, '$1')
         .replace(/[ \t]{2,}/g, ' ')
         .replace(/\s+([,.;!?])/g, '$1')
         .replace(/,\s*,+/g, ',')
+        .replace(/,\s*([.!?])/g, '$1')
+        .replace(/(?<!\.)\.{2}(?!\.)/g, '.')
         .replace(/([(\[])\s+/g, '$1')
+        // Lowercase mid-sentence greetings after comma ("Oi Diego, Boa noite!" -> "Oi Diego, boa noite!")
+        .replace(/,\s+(Bom dia|Boa tarde|Boa noite|Buenos días|Buenas tardes|Buenas noches)\b/g, (_m, g) => `, ${g.charAt(0).toLowerCase()}${g.slice(1)}`)
         .replace(/^(Oi|Olá|Ola|Fala|Opa|Salve),?\s+([A-ZÀ-Ú][a-zà-úçãõéêíóôú]{1,22})\?(?=\s|$)/g, (m, g, n) => (
           /^(Tudo|Como|Beleza|Bora|Você|Voce|Quem|Qual|Onde)$/i.test(n) ? m : `${g} ${n}, tudo bem?`
         ))
@@ -881,8 +1127,9 @@ export function renderTemplate(template, recipient = {}) {
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const key = normalizeKey(part);
-      const val = lookup[key];
-      if (val && String(val).trim()) return String(val).trim();
+      const rawVal = lookup[key];
+      const cleanVal = humanizeVarValue(key, rawVal);
+      if (cleanVal) return cleanVal;
     }
     if (parts.length > 1) {
       const last = parts[parts.length - 1];
@@ -1789,19 +2036,30 @@ function normalizeDestinationLink(raw) {
   return '';
 }
 
-function resolveEffectiveCopyLink({ includeLink = false, destinationUrl = '', pageBrief = null, availableVars = [] } = {}) {
+function resolveEffectiveCopyLink({ includeLink = false, destinationUrl = '', pageBrief = null, availableVars = [], sampleLead = null } = {}) {
   if (!includeLink) return '';
   const explicit = normalizeDestinationLink(destinationUrl);
   if (explicit) return explicit;
+  const sampleHasLink = Boolean(
+    sampleLead && typeof sampleLead === 'object' &&
+    (sampleLead.link || sampleLead.checkout || sampleLead.checkout_url || sampleLead.url || sampleLead.link_pagamento)
+  );
   const varsLower = new Set(
     (Array.isArray(availableVars) ? availableVars : [])
       .map((v) => String(v || '').replace(/[{}]/g, '').trim().toLowerCase())
   );
-  if (varsLower.has('link') || varsLower.has('checkout') || varsLower.has('checkout_url') || varsLower.has('url')) {
+  const hasRealLinkCol = sampleHasLink || (
+    !sampleLead && (varsLower.has('link') || varsLower.has('checkout') || varsLower.has('checkout_url') || varsLower.has('url'))
+  );
+  if (hasRealLinkCol) {
     return '{{link}}';
   }
   const pageUrl = normalizeDestinationLink(pageBrief?.url || '');
-  return pageUrl || '';
+  if (pageUrl) return pageUrl;
+  if (varsLower.has('link') || varsLower.has('checkout') || varsLower.has('checkout_url') || varsLower.has('url')) {
+    return '{{link}}';
+  }
+  return '';
 }
 
 function ensureDestinationLinkInCopy(copy, effectiveLink, { occasion = 'default', language = 'pt-BR', style = 'direto_conversao' } = {}) {
@@ -1969,7 +2227,7 @@ export function buildSmartHeuristicCopy({
     ? `Página lida (${pageBrief.source}): "${pageBrief.title}"${detectedPrice ? ` · valor detectado: ${detectedPrice}` : ''}.`
     : 'Copy estruturada a partir do seu briefing.';
 
-  const effectiveLink = resolveEffectiveCopyLink({ includeLink, destinationUrl, pageBrief, availableVars });
+  const effectiveLink = resolveEffectiveCopyLink({ includeLink, destinationUrl, pageBrief, availableVars, sampleLead });
   const finalizeOcc = (occ, txt) => ensureDestinationLinkInCopy(txt, effectiveLink, { occasion: occ, language: lang, style });
 
   if (mode === 'all') {
@@ -2045,8 +2303,10 @@ export async function generateCampaignCopyWithAI({
 
   const sampleContextText = sampleLead && typeof sampleLead === 'object'
     ? Object.entries(sampleLead)
-        .filter(([k, v]) => v && !['phone', 'telefone', 'numero'].includes(k.toLowerCase()))
-        .map(([k, v]) => `${k}=${String(v).slice(0, 80)}`)
+        .filter(([k]) => !['phone', 'telefone', 'numero'].includes(k.toLowerCase()))
+        .map(([k, v]) => [k, humanizeVarValue(k, v)])
+        .filter(([, hv]) => Boolean(hv))
+        .map(([k, hv]) => `${k}=${String(hv).slice(0, 80)}`)
         .join(' | ')
     : '';
 
@@ -2093,7 +2353,7 @@ export async function generateCampaignCopyWithAI({
   const isAll = mode === 'all';
   const occKey = String(occasion || 'default').trim().toLowerCase() || 'default';
   const currentOccDesc = occGuides[occKey] || `Lead na ocasião "${occKey}". Crie copy sob medida para esse momento exato do funil.`;
-  const effectiveLink = resolveEffectiveCopyLink({ includeLink, destinationUrl, pageBrief, availableVars: cleanVars });
+  const effectiveLink = resolveEffectiveCopyLink({ includeLink, destinationUrl, pageBrief, availableVars: cleanVars, sampleLead });
 
   const linkRule = effectiveLink
     ? (style === 'audio_roteiro'
@@ -2282,12 +2542,19 @@ export async function rewriteWithAI({
 
   const contextLines = [];
   if (recipient.name) contextLines.push(`Nome do cliente: ${recipient.name}`);
-  if (recipient.occasion) contextLines.push(`Ocasião/motivo: ${recipient.occasion}`);
-  if (recipient.obs) contextLines.push(`Observação/contexto: ${recipient.obs}`);
+  if (recipient.occasion) {
+    const humOcc = humanizeVarValue('ocasiao', recipient.occasion);
+    if (humOcc) contextLines.push(`Ocasião/motivo: ${humOcc}`);
+  }
+  if (recipient.obs) {
+    const humObs = humanizeVarValue('obs', recipient.obs);
+    if (humObs) contextLines.push(`Observação/contexto: ${humObs}`);
+  }
   if (recipient.vars && typeof recipient.vars === 'object') {
     for (const [k, v] of Object.entries(recipient.vars)) {
       if (!v || ['nome', 'ocasiao', 'obs', 'phone', 'telefone', 'numero'].includes(k)) continue;
-      contextLines.push(`${k}: ${v}`);
+      const hv = humanizeVarValue(k, v);
+      if (hv) contextLines.push(`${k}: ${hv}`);
     }
   }
 

@@ -251,34 +251,67 @@
   const STANDARD_OCCASIONS = ['simulou', 'pendente', 'expirou', 'pos_venda'];
   const OCC_ALIASES_C = {
     simulacao: 'simulou',
+    simulacao_planos: 'simulou',
+    simulacao_plano: 'simulou',
     simulou_sem_gerar: 'simulou',
     abandonou: 'simulou',
+    abandono: 'simulou',
+    abandono_carrinho: 'simulou',
+    carrinho_abandonado: 'simulou',
     checkout: 'simulou',
+    checkout_abandonado: 'simulou',
+    iniciou_checkout: 'simulou',
+    cart_abandoned: 'simulou',
+    checkout_pix: 'pendente',
+    pix_pendente: 'pendente',
+    pix_gerado: 'pendente',
+    boleto_pendente: 'pendente',
+    boleto_gerado: 'pendente',
     pagamento_pendente: 'pendente',
+    aguardando_pagamento: 'pendente',
     processando: 'pendente',
     processando_pagamento: 'pendente',
     aguardando: 'pendente',
+    em_aberto: 'pendente',
     pending: 'pendente',
+    waiting_payment: 'pendente',
+    pix_expirado: 'expirou',
+    boleto_expirado: 'expirou',
+    boleto_vencido: 'expirou',
     pagamento_expirado: 'expirou',
     pagamento_falhou: 'expirou',
+    pagamento_recusado: 'expirou',
     deixou_de_pagar: 'expirou',
+    expirado: 'expirou',
+    vencido: 'expirou',
+    recusado: 'expirou',
+    cancelado: 'expirou',
     falhou: 'expirou',
     expired: 'expirou',
     failed: 'expirou',
+    refused: 'expirou',
     pago: 'pos_venda',
     aprovado: 'pos_venda',
+    pagamento_aprovado: 'pos_venda',
+    compra_aprovada: 'pos_venda',
+    pedido_aprovado: 'pos_venda',
+    venda_aprovada: 'pos_venda',
     paid: 'pos_venda',
+    approved: 'pos_venda',
+    completed: 'pos_venda',
     cliente: 'pos_venda',
+    pos_venda: 'pos_venda',
   };
   const DEFAULT_OCC_TEMPLATES = {
-    default: '{Oi|Olá|Salve} {{primeiro_nome|tudo bem}}, {{saudacao}}! Passando rapidinho sobre {{ocasiao|seu atendimento}}.',
-    simulou: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Vi que você fez uma simulação de {{valor_simulado|seu atendimento}} e parou antes de finalizar. Ficou alguma dúvida que eu possa te ajudar?',
-    pendente: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Notei que seu pagamento de {{valor_pedido|valor_simulado|seu pedido}} ainda consta como pendente. Precisa de ajuda ou quer que eu reenvie os dados?',
-    expirou: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Seu pagamento anterior de {{valor_pedido|valor_simulado|seu pedido}} expirou antes de concluir. Se quiser finalizar, consigo gerar um novo agora pra você.',
-    pos_venda: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Passando pra confirmar que está tudo certo com seu pedido. Qualquer dúvida, pode chamar aqui.',
+    default: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! Vi seu interesse em {{ocasiao|nosso atendimento}} e quis te chamar por aqui — como posso te ajudar agora?',
+    simulou: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! Vi aqui que você simulou {{valor_simulado|sua condição}} e parou antes de finalizar. Travou em alguma parte ou ficou alguma dúvida rápida?',
+    pendente: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! Seu pagamento de {{valor_pedido|valor_simulado|seu pedido}} ainda aparece em aberto aqui. Quer que eu te reenvie o código agora pra já liberar?',
+    expirou: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! O código anterior de {{valor_pedido|valor_simulado|seu pedido}} venceu antes de confirmar. Ainda consegue ativar hoje — quer que eu gere um novo agora?',
+    pos_venda: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! Tudo confirmado por aqui com seu pedido. Já conseguiu acessar certinho ou precisa de ajuda no primeiro passo?',
   };
   let occTemplates = { ...DEFAULT_OCC_TEMPLATES };
   let activeOccKey = 'default';
+  let occRoutingMode = 'single'; // 'single' = 1 copy (Padrão) p/ todos | 'multi' = Modelos por ocasião
   let showAllOccLibrary = false;
   let lastDetectedOccs = [];
   let trackingState = {
@@ -1365,7 +1398,7 @@
   }
 
   function fmtInterval(sec) {
-    if (sec >= 60 && sec % 60 === 0) return (sec / 60) + ' min';
+    if (sec >= 120 && sec % 60 === 0) return (sec / 60) + ' min';
     return sec + 's';
   }
 
@@ -1711,13 +1744,29 @@
     'phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel', 'chat_id',
   ]);
   const PHONE_HEADERS_C = new Set(['phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel', 'chat_id']);
-  const OCC_HEADERS_C = new Set(['ocasiao', 'assunto', 'motivo', 'campanha', 'tema', 'evento', 'produto', 'servico', 'contexto', 'occasion', 'tipo', 'etapa', 'onde_parou', 'estagio', 'stage']);
-  const KNOWN_COL_HEADERS_C = new Set(['nome', 'name', 'cliente', 'nome_completo', 'nombre', 'full_name', 'ocasiao', 'assunto', 'motivo', 'obs', 'observacao', 'detalhes', 'email', 'e_mail', 'correo', 'mail', 'valor_simulado', 'valor', 'monto', 'valor_pedido', 'status_pagamento', 'onde_parou', 'etapa', 'estagio', 'stage', 'documento', 'cpf', 'rfc', 'curp', 'dni', 'cedula', 'doc', 'link', 'url', 'checkout', 'checkout_url', 'link_checkout', 'link_pagamento', 'payment_url', 'pix_link', 'pagina', 'carrinho', ...PHONE_HEADERS_C]);
+  const OCC_PRIMARY_C = new Set(['ocasiao', 'occasion']);
+  const OCC_STAGE_C = new Set(['etapa', 'onde_parou', 'estagio', 'stage', 'evento', 'status_pagamento']);
+  const OCC_FALLBACK_C = new Set(['assunto', 'motivo', 'campanha', 'tema', 'tipo', 'contexto']);
+  const OCC_HEADERS_C = new Set([...OCC_PRIMARY_C, ...OCC_STAGE_C, ...OCC_FALLBACK_C]);
+  const KNOWN_COL_HEADERS_C = new Set(['nome', 'name', 'cliente', 'nome_completo', 'nombre', 'full_name', 'ocasiao', 'assunto', 'motivo', 'obs', 'observacao', 'detalhes', 'email', 'e_mail', 'correo', 'mail', 'valor_simulado', 'valor', 'monto', 'valor_pedido', 'status_pagamento', 'metodo_pagamento', 'referencia', 'oferta', 'produto', 'onde_parou', 'etapa', 'estagio', 'stage', 'documento', 'cpf', 'rfc', 'curp', 'dni', 'cedula', 'doc', 'link', 'url', 'checkout', 'checkout_url', 'link_checkout', 'link_pagamento', 'payment_url', 'pix_link', 'pagina', 'carrinho', ...PHONE_HEADERS_C]);
 
   function canonicalOccClient(raw) {
     const k = normKeyClient(raw);
     if (!k) return '';
-    return OCC_ALIASES_C[k] || k;
+    if (OCC_ALIASES_C[k]) return OCC_ALIASES_C[k];
+    if (/(aprovad|pago|paid|approved|pos_venda|concluid|complet)/.test(k) && !/(nao_|sem_|incomplet)/.test(k)) return 'pos_venda';
+    if (/(expir|vencid|falh|recusad|cancel|failed|refused|deixou_de_pagar)/.test(k)) return 'expirou';
+    if (/(pendente|aguard|processando|pending|waiting|em_aberto|checkout_pix|pix_gerad|boleto_gerad)/.test(k)) return 'pendente';
+    if (/(simul|abandon|carrinho|cart|iniciou_checkout)/.test(k)) return 'simulou';
+    return k;
+  }
+
+  function pickOccColIndexClient(headers) {
+    const p1 = headers.findIndex((h) => OCC_PRIMARY_C.has(h));
+    if (p1 >= 0) return p1;
+    const p2 = headers.findIndex((h) => OCC_STAGE_C.has(h));
+    if (p2 >= 0) return p2;
+    return headers.findIndex((h) => OCC_FALLBACK_C.has(h));
   }
 
   function normKeyClient(s) {
@@ -1766,12 +1815,12 @@
 
   function analyzeRecipientInput(rawText) {
     const lines = String(rawText || '')
-      .replace(/^\uFEFF/, '')
+      .replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2060]/g, '')
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith('#'));
 
-    if (!lines.length) return { count: 0, hasVars: false, customCols: [], hasHeader: false, headerLine: '', occasions: [] };
+    if (!lines.length) return { count: 0, hasVars: false, customCols: [], detectedCols: [], hasLinkCol: false, hasHeader: false, headerLine: '', occasions: [] };
 
     let hasHeader = false;
     let headers = [];
@@ -1787,11 +1836,12 @@
       }
     }
 
-    const occIdx = hasHeader ? headers.findIndex((h) => OCC_HEADERS_C.has(h)) : 2;
+    const occIdx = hasHeader ? pickOccColIndexClient(headers) : 2;
     const occMap = new Map();
 
     let count = 0;
     let hasVars = hasHeader;
+    let positionalMaxCols = 0;
     for (let i = startIdx; i < lines.length; i++) {
       const line = lines[i];
       const d = hasHeader ? (detectDelimClient(line) || d0) : detectDelimClient(line);
@@ -1803,6 +1853,7 @@
           count += cells.filter(Boolean).length;
         } else {
           count += 1;
+          if (!hasHeader && cells.length > positionalMaxCols) positionalMaxCols = cells.length;
           if (cells.length > 1 && cells.slice(1).some(Boolean)) hasVars = true;
           if (occIdx >= 0 && cells[occIdx]) {
             const rawOcc = cells[occIdx].trim();
@@ -1818,8 +1869,18 @@
     }
 
     const customCols = headers.filter((h) => h && !BUILTIN_VAR_CHIPS.has(h));
+    const detectedCols = hasHeader
+      ? headers.filter((h) => h && !PHONE_HEADERS_C.has(h))
+      : [
+          ...(positionalMaxCols >= 2 ? ['nome'] : []),
+          ...(positionalMaxCols >= 3 ? ['ocasiao'] : []),
+          ...(positionalMaxCols >= 4 ? ['obs', 'valor_simulado'] : []),
+          ...(positionalMaxCols >= 5 ? ['link'] : []),
+        ];
+    const linkColAliases = new Set(['link', 'url', 'checkout', 'checkout_url', 'link_checkout', 'link_pagamento', 'payment_url', 'pix_link', 'pagina', 'carrinho']);
+    const hasLinkCol = detectedCols.some((c) => linkColAliases.has(c));
     const occasions = [...occMap.values()].sort((a, b) => b.count - a.count);
-    return { count, hasVars, customCols, hasHeader, headerLine: hasHeader ? lines[0] : '', occasions };
+    return { count, hasVars, customCols, detectedCols, hasLinkCol, hasHeader, headerLine: hasHeader ? lines[0] : '', occasions };
   }
 
   function getCooldownHours() {
@@ -1843,7 +1904,7 @@
     occTemplates[activeOccKey] = ta.value;
   }
 
-  function collectOccasionTemplates() {
+  function collectAllOccasionTemplatesRaw() {
     syncActiveOccasionText();
     const out = {};
     for (const [k, v] of Object.entries(occTemplates)) {
@@ -1852,6 +1913,39 @@
     }
     return out;
   }
+
+  function collectOccasionTemplates() {
+    syncActiveOccasionText();
+    if (occRoutingMode !== 'multi') {
+      // Single-copy mode: never let untouched occasion templates hijack the main Padrão message!
+      return {};
+    }
+    return collectAllOccasionTemplatesRaw();
+  }
+
+  function setOccRoutingMode(mode, { quiet = false } = {}) {
+    occRoutingMode = mode === 'multi' ? 'multi' : 'single';
+    if (occRoutingMode === 'single' && activeOccKey !== 'default') {
+      syncActiveOccasionText();
+      activeOccKey = 'default';
+      if ($('campMessage')) $('campMessage').value = occTemplates.default || '';
+    }
+    renderOccasionBar();
+    markPreviewStaleIfNeeded();
+    if (typeof updateCampMsgMeter === 'function') updateCampMsgMeter();
+    if (typeof updateQualityRadar === 'function') updateQualityRadar();
+    if (!quiet) {
+      showToast(
+        occRoutingMode === 'multi'
+          ? 'Modo Por Ocasião ativo: cada cliente recebe o modelo da sua etapa.'
+          : 'Modo 1 copy p/ todos ativo: todos os clientes recebem a mensagem Padrão.',
+        'ok'
+      );
+    }
+  }
+
+  $('btnOccModeSingle')?.addEventListener('click', () => setOccRoutingMode('single'));
+  $('btnOccModeMulti')?.addEventListener('click', () => setOccRoutingMode('multi'));
 
   function getDefaultMessage() {
     syncActiveOccasionText();
@@ -1865,6 +1959,9 @@
   function selectOccasionTab(key, { focus = false } = {}) {
     syncActiveOccasionText();
     activeOccKey = key || 'default';
+    if (activeOccKey !== 'default' && occRoutingMode !== 'multi') {
+      occRoutingMode = 'multi';
+    }
     const ta = $('campMessage');
     if (ta) {
       ta.value = occTemplates[activeOccKey] || '';
@@ -1872,25 +1969,40 @@
     }
     renderOccasionBar();
     if (typeof updateCampMsgMeter === 'function') updateCampMsgMeter();
+    if (typeof updateQualityRadar === 'function') updateQualityRadar();
   }
 
   function renderOccasionBar() {
     const bar = $('occasionBar');
+    const modeStrip = $('occModeStrip');
+    const btnSingle = $('btnOccModeSingle');
+    const btnMulti = $('btnOccModeMulti');
+    const modeHint = $('occModeHint');
     const saveBtn = $('btnSaveTemplates');
     const libBtn = $('btnToggleOccLibrary');
     const labelEl = $('campMsgLabel');
     if (!bar) return;
 
     const detectedMap = new Map(lastDetectedOccs.map((o) => [o.key, o.count]));
-    const shouldShow = lastDetectedOccs.length > 0 || showAllOccLibrary || activeOccKey !== 'default';
-    bar.style.display = shouldShow ? '' : 'none';
-    if (saveBtn) saveBtn.style.display = shouldShow ? '' : 'none';
+    const hasOccContext = lastDetectedOccs.length > 0 || showAllOccLibrary || activeOccKey !== 'default' || occRoutingMode === 'multi';
+    if (modeStrip) modeStrip.style.display = hasOccContext ? '' : 'none';
+    if (btnSingle) btnSingle.classList.toggle('is-active', occRoutingMode !== 'multi');
+    if (btnMulti) btnMulti.classList.toggle('is-active', occRoutingMode === 'multi');
+    if (modeHint) {
+      modeHint.textContent = occRoutingMode === 'multi'
+        ? 'Cada etapa usa seu próprio modelo abaixo'
+        : 'Todos os clientes recebem a copy Padrão';
+    }
+
+    const shouldShowTabs = occRoutingMode === 'multi' || showAllOccLibrary || activeOccKey !== 'default';
+    bar.style.display = shouldShowTabs ? '' : 'none';
+    if (saveBtn) saveBtn.style.display = shouldShowTabs ? '' : 'none';
     if (libBtn) libBtn.textContent = showAllOccLibrary ? 'Modelos ▴' : 'Modelos ▾';
 
     if (labelEl) {
       if (activeOccKey === 'default') {
-        labelEl.textContent = lastDetectedOccs.length
-          ? 'Mensagem padrão (ocasiões sem modelo)'
+        labelEl.textContent = occRoutingMode === 'multi' && lastDetectedOccs.length
+          ? 'Mensagem padrão (ocasiões sem modelo específico)'
           : 'Mensagem do disparo (personalizada por cliente)';
       } else {
         const cnt = detectedMap.get(activeOccKey);
@@ -1898,13 +2010,13 @@
       }
     }
 
-    if (!shouldShow) return;
+    if (!shouldShowTabs) return;
 
     const keys = ['default'];
     lastDetectedOccs.forEach((o) => {
       if (!keys.includes(o.key)) keys.push(o.key);
     });
-    if (showAllOccLibrary) {
+    if (showAllOccLibrary || occRoutingMode === 'multi') {
       STANDARD_OCCASIONS.forEach((k) => {
         if (!keys.includes(k)) keys.push(k);
       });
@@ -1936,8 +2048,21 @@
 
   $('btnToggleOccLibrary')?.addEventListener('click', () => {
     showAllOccLibrary = !showAllOccLibrary;
+    if (showAllOccLibrary && occRoutingMode !== 'multi') {
+      occRoutingMode = 'multi';
+    }
     renderOccasionBar();
   });
+
+  function isLegacyFactoryClient(text) {
+    const s = String(text || '').trim();
+    if (!s) return false;
+    return (
+      /Passando rapidinho sobre \{\{\s*(?:ocasiao|etapa|onde_parou|assunto)/i.test(s) ||
+      /\{\{\s*primeiro_nome\s*\|\s*tudo\s+bem\s*\}\},\s*\{\{\s*saudacao\s*\}\}/i.test(s) ||
+      /Passando pra confirmar que está tudo certo com seu pedido/i.test(s)
+    );
+  }
 
   async function loadTemplates() {
     if (!getKey()) return;
@@ -1945,12 +2070,15 @@
       const r = await fetch('/v1/templates', { headers: tokenHeaders() });
       const data = await r.json();
       if (!r.ok || !data.ok || !data.templates) return;
-      const currentTyped = $('campMessage')?.value || '';
-      occTemplates = { ...DEFAULT_OCC_TEMPLATES, ...data.templates };
-      if (!currentTyped.trim() && data.savedAt && occTemplates[activeOccKey]) {
-        $('campMessage').value = occTemplates[activeOccKey];
+      const incomingClean = {};
+      for (const [k, v] of Object.entries(data.templates)) {
+        if (typeof v === 'string' && v.trim() && !isLegacyFactoryClient(v)) {
+          incomingClean[k] = v.trim();
+        }
       }
+      occTemplates = { ...DEFAULT_OCC_TEMPLATES, ...incomingClean };
       renderOccasionBar();
+      if (typeof updateQualityRadar === 'function') updateQualityRadar();
     } catch {}
   }
 
@@ -1969,11 +2097,12 @@
       const r = await fetch('/v1/templates', {
         method: 'POST',
         headers: tokenHeaders(),
-        body: JSON.stringify({ templates: collectOccasionTemplates() }),
+        body: JSON.stringify({ templates: collectAllOccasionTemplatesRaw() }),
       });
       const data = await r.json();
       if (r.ok && data.ok) {
         occTemplates = { ...DEFAULT_OCC_TEMPLATES, ...(data.templates || {}) };
+        occRoutingMode = 'multi';
         renderOccasionBar();
         showToast('Modelos por ocasião salvos na VPS.', 'ok');
       } else {
@@ -1991,11 +2120,33 @@
   let copyGenCachedBrief = null;
 
   function collectAvailableVarsForCopyGen() {
-    const vars = [];
-    document.querySelectorAll('#varChipsBar .var-chip[data-insert-var]').forEach((el) => {
-      const raw = String(el.dataset.insertVar || '').trim();
-      const m = raw.match(/^\{\{([a-zA-Z0-9_]+)\}\}$/);
-      if (m && !vars.includes(m[1])) vars.push(m[1]);
+    const info = analyzeRecipientInput($('phones')?.value || '');
+    const vars = ['primeiro_nome', 'saudacao'];
+    const aliasMap = {
+      nome_completo: 'nome',
+      full_name: 'nome',
+      nombre: 'nome',
+      e_mail: 'email',
+      correo: 'email',
+      cpf: 'documento',
+      rfc: 'documento',
+      curp: 'documento',
+      dni: 'documento',
+      valor: 'valor_simulado',
+      monto: 'valor_simulado',
+      amount: 'valor_simulado',
+      checkout: 'link',
+      checkout_url: 'link',
+      url: 'link',
+      link_pagamento: 'link',
+      payment_url: 'link',
+      carrinho: 'link',
+    };
+    (info.detectedCols || []).forEach((col) => {
+      const mapped = aliasMap[col] || col;
+      if (mapped && !PHONE_HEADERS_C.has(mapped) && !vars.includes(mapped)) {
+        vars.push(mapped);
+      }
     });
     return vars;
   }
@@ -2136,6 +2287,7 @@
         Object.entries(data.templates).forEach(([k, val]) => {
           if (val) occTemplates[k] = val;
         });
+        occRoutingMode = 'multi';
         showAllOccLibrary = true;
         if (ta) {
           ta.value = occTemplates[activeOccKey] || data.copy || '';
@@ -2144,9 +2296,15 @@
         renderOccasionBar();
         markPreviewStaleIfNeeded();
         updateCampMsgMeter();
-        showToast('5 copys prontas (Padrão, simulou, pendente, expirou, pós-venda)!', 'ok');
+        if (typeof updateQualityRadar === 'function') updateQualityRadar();
+        showToast('5 copys prontas (Modo Por Ocasião ativado automaticamente)!', 'ok');
       } else if (data.copy) {
         occTemplates[activeOccKey] = data.copy;
+        if (activeOccKey === 'default') {
+          occRoutingMode = 'single';
+        } else {
+          occRoutingMode = 'multi';
+        }
         if (ta) {
           ta.value = data.copy;
         }
@@ -2154,7 +2312,13 @@
         renderOccasionBar();
         markPreviewStaleIfNeeded();
         updateCampMsgMeter();
-        showToast(`Copy gerada para "${activeOccKey === 'default' ? 'Padrão' : activeOccKey}"!`, 'ok');
+        if (typeof updateQualityRadar === 'function') updateQualityRadar();
+        showToast(
+          activeOccKey === 'default'
+            ? 'Copy gerada e ativa para todos os clientes da lista!'
+            : `Copy gerada para "${activeOccKey}"!`,
+          'ok'
+        );
       }
 
       if (data.effectiveLink && /^https?:\/\//i.test(data.effectiveLink)) {
@@ -2427,9 +2591,6 @@
       $('phones').value = data.csvText || '';
       clearPreviewUI();
       updateQueuePreview();
-      if (lastDetectedOccs.length && activeOccKey === 'default') {
-        selectOccasionTab(lastDetectedOccs[0].key);
-      }
 
       const bits = [`${data.leads.length} lead(s) carregado(s)`];
       if (breakdown) bits.push(breakdown);
@@ -2548,9 +2709,11 @@
       const parts = [maxSec > minSec ? `${fmtInterval(minSec)}–${fmtInterval(maxSec)}` : `${fmtInterval(minSec)}`];
       if ($('cooldownToggle')?.checked) parts.push(`Anti-repetição ${getCooldownHours()}h`);
       if ($('campPreCheckWa')?.checked) parts.push('Validar WA');
+      if ($('campMicroPause')?.checked) parts.push('Respiro anti-ban');
       if ($('campScheduleAt')?.value) parts.push('Agendado');
       $('filaAdvSummaryMeta').textContent = parts.join(' · ');
     }
+    if (typeof updateQualityRadar === 'function') updateQualityRadar();
   }
   $('phones').addEventListener('input', () => { updateQueuePreview(); markPreviewStaleIfNeeded(); });
   $('campMessage').addEventListener('input', () => {
@@ -2559,10 +2722,12 @@
     renderOccasionBar();
     markPreviewStaleIfNeeded();
     updateCampMsgMeter();
+    if (typeof updateQualityRadar === 'function') updateQualityRadar();
   });
   $('cooldownToggle')?.addEventListener('change', updateQueuePreview);
   $('cooldownHours')?.addEventListener('input', updateQueuePreview);
   $('campPreCheckWa')?.addEventListener('change', updateQueuePreview);
+  $('campMicroPause')?.addEventListener('change', updateQueuePreview);
   $('campScheduleAt')?.addEventListener('change', updateQueuePreview);
   $('flowStepLista')?.addEventListener('click', () => {
     $('phones')?.focus();
@@ -2657,9 +2822,11 @@
       return false;
     }
     syncActiveOccasionText();
-    const keys = ['default', 'simulou', 'pendente', 'expirou'];
+    const keySet = new Set(['default', 'simulou', 'pendente', 'expirou']);
+    lastDetectedOccs.forEach((o) => { if (o.key && o.key !== 'pos_venda') keySet.add(o.key); });
+    Object.keys(occTemplates).forEach((k) => { if (k && k !== 'pos_venda') keySet.add(k); });
     let updated = 0;
-    keys.forEach((k) => {
+    keySet.forEach((k) => {
       const cur = String(occTemplates[k] || '').trim();
       if (!cur) return;
       if (cur.includes(url)) return;
@@ -2683,7 +2850,8 @@
     renderOccasionBar();
     markPreviewStaleIfNeeded();
     updateCampMsgMeter();
-    showToast(updated > 0 ? `Link aplicado em ${updated} modelo(s) de ocasião!` : 'Link já estava presente nos modelos.', 'ok');
+    if (typeof updateQualityRadar === 'function') updateQualityRadar();
+    showToast(updated > 0 ? `Link aplicado em ${updated} modelo(s)!` : 'Link já estava presente nos modelos.', 'ok');
     return true;
   }
 
@@ -2863,6 +3031,9 @@
       tone: $('aiTone')?.value || 'natural',
       creativity: $('aiCreativity')?.value || 'media',
       instruction: ($('aiInstruction')?.value || '').trim(),
+      humanPresence: $('campHumanPresence') ? $('campHumanPresence').checked : true,
+      splitBubbles: Boolean($('campSplitBubbles')?.checked),
+      microPause: $('campMicroPause') ? $('campMicroPause').checked : true,
     };
   }
 
@@ -3842,7 +4013,9 @@
       const channelId = $('directChannelSelect')?.value || '';
       const voiceOpts = window.DispatchVoice?.getDirectVoiceOptions?.();
       if (voiceOpts?.enabled) {
-        setStatus(statusEl, 'Gerando áudio PTT humanizado e enviando...', 'warn');
+        setStatus(statusEl, 'Gravando áudio PTT humanizado e enviando...', 'warn');
+      } else {
+        setStatus(statusEl, 'Simulando digitando... e enviando...', 'warn');
       }
       const r = await fetch('/v1/messages', {
         method: 'POST',
@@ -3853,6 +4026,8 @@
           message,
           mediaId: directMediaId || undefined,
           voice: voiceOpts?.enabled ? voiceOpts : undefined,
+          humanPresence: true,
+          splitBubbles: Boolean($('directSplitBubbles')?.checked),
           channelId,
         }),
       });
@@ -4287,8 +4462,165 @@
   let focusLeadIdx = 0;
   let focusSpinNonce = 0;
 
+  const SLUG_HUMAN_MAP_C = {
+    simulou: 'sua simulação',
+    simulacao: 'sua simulação',
+    simulacao_planos: 'simulação de planos',
+    simulacao_plano: 'simulação de plano',
+    simulou_sem_gerar: 'simulação iniciada',
+    abandono: 'carrinho em aberto',
+    abandonou: 'etapa final',
+    abandono_carrinho: 'carrinho em aberto',
+    carrinho_abandonado: 'carrinho em aberto',
+    checkout: 'checkout',
+    checkout_abandonado: 'checkout em aberto',
+    iniciou_checkout: 'checkout iniciado',
+    checkout_pix: 'pagamento via Pix',
+    pix_pendente: 'Pix pendente',
+    pix_gerado: 'Pix gerado',
+    boleto_pendente: 'boleto pendente',
+    boleto_gerado: 'boleto gerado',
+    pendente: 'pagamento pendente',
+    pagamento_pendente: 'pagamento pendente',
+    aguardando: 'aguardando confirmação',
+    aguardando_pagamento: 'aguardando pagamento',
+    processando: 'em processamento',
+    processando_pagamento: 'pagamento em processamento',
+    em_aberto: 'em aberto',
+    pending: 'pagamento pendente',
+    waiting_payment: 'aguardando pagamento',
+    expirou: 'pagamento expirado',
+    expirado: 'pagamento expirado',
+    pix_expirado: 'Pix expirado',
+    boleto_expirado: 'boleto vencido',
+    boleto_vencido: 'boleto vencido',
+    pagamento_expirado: 'pagamento expirado',
+    pagamento_falhou: 'tentativa de pagamento',
+    pagamento_recusado: 'pagamento recusado',
+    deixou_de_pagar: 'pagamento pendente',
+    vencido: 'vencido',
+    recusado: 'pagamento recusado',
+    cancelado: 'pedido cancelado',
+    falhou: 'tentativa anterior',
+    expired: 'expirado',
+    failed: 'falhou',
+    pos_venda: 'seu pedido',
+    pago: 'pagamento confirmado',
+    aprovado: 'pagamento aprovado',
+    pagamento_aprovado: 'pagamento aprovado',
+    compra_aprovada: 'compra aprovada',
+    pedido_aprovado: 'pedido aprovado',
+    venda_aprovada: 'pedido aprovado',
+    paid: 'confirmado',
+    approved: 'aprovado',
+    nao_iniciado: 'etapa de finalização',
+    nao_pago: 'pagamento em aberto',
+    sem_pagamento: 'pagamento em aberto',
+    gerou_pix: 'Pix gerado',
+    aguardando_pix: 'aguardando Pix',
+    pix_copia_e_cola: 'Pix Copia e Cola',
+    cartao_recusado: 'cartão recusado',
+    saldo_insuficiente: 'cartão não aprovado',
+    reembolsado: 'pedido reembolsado',
+    estornado: 'pedido estornado',
+    chargeback: 'contestação',
+    lead_quente: 'atendimento prioritário',
+    lead_frio: 'atendimento',
+    novo_lead: 'novo cadastro',
+    pix: 'Pix',
+    cartao: 'cartão',
+    cartao_credito: 'cartão de crédito',
+    credit_card: 'cartão de crédito',
+    boleto: 'boleto',
+  };
+  const HUMANIZABLE_KEYS_C = new Set([
+    'ocasiao', 'motivo', 'assunto', 'etapa', 'onde_parou', 'estagio', 'stage',
+    'status', 'status_pagamento', 'payment_status', 'metodo_pagamento', 'payment_method',
+    'evento', 'tipo', 'obs', 'observacao', 'detalhes',
+  ]);
+  const NEVER_HUMANIZE_C = new Set([
+    'link', 'url', 'checkout', 'checkout_url', 'link_checkout', 'link_pagamento', 'payment_url', 'pix_link',
+    'email', 'e_mail', 'correo', 'mail', 'documento', 'cpf', 'rfc', 'curp', 'dni', 'referencia', 'pedido',
+    'order_ref', 'order_id', 'pix', 'pix_code', 'clabe', 'codigo', 'phone', 'telefone', 'numero',
+  ]);
+
+  function isPlaceholderClient(val) {
+    const s = String(val ?? '').trim();
+    if (!s) return true;
+    return /^(-|--|—|n\/a|na|null|undefined|none|nil|vazio|sem_dados|\?)$/i.test(s);
+  }
+
+  function humanizeVarClient(key, rawVal) {
+    const s = String(rawVal ?? '').trim();
+    if (isPlaceholderClient(s)) return '';
+    const nk = normKeyClient(key);
+    if (NEVER_HUMANIZE_C.has(nk)) return s;
+    if (/^https?:\/\//i.test(s) || s.includes('@')) return s;
+    const low = s.toLowerCase();
+    if (SLUG_HUMAN_MAP_C[low]) return SLUG_HUMAN_MAP_C[low];
+    const normVal = normKeyClient(s);
+    if (HUMANIZABLE_KEYS_C.has(nk) && SLUG_HUMAN_MAP_C[normVal]) return SLUG_HUMAN_MAP_C[normVal];
+    if ((HUMANIZABLE_KEYS_C.has(nk) || /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(s)) && s.includes('_') && !/\s/.test(s)) {
+      return s
+        .replace(/_/g, ' ')
+        .replace(/\bsimulacao\b/gi, 'simulação')
+        .replace(/\bcartao\b/gi, 'cartão')
+        .replace(/\bnao\b/gi, 'não')
+        .replace(/\bconcluido\b/gi, 'concluído')
+        .replace(/\bconfirmacao\b/gi, 'confirmação')
+        .replace(/\bpix\b/gi, 'Pix')
+        .trim();
+    }
+    return s;
+  }
+
+  function cleanRenderedClient(text) {
+    return String(text || '')
+      .split('\n')
+      .map((line) =>
+        line
+          .replace(/\(\s*[-—]?\s*\)/g, '')
+          .replace(/\[\s*[-—]?\s*\]/g, '')
+          .replace(/(?:\s+(?:no valor de|na etapa(?: de)?|em nome de|referente a|sobre))+\s*([,.;!?]|$)/gi, '$1')
+          .replace(/[ \t]{2,}/g, ' ')
+          .replace(/\s+([,.;!?])/g, '$1')
+          .replace(/,\s*,+/g, ',')
+          .replace(/,\s*([.!?])/g, '$1')
+          .replace(/(?<!\.)\.{2}(?!\.)/g, '.')
+          .replace(/([(\[])\s+/g, '$1')
+          .replace(/,\s+(Bom dia|Boa tarde|Boa noite|Buenos días|Buenas tardes|Buenas noches)\b/g, (_m, g) => `, ${g.charAt(0).toLowerCase()}${g.slice(1)}`)
+          .replace(/^(Oi|Olá|Ola|Fala|Opa|Salve),?\s+([A-ZÀ-Ú][a-zà-úçãõéêíóôú]{1,22})\?(?=\s|$)/g, (m, g, n) => (
+            /^(Tudo|Como|Beleza|Bora|Você|Voce|Quem|Qual|Onde)$/i.test(n) ? m : `${g} ${n}, tudo bem?`
+          ))
+          .replace(/^(Hola),?\s+([A-ZÀ-Ú][a-zà-úñáéíóú]{1,22})\?(?=\s|$)/g, (m, g, n) => (
+            /^(Todo|Como|Cómo|Qué|Que)$/i.test(n) ? m : `${g} ${n}, ¿todo bien?`
+          ))
+          .replace(/^(Hey|Hi),?\s+([A-Z][a-z]{1,22})\?(?=\s|$)/g, (m, g, n) => (
+            /^(There|All|How|What)$/i.test(n) ? m : `${g} ${n}!`
+          ))
+          .trim()
+      )
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  function splitBubblesClient(rawText, splitEnabled = false) {
+    const raw = String(rawText || '').trim();
+    if (!raw) return [];
+    if (/(?:^|\n)\s*---+\s*(?:\n|$)/.test(raw)) {
+      const parts = raw.split(/(?:^|\n)\s*---+\s*(?:\n|$)/).map((p) => p.trim()).filter(Boolean);
+      return parts.length <= 3 ? parts : [...parts.slice(0, 2), parts.slice(2).join('\n\n')];
+    }
+    if (!splitEnabled) return [raw];
+    const blocks = raw.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+    if (blocks.length <= 1) return [raw];
+    if (blocks.length <= 3) return blocks;
+    return [blocks[0], blocks.slice(1, -1).join('\n\n'), blocks[blocks.length - 1]];
+  }
+
   function parseClientLeadsForPreview(rawText) {
-    const lines = String(rawText || '').replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+    const lines = String(rawText || '').replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2060]/g, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
     if (!lines.length) return [];
     const info = analyzeRecipientInput(rawText);
     const leads = [];
@@ -4314,6 +4646,7 @@
         const vars = {};
         let name = '';
         let occasion = '';
+        let occPrio = 0;
         let obs = '';
         headers.forEach((h, c) => {
           const val = String(cells[c] || '').trim();
@@ -4321,7 +4654,11 @@
           vars[h] = val;
           if (c !== phoneIdx) {
             if (!name && ['nome', 'name', 'cliente', 'nome_completo', 'full_name', 'nombre', 'primeiro_nome'].includes(h)) name = val;
-            if (!occasion && OCC_HEADERS_C.has(h)) occasion = canonicalOccClient(val) || val;
+            const p = OCC_PRIMARY_C.has(h) ? 3 : OCC_STAGE_C.has(h) ? 2 : OCC_FALLBACK_C.has(h) ? 1 : 0;
+            if (p > occPrio) {
+              const mapped = canonicalOccClient(val) || val;
+              if (mapped) { occasion = mapped; occPrio = p; }
+            }
             if (!obs && ['obs', 'observacao', 'observacoes', 'detalhes', 'nota', 'notas'].includes(h)) obs = val;
             if (['valor', 'monto', 'amount', 'valor_simulado'].includes(h)) vars.valor_simulado = val;
             if (['cpf', 'rfc', 'curp', 'dni', 'cedula', 'doc', 'documento'].includes(h)) vars.documento = val;
@@ -4334,18 +4671,51 @@
             }
           }
         });
+        if (occasion && !vars.ocasiao) vars.ocasiao = occasion;
         leads.push({ phone: cells[phoneIdx] || '', name, occasion, obs, vars });
       } else {
+        let phoneCol = cells.findIndex((c) => looksPhoneClient(c));
+        if (phoneCol < 0) phoneCol = 0;
+        const phoneVal = String(cells[phoneCol] || '').trim();
+        const rest = cells.filter((_, idx) => idx !== phoneCol).map((c) => String(c || '').trim());
+        let linkVal = '';
+        let moneyVal = '';
+        const nonSpecial = [];
+        for (const cell of rest) {
+          if (!cell) continue;
+          if (!linkVal && /^https?:\/\/\S+$/i.test(cell)) {
+            linkVal = cell;
+          } else if (!moneyVal && /^(?:R\$|MXN|USD|US\$|€|\$)\s*\d|\d+[.,]\d{2}\s*(?:BRL|MXN|USD|reais|pesos)$/i.test(cell)) {
+            moneyVal = cell;
+          } else {
+            nonSpecial.push(cell);
+          }
+        }
+        const nameVal = nonSpecial[0] || '';
+        const rawOccPos = nonSpecial[1] || '';
+        const occVal = rawOccPos ? (canonicalOccClient(rawOccPos) || rawOccPos) : '';
+        let obsVal = nonSpecial[2] || '';
         const vars = {};
-        if (cells[1]) vars.nome = cells[1];
-        if (cells[2]) vars.ocasiao = cells[2];
-        if (cells[3]) { vars.obs = cells[3]; vars.valor_simulado = cells[3]; }
-        if (cells[4]) { vars.link = cells[4]; vars.checkout = cells[4]; }
+        if (nameVal) vars.nome = nameVal;
+        if (rawOccPos) {
+          vars.ocasiao = occVal;
+          vars.etapa = rawOccPos;
+        }
+        if (obsVal) vars.obs = obsVal;
+        if (moneyVal) {
+          vars.valor_simulado = moneyVal;
+          if (!obsVal) { obsVal = moneyVal; vars.obs = moneyVal; }
+        }
+        if (linkVal) {
+          vars.link = linkVal;
+          vars.checkout = linkVal;
+          vars.checkout_url = linkVal;
+        }
         leads.push({
-          phone: cells[0] || '',
-          name: cells[1] || '',
-          occasion: canonicalOccClient(cells[2] || '') || cells[2] || '',
-          obs: cells[3] || '',
+          phone: phoneVal,
+          name: nameVal,
+          occasion: occVal,
+          obs: obsVal,
           vars,
         });
       }
@@ -4390,12 +4760,13 @@
       const primaryKey = normKeyClient(parts[0]);
       for (let i = 0; i < parts.length; i++) {
         const k = normKeyClient(parts[i]);
-        if (lookup[k] && String(lookup[k]).trim()) {
+        const cleanVal = humanizeVarClient(k, lookup[k]);
+        if (cleanVal) {
           if (!seenVars.has(primaryKey)) {
             seenVars.add(primaryKey);
-            audit.push({ key: primaryKey, val: String(lookup[k]).trim(), missing: false });
+            audit.push({ key: primaryKey, val: cleanVal, missing: false });
           }
-          return String(lookup[k]).trim();
+          return cleanVal;
         }
       }
       if (parts.length > 1) {
@@ -4430,13 +4801,7 @@
       if (!changed) break;
     }
 
-    const cleaned = out
-      .split('\n')
-      .map((line) => line.replace(/[ \t]{2,}/g, ' ').replace(/\s+([,.;!?])/g, '$1').trim())
-      .join('\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-
+    const cleaned = cleanRenderedClient(out);
     return { text: cleaned, audit };
   }
 
@@ -4529,19 +4894,57 @@
     if ($('focusWaAvatar')) $('focusWaAvatar').textContent = (displayName[0] || 'C').toUpperCase();
     if ($('focusWaContactName')) $('focusWaContactName').textContent = displayName;
     if ($('focusWaContactMeta')) $('focusWaContactMeta').textContent = activeLead.phone || '—';
-    if ($('focusWaOccTag')) $('focusWaOccTag').textContent = activeLead.occasion || (activeOccKey === 'default' ? 'padrão' : activeOccKey);
-    if ($('focusWaTime')) {
-      const now = new Date();
-      $('focusWaTime').textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const isVoiceOn = Boolean($('campVoiceToggle')?.checked);
+    const isPresenceOn = $('campHumanPresence') ? $('campHumanPresence').checked : true;
+    const isSplitOn = Boolean($('campSplitBubbles')?.checked);
+    if ($('focusWaPresenceState')) {
+      $('focusWaPresenceState').textContent = isVoiceOn
+        ? '● gravando áudio...'
+        : isPresenceOn
+          ? '● digitando...'
+          : 'online';
+      $('focusWaPresenceState').style.opacity = isPresenceOn || isVoiceOn ? '1' : '0.55';
     }
+    const leadOcc = activeLead.occasion || 'default';
+    const effectiveOccForLead = (occRoutingMode === 'multi' && leadOcc && occTemplates[leadOcc]) ? leadOcc : 'default';
+    if ($('focusWaOccTag')) {
+      $('focusWaOccTag').textContent = occRoutingMode === 'multi'
+        ? `modelo: ${effectiveOccForLead === 'default' ? 'padrão' : effectiveOccForLead}`
+        : (activeLead.occasion ? `${activeLead.occasion} · usa Padrão` : 'padrão');
+    }
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
     const prev = renderClientWhatsAppPreview(txt, activeLead);
-    if ($('focusWaBubbleText')) $('focusWaBubbleText').innerHTML = formatWhatsAppHtml(prev.text);
+    const chatBg = $('focusWaChatBg');
+    if (chatBg) {
+      const bubbles = splitBubblesClient(prev.text, isSplitOn);
+      if (bubbles.length > 1) {
+        chatBg.innerHTML = bubbles.map((bText) => `
+          <div class="focus-wa-bubble">
+            <div class="focus-wa-bubble-text">${formatWhatsAppHtml(bText)}</div>
+            <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+          </div>
+        `).join('');
+      } else {
+        chatBg.innerHTML = `
+          <div class="focus-wa-bubble">
+            <div id="focusWaBubbleText" class="focus-wa-bubble-text">${formatWhatsAppHtml(prev.text)}</div>
+            <div class="focus-wa-bubble-meta"><span id="focusWaTime">${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+          </div>
+        `;
+      }
+    } else if ($('focusWaBubbleText')) {
+      $('focusWaBubbleText').innerHTML = formatWhatsAppHtml(prev.text);
+    }
     if ($('focusVarsAudit')) {
-      if (!prev.audit.length) {
+      const routeWarn = (occRoutingMode === 'multi' && effectiveOccForLead !== activeOccKey)
+        ? `<button type="button" class="focus-var-badge is-missing" data-jump-focus-occ="${escapeHtml(effectiveOccForLead)}" style="cursor:pointer">⚠ Este cliente receberá a aba "${escapeHtml(effectiveOccForLead)}" — clique p/ ver</button>`
+        : '';
+      if (!prev.audit.length && !routeWarn) {
         $('focusVarsAudit').innerHTML = '<span style="color:var(--ink-3)">Nenhuma variável {{...}} usada nesta mensagem.</span>';
       } else {
-        $('focusVarsAudit').innerHTML = prev.audit.map((a) =>
+        $('focusVarsAudit').innerHTML = routeWarn + prev.audit.map((a) =>
           `<span class="focus-var-badge${a.missing ? ' is-missing' : ''}">${escapeHtml(a.key)}: ${escapeHtml(a.val.slice(0, 42))}</span>`
         ).join('');
       }
@@ -4728,7 +5131,250 @@
     }
   });
 
+  // ===== Dispatch v4.0.0 · Radar Motor 01 & 1-Click Live WhatsApp Test =====
+  const TEST_PHONE_LS = 'dispatch_test_phone_v1';
+  try {
+    const savedTestPhone = localStorage.getItem(TEST_PHONE_LS) || '';
+    if (savedTestPhone && $('testSendPhone')) $('testSendPhone').value = savedTestPhone;
+  } catch {}
+
+  function syncPresenceLabelUI() {
+    const isVoice = Boolean($('campVoiceToggle')?.checked);
+    const isPres = $('campHumanPresence') ? $('campHumanPresence').checked : true;
+    const lbl = $('campPresenceKindLabel');
+    if (lbl) {
+      lbl.textContent = !isPres
+        ? 'desativada'
+        : isVoice
+          ? 'gravando áudio...'
+          : 'digitando...';
+    }
+  }
+
+  function updateQualityRadar() {
+    syncPresenceLabelUI();
+    const radar = $('filaQualityRadar');
+    const badge = $('radarScoreBadge');
+    const wrap = $('radarChecksWrap');
+    if (!radar || !badge || !wrap) return;
+
+    const rawPhones = $('phones')?.value || '';
+    const info = analyzeRecipientInput(rawPhones);
+    const leadsSample = parseClientLeadsForPreview(rawPhones);
+    const txt = String($('campMessage')?.value || '');
+    const isVoice = Boolean($('campVoiceToggle')?.checked);
+    const isAi = Boolean($('aiEnabledToggle')?.checked);
+    const isPres = $('campHumanPresence') ? $('campHumanPresence').checked : true;
+    const isSplit = Boolean($('campSplitBubbles')?.checked) || /(?:^|\n)\s*---+\s*(?:\n|$)/.test(txt);
+
+    const checks = [];
+    let score = 100;
+
+    if (isPres) {
+      checks.push({ ok: true, text: isVoice ? '✓ Gravando áudio... ativo' : '✓ Digitando... ativo' });
+    } else {
+      score -= 20;
+      checks.push({ ok: false, text: '⚠ Presença humana desligada' });
+    }
+
+    if (isSplit && !isVoice) {
+      checks.push({ ok: true, text: '✓ Conversa X1 (multi-bolhas)' });
+    }
+
+    if (txt.trim()) {
+      const openB = (txt.match(/\{/g) || []).length;
+      const closeB = (txt.match(/\}/g) || []).length;
+      if (openB !== closeB) {
+        score -= 35;
+        checks.push({ ok: false, text: '⚠ Chave { } sem fechar na copy' });
+      }
+
+      // Check if any {{var}} without static fallback is missing across sample leads
+      if (leadsSample.length > 0) {
+        const prev0 = renderClientWhatsAppPreview(txt, leadsSample[0]);
+        const missingVars = prev0.audit.filter((a) => a.missing).map((a) => a.key);
+        if (missingVars.length) {
+          score -= 25;
+          const firstMissing = missingVars[0];
+          const hint = (firstMissing === 'link' || firstMissing === 'checkout')
+            ? '⚠ {{link}} vazia na lista (use 🔗 + Link fixo)'
+            : `⚠ {{${firstMissing}}} vazia nesta lista`;
+          checks.push({ ok: false, text: hint });
+        } else if (prev0.audit.length) {
+          checks.push({ ok: true, text: `✓ ${prev0.audit.length} variável(is) preenchida(s)` });
+        }
+      }
+
+      const hasSpintax = /\{[^{}]*\|[^{}]*\}/.test(txt);
+      const hasVars = /\{\{[^}]+\}\}/.test(txt);
+      if (info.count >= 5 && !hasSpintax && !hasVars && !isAi && !isVoice) {
+        score -= 20;
+        checks.push({ ok: false, text: '⚠ Texto 100% igual (adicione {Oi|Olá} ou {{primeiro_nome}})' });
+      } else {
+        checks.push({ ok: true, text: isAi ? '✓ Reescrita IA única' : '✓ Variação anti-spam' });
+      }
+    } else {
+      checks.push({ ok: true, text: 'Escreva ou gere a copy c/ IA' });
+    }
+
+    score = Math.max(30, Math.min(100, score));
+    const hasWarn = checks.some((c) => !c.ok);
+    badge.className = `radar-score-pill ${hasWarn ? 'warn' : 'ok'}`;
+    badge.textContent = hasWarn ? `Atenção · ${score}%` : `Blindagem 01 · ${score}%`;
+    wrap.innerHTML = checks.map((c) =>
+      `<span class="radar-chk ${c.ok ? 'is-ok' : 'is-warn'}">${escapeHtml(c.text)}</span>`
+    ).join('');
+  }
+
+  $('campHumanPresence')?.addEventListener('change', () => {
+    updateQualityRadar();
+    if ($('focusEditorModal')?.classList.contains('open')) updateFocusLivePreview();
+  });
+  $('campSplitBubbles')?.addEventListener('change', () => {
+    markPreviewStaleIfNeeded();
+    updateQualityRadar();
+    if ($('focusEditorModal')?.classList.contains('open')) updateFocusLivePreview();
+  });
+  $('campVoiceToggle')?.addEventListener('change', () => {
+    setTimeout(() => {
+      updateQualityRadar();
+      if ($('focusEditorModal')?.classList.contains('open')) updateFocusLivePreview();
+    }, 20);
+  });
+  $('aiEnabledToggle')?.addEventListener('change', updateQualityRadar);
+
+  $('focusVarsAudit')?.addEventListener('click', (e) => {
+    const jumpBtn = e.target.closest('[data-jump-focus-occ]');
+    if (!jumpBtn) return;
+    const targetOcc = jumpBtn.dataset.jumpFocusOcc;
+    if (!targetOcc) return;
+    selectOccasionTab(targetOcc, { focus: false });
+    if ($('focusEditorTa')) $('focusEditorTa').value = $('campMessage')?.value || '';
+    renderFocusEditorOccTabs();
+    updateFocusLivePreview();
+  });
+
+  function pickTemplateForClientLead(lead) {
+    syncActiveOccasionText();
+    if (occRoutingMode === 'multi') {
+      const k = lead?.occasion || '';
+      if (k && occTemplates[k] && String(occTemplates[k]).trim()) {
+        return String(occTemplates[k]).trim();
+      }
+    }
+    return getDefaultMessage();
+  }
+
+  async function executeRealTestSend({ customPhone = '', fromFocus = false } = {}) {
+    if (!getKey()) {
+      keyGate.classList.add('open');
+      quickToken.focus();
+      showToast('Informe a API Key primeiro.', 'err');
+      return;
+    }
+    const leads = parseClientLeadsForPreview($('phones')?.value || '');
+    const sampleLead = (fromFocus && focusLeadsCache.length)
+      ? focusLeadsCache[focusLeadIdx % focusLeadsCache.length]
+      : (leads[0] || {
+          phone: '',
+          name: 'Cliente Teste',
+          occasion: activeOccKey === 'default' ? 'simulou' : activeOccKey,
+          obs: 'Teste Motor 01',
+          vars: {
+            nome: 'Cliente Teste',
+            valor_simulado: 'R$ 297,00',
+            valor_pedido: 'R$ 297,00',
+            etapa: 'simulação',
+            link: normalizeClientUrl($('focusLinkInput')?.value || $('quickLinkInput')?.value || $('copyGenDestUrl')?.value || $('copyGenUrl')?.value || '') || 'https://dispatchbrazil.sbs',
+          },
+        });
+
+    const tpl = fromFocus
+      ? String($('focusEditorTa')?.value || '').trim()
+      : pickTemplateForClientLead(sampleLead);
+    if (!tpl && !campMediaId) {
+      showToast('Escreva ou gere uma copy antes de disparar o teste.', 'err');
+      return;
+    }
+
+    const phoneClean = String(customPhone || '').trim();
+    if (phoneClean) {
+      try { localStorage.setItem(TEST_PHONE_LS, phoneClean); } catch {}
+    }
+
+    const stEl = $('testSendStatus');
+    const btnRun = $('btnRunTestSend');
+    const btnFocus = $('btnFocusTestWa');
+    const campVoice = window.DispatchVoice?.getCampVoiceOptions?.();
+    const isVoice = Boolean(campVoice?.enabled);
+    const presenceMsg = isVoice ? 'Simulando "gravando áudio..." e enviando PTT real...' : 'Simulando "digitando..." e enviando no WhatsApp...';
+    if (stEl) setStatus(stEl, presenceMsg, 'warn');
+    if (fromFocus) showToast(presenceMsg, '');
+    if (btnRun) btnRun.disabled = true;
+    if (btnFocus) { btnFocus.disabled = true; btnFocus.textContent = isVoice ? 'Gravando...' : 'Digitando...'; }
+
+    try {
+      const channelId = $('campChannelSelect')?.value || '';
+      const r = await fetch('/v1/messages', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          phone: phoneClean || 'self',
+          allowSelf: true,
+          trackLinks: false,
+          message: tpl,
+          name: sampleLead.name || 'Cliente Teste',
+          occasion: sampleLead.occasion || '',
+          obs: sampleLead.obs || '',
+          vars: sampleLead.vars || {},
+          mediaId: campMediaId || undefined,
+          voice: isVoice ? campVoice : undefined,
+          humanPresence: $('campHumanPresence') ? $('campHumanPresence').checked : true,
+          splitBubbles: Boolean($('campSplitBubbles')?.checked),
+          channelId,
+        }),
+      });
+      const data = await r.json();
+      if (r.ok && data.ok) {
+        const okTxt = `✓ Teste entregue em ${data.phone}${data.voice ? ` (PTT ${data.voice.seconds}s)` : ''} — confira no WhatsApp!`;
+        if (stEl) setStatus(stEl, okTxt, 'ok');
+        showToast(okTxt, 'ok');
+        await loadLogs();
+      } else {
+        const errTxt = data.error || 'Falha no envio de teste.';
+        if (stEl) setStatus(stEl, errTxt, 'err');
+        showToast(errTxt, 'err');
+      }
+    } catch {
+      if (stEl) setStatus(stEl, 'Erro de conexão ao enviar teste.', 'err');
+      showToast('Erro de conexão ao enviar teste.', 'err');
+    } finally {
+      if (btnRun) btnRun.disabled = false;
+      if (btnFocus) { btnFocus.disabled = false; btnFocus.textContent = '📱 Testar no meu WhatsApp'; }
+    }
+  }
+
+  $('btnTestOneWa')?.addEventListener('click', () => {
+    const dock = $('testSendDock');
+    if (!dock) return;
+    const open = dock.style.display === 'none';
+    dock.style.display = open ? '' : 'none';
+    if (open) $('testSendPhone')?.focus();
+  });
+  $('btnCloseTestSend')?.addEventListener('click', () => {
+    if ($('testSendDock')) $('testSendDock').style.display = 'none';
+  });
+  $('btnRunTestSend')?.addEventListener('click', () => {
+    executeRealTestSend({ customPhone: $('testSendPhone')?.value || '', fromFocus: false });
+  });
+  $('btnFocusTestWa')?.addEventListener('click', () => {
+    const saved = $('testSendPhone')?.value?.trim() || '';
+    executeRealTestSend({ customPhone: saved, fromFocus: true });
+  });
+
   updateCampMsgMeter();
+  updateQualityRadar();
 
   window.DispatchCore = {
     setAuthed(val) {
@@ -4789,9 +5435,6 @@
       $('phones').value = csvText;
       clearPreviewUI();
       updateQueuePreview();
-      if (lastDetectedOccs.length && activeOccKey === 'default') {
-        selectOccasionTab(lastDetectedOccs[0].key);
-      }
       switchTab('fila');
       showToast(`Contatos carregados na Fila (${sourceLabel}).`, 'ok');
     },

@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=18" />
-  <link rel="stylesheet" href="/hybrid.css?v=31" />
+  <link rel="stylesheet" href="/hybrid.css?v=41" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -1090,6 +1090,15 @@
             </div>
           </div>
 
+          <div class="human-presence-strip" style="margin-bottom:10px">
+            <span class="presence-live-dot" aria-hidden="true"></span>
+            <span class="presence-strip-title">Presença humana ativa: <strong>digitando...</strong> / <strong>gravando áudio...</strong></span>
+            <label class="trk-check" style="margin-left:auto" title="Divide parágrafos ou linhas com --- em 2 a 3 mensagens curtas digitadas em sequência">
+              <input id="directSplitBubbles" type="checkbox" />
+              <span>Conversa X1 (2–3 bolhas)</span>
+            </label>
+          </div>
+
           <div class="btn-row">
             <button id="btnSend" class="btn btn-primary" type="button">Enviar agora</button>
             <button id="btnClearDirect" class="btn btn-secondary" type="button">Limpar</button>
@@ -1350,6 +1359,14 @@
               </div>
               <div id="copyGenStatus" class="copy-gen-status" style="display:none"></div>
             </div>
+            <div id="occModeStrip" class="occ-mode-strip" style="display:none" aria-label="Modo de envio das mensagens">
+              <span class="occ-mode-label">Modo:</span>
+              <div class="occ-mode-seg" role="group">
+                <button id="btnOccModeSingle" class="occ-mode-btn is-active" type="button" data-occ-mode="single" title="Envia a mensagem principal (Padrão) para todos os clientes da lista, sem usar modelos separados">1 copy p/ todos</button>
+                <button id="btnOccModeMulti" class="occ-mode-btn" type="button" data-occ-mode="multi" title="Envia um modelo específico para cada etapa/ocasião da lista (simulou, pendente, expirou, pós-venda)">Por ocasião</button>
+              </div>
+              <span id="occModeHint" class="occ-mode-hint">Todos recebem a copy Padrão</span>
+            </div>
             <div id="occasionBar" class="occ-bar" style="display:none" role="tablist" aria-label="Modelos por ocasião"></div>
             <div id="varChipsBar" class="var-chips" aria-label="Inserir variável ou variação">
               <button class="var-chip" type="button" data-insert-var="{{primeiro_nome}}">+ primeiro_nome</button>
@@ -1361,9 +1378,9 @@
               <button class="var-chip is-link-chip" type="button" data-insert-var="{{link}}">+ link</button>
               <button class="var-chip" type="button" data-insert-var="{{obs}}">+ obs</button>
               <button class="var-chip" type="button" data-insert-var="{{saudacao}}">+ saudação</button>
-              <button class="var-chip is-spin" type="button" data-insert-var="{Oi|Olá|Salve}">+ {Oi|Olá|Salve}</button>
+              <button class="var-chip is-spin" type="button" data-insert-var="{Oi|Olá|Fala}">+ {Oi|Olá|Fala}</button>
             </div>
-            <textarea id="campMessage" placeholder="{Oi|Olá|Salve} {{primeiro_nome}}, {{saudacao}}! Passando pra falar sobre {{ocasiao}}."></textarea>
+            <textarea id="campMessage" placeholder="{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! Vi que você conferiu nossa oferta e parou antes de concluir. Ficou alguma dúvida rápida ou posso te mandar o link direto?"></textarea>
             <div class="camp-msg-meter" id="campMsgMeter">
               <div class="camp-msg-meter-left">
                 <span id="campMsgCount">0 caracteres</span>
@@ -1550,10 +1567,22 @@
             </div>
           </div>
 
+          <div class="human-presence-box">
+            <label class="toggle-wrap" for="campHumanPresence" title="Mostra digitando... antes de texto e gravando áudio... antes de PTT no WhatsApp do cliente">
+              <input id="campHumanPresence" type="checkbox" checked />
+              <span class="toggle-track" aria-hidden="true"><i></i></span>
+              <span class="toggle-label"><span class="presence-live-dot" aria-hidden="true"></span> Presença Humana Real (<strong id="campPresenceKindLabel">digitando...</strong>)</span>
+            </label>
+            <label class="trk-check human-x1-check" for="campSplitBubbles" title="Quebra parágrafos ou linhas com --- em 2 a 3 mensagens curtas digitadas em sequência, igual vendedor X1">
+              <input id="campSplitBubbles" type="checkbox" />
+              <span>Conversa X1 (2–3 bolhas)</span>
+            </label>
+          </div>
+
           <details id="filaAdvancedDetails" class="fila-advanced-box">
             <summary class="fila-advanced-summary">
               <span>⚙ Opções avançadas (ritmo, proteção e agendamento)</span>
-              <span id="filaAdvSummaryMeta" class="field-meta">60–85s · Anti-repetição 24h · Validar WA</span>
+              <span id="filaAdvSummaryMeta" class="field-meta">60s–85s · Anti-repetição 24h · Validar WA</span>
             </summary>
             <div class="fila-advanced-body">
               <div class="grid-3">
@@ -1597,6 +1626,15 @@
               </div>
 
               <div class="cooldown-strip" style="margin-top:0">
+                <label class="toggle-wrap" for="campMicroPause">
+                  <input id="campMicroPause" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Respiro anti-ban automático</span>
+                </label>
+                <span style="font-size:0.72rem;color:var(--ink-3)">+35–75s naturais a cada 15 envios</span>
+              </div>
+
+              <div class="cooldown-strip" style="margin-top:0">
                 <span style="font-size:0.75rem;color:var(--ink-2)">Agendar início (opcional)</span>
                 <div class="occ-label-actions">
                   <input id="campScheduleAt" class="mono schedule-dt-input" type="datetime-local" aria-label="Agendar data e hora de início da fila" />
@@ -1608,13 +1646,28 @@
             </div>
           </details>
 
+          <div id="filaQualityRadar" class="quality-radar" aria-live="polite">
+            <span id="radarScoreBadge" class="radar-score-pill ok">Motor 01 · Pronto</span>
+            <div id="radarChecksWrap" class="radar-checks-wrap"></div>
+          </div>
+
           <div class="btn-row">
             <button id="btnPreview" class="btn btn-secondary" type="button">Gerar prévia</button>
+            <button id="btnTestOneWa" class="btn btn-secondary" type="button" title="Envia 1 teste real da copy do 1º cliente (com digitando / gravando áudio) para o seu WhatsApp">📱 Testar 1 envio</button>
             <button id="btnStart" class="btn btn-primary" type="button">Iniciar fila</button>
             <button id="btnPause" class="btn btn-secondary" type="button" style="display:none">Pausar</button>
             <button id="btnResume" class="btn btn-primary" type="button" style="display:none">Retomar</button>
             <button id="btnStop" class="btn btn-danger" type="button">Parar fila</button>
             <button id="btnRefresh" class="btn btn-secondary" type="button">Atualizar</button>
+          </div>
+
+          <div id="testSendDock" class="quick-link-dock test-send-dock" style="display:none">
+            <div class="quick-link-row">
+              <input id="testSendPhone" class="mono" type="tel" placeholder="Seu WhatsApp c/ DDD (vazio = manda pro próprio chip conectado)" autocomplete="off" />
+              <button id="btnRunTestSend" class="btn btn-primary btn-sm" type="button">Disparar teste real</button>
+              <button id="btnCloseTestSend" class="link-btn" type="button" aria-label="Fechar">✕</button>
+            </div>
+            <div id="testSendStatus" class="inline-status" style="margin-top:6px"></div>
           </div>
 
           <div id="previewPanel" class="preview-panel" style="display:none">
@@ -1799,7 +1852,7 @@
               </div>
 
               <div class="voice-inline-row" style="margin-top:8px">
-                <input id="vsSendPhone" class="mono" type="tel" placeholder="Disparar teste direto p/ número (ex.: 5511999991111)" />
+                <input id="vsSendPhone" class="mono" type="tel" placeholder="WhatsApp c/ DDD (vazio = envia pro próprio chip c/ gravando áudio...)" />
                 <button id="btnVsSendNow" class="btn btn-secondary btn-sm" type="button">➤ Enviar no WhatsApp</button>
               </div>
 
@@ -3810,6 +3863,7 @@
           <span id="focusEditorOccLabel" class="ai-pill ok">Padrão</span>
         </div>
         <div class="focus-modal-actions">
+          <button id="btnFocusTestWa" class="btn btn-secondary btn-sm" type="button" title="Dispara esta copy exata pro seu WhatsApp com digitando... / gravando áudio...">📱 Testar no meu WhatsApp</button>
           <button id="btnFocusSaveTpls" class="btn btn-secondary btn-sm" type="button">Salvar modelos</button>
           <button id="btnFocusDone" class="btn btn-primary btn-sm" type="button">Concluir</button>
           <button id="btnCloseFocusEditor" class="icon-btn" type="button" aria-label="Fechar">✕</button>
@@ -3845,11 +3899,14 @@
               <div class="focus-wa-avatar" id="focusWaAvatar">C</div>
               <div class="focus-wa-contact">
                 <strong id="focusWaContactName">Cliente Exemplo</strong>
-                <span id="focusWaContactMeta" class="mono">5511999999999</span>
+                <div class="focus-wa-sub-row">
+                  <span id="focusWaContactMeta" class="mono">5511999999999</span>
+                  <span id="focusWaPresenceState" class="focus-wa-presence">● digitando...</span>
+                </div>
               </div>
               <span id="focusWaOccTag" class="mini-tag">padrão</span>
             </div>
-            <div class="focus-wa-chat-bg">
+            <div id="focusWaChatBg" class="focus-wa-chat-bg">
               <div class="focus-wa-bubble">
                 <div id="focusWaBubbleText" class="focus-wa-bubble-text"></div>
                 <div class="focus-wa-bubble-meta"><span id="focusWaTime">19:15</span> <span class="focus-wa-checks">✓✓</span></div>
@@ -3883,8 +3940,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=40" defer></script>
-  <script src="/workspace.js?v=19" defer></script>
-  <script src="/voice-studio.js?v=5" defer></script>
+  <script src="/app.js?v=42" defer></script>
+  <script src="/workspace.js?v=20" defer></script>
+  <script src="/voice-studio.js?v=7" defer></script>
 </body>
 </html>

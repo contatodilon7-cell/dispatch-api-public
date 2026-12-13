@@ -121,6 +121,8 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     conflictCount: 0,
     lastDisconnectCode: null,
     lastConnectedAt: 0,
+    authState: null,
+    isOnlinePresence: false,
     yielded: false,
     stopped: false,
     claimedOnce: false,
@@ -262,6 +264,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
         if (state.sock) closeSocketQuietly();
 
         const { state: authState, saveCreds } = await useMultiFileAuthState(authDir);
+        state.authState = authState;
         const version = await resolveWaVersionCached();
         if (state.stopped || state.yielded || !isOwner()) {
           state.starting = null;
@@ -354,6 +357,9 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
             state.lastConnectedAt = Date.now();
             state.starting = null;
             state.me = sock.user || null;
+            if (state.authState?.creds?.me && !state.authState.creds.me.name) {
+              state.authState.creds.me.name = sock.user?.name || sock.user?.verifiedName || 'Atendimento';
+            }
             console.log(`[wa:${tag}] conectado (${state.me?.id || 'ok'})`);
             if (onConnectionChange && prevStatus !== 'ready') {
               try { onConnectionChange({ status: 'ready', prevStatus, me: state.me }); } catch {}
@@ -591,7 +597,102 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     return results;
   }
 
-  async function sendContentInternal(phoneDigits, contentObj, { extraTextAfter = '', simulatePresence = '', presenceMs = 0, allowSelf = false } = {}) {
+  let idleOfflineTimer = null;
+  function scheduleIdleOffline() {
+    if (idleOfflineTimer) clearTimeout(idleOfflineTimer);
+    idleOfflineTimer = setTimeout(() => {
+      idleOfflineTimer = null;
+      state.isOnlinePresence = false;
+      if (state.sock && state.status === 'ready' && !state.stopped && !state.yielded) {
+        try { state.sock.sendPresenceUpdate('unavailable').catch(() => {}); } catch {}
+      }
+    }, 25_000);
+    if (typeof idleOfflineTimer.unref === 'function') idleOfflineTimer.unref();
+  }
+
+  function computeHumanTypingMs(text, minMs = 2100, maxMs = 5600) {
+    const len = String(text || '').trim().length;
+    const jitter = Math.floor(Math.random() * 650) - 200;
+    const raw = 1500 + len * 36 + jitter;
+    return Math.max(minMs, Math.min(maxMs, raw));
+  }
+
+  function computeHumanRecordingMs(seconds = 7) {
+    const sec = Math.max(3, Number(seconds) || 7);
+    const jitter = Math.floor(Math.random() * 800) - 250;
+    const raw = 1600 + Math.round(sec * 340) + jitter;
+    return Math.max(2800, Math.min(6800, raw));
+  }
+
+  async function resolvePresenceTargets(sock, jid) {
+    const targets = [jid];
+    try {
+      const hasMyLid = Boolean(state.authState?.creds?.me?.lid || sock?.user?.lid);
+      if (hasMyLid && jid && !jid.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getLIDForPN) {
+        const lidJid = await Promise.race([
+          sock.signalRepository.lidMapping.getLIDForPN(jidNormalizedUser(jid)),
+          new Promise((r) => setTimeout(() => r(null), 500)),
+        ]).catch(() => null);
+        if (lidJid && typeof lidJid === 'string' && !targets.includes(lidJid)) {
+          targets.push(lidJid);
+        }
+      }
+    } catch {}
+    return targets;
+  }
+
+  async function runHumanPresence(sock, jid, mode, durationMs) {
+    if (!sock || !mode || durationMs <= 0 || typeof sock.sendPresenceUpdate !== 'function') return;
+    const totalMs = Math.min(8000, Math.max(800, Math.round(durationMs)));
+    try {
+      if (state.authState?.creds?.me && !state.authState.creds.me.name) {
+        state.authState.creds.me.name = sock.user?.name || sock.user?.verifiedName || 'Atendimento';
+      }
+      const targets = await resolvePresenceTargets(sock, jid);
+      if (typeof sock.presenceSubscribe === 'function') {
+        for (const t of targets) {
+          await sock.presenceSubscribe(t).catch(() => {});
+        }
+      }
+      if (!state.isOnlinePresence) {
+        await sock.sendPresenceUpdate('available').catch(() => {});
+        state.isOnlinePresence = true;
+        await new Promise((r) => setTimeout(r, 140));
+      }
+      scheduleIdleOffline();
+      let elapsed = 0;
+      const pulseEvery = 3000;
+      while (elapsed < totalMs) {
+        if (state.sock !== sock || state.stopped || state.yielded) break;
+        for (const t of targets) {
+          await sock.sendPresenceUpdate(mode, t).catch(() => {});
+        }
+        const step = Math.min(pulseEvery, totalMs - elapsed);
+        await new Promise((r) => setTimeout(r, step));
+        elapsed += step;
+      }
+      for (const t of targets) {
+        await sock.sendPresenceUpdate('paused', t).catch(() => {});
+      }
+    } catch {}
+  }
+
+  function splitTextBubblesInternal(rawText, splitBubbles = false) {
+    const raw = String(rawText || '').trim();
+    if (!raw) return [];
+    const hasExplicitDivider = /(?:^|\n)\s*---+\s*(?:\n|$)/.test(raw);
+    if (hasExplicitDivider) {
+      const parts = raw.split(/(?:^|\n)\s*---+\s*(?:\n|$)/).map((p) => p.trim()).filter(Boolean);
+      return parts.length <= 3 ? parts : [...parts.slice(0, 2), parts.slice(2).join('\n\n')];
+    }
+    if (!splitBubbles) return [raw];
+    const blocks = raw.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+    if (blocks.length <= 1) return [raw];
+    if (blocks.length <= 3) return blocks;
+    return [blocks[0], blocks.slice(1, -1).join('\n\n'), blocks[blocks.length - 1]];
+  }
+
+  async function sendContentInternal(phoneDigits, contentObj, { extraTextAfter = '', simulatePresence = '', presenceMs = 0, allowSelf = false, bubbles = null } = {}) {
     await ensureStarted();
     if (state.status !== 'ready' || !state.sock) {
       return {
@@ -620,24 +721,45 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
         };
       }
 
-      if (simulatePresence && typeof state.sock.sendPresenceUpdate === 'function') {
-        try {
-          await state.sock.sendPresenceUpdate(simulatePresence, jid);
-          if (presenceMs > 0) await new Promise((r) => setTimeout(r, Math.min(3500, presenceMs)));
-          await state.sock.sendPresenceUpdate('paused', jid).catch(() => {});
-        } catch {}
+      // Multi-bubble human X1 conversation mode (text messages)
+      if (Array.isArray(bubbles) && bubbles.length > 1) {
+        let lastResult = null;
+        for (let bIdx = 0; bIdx < bubbles.length; bIdx++) {
+          const chunk = String(bubbles[bIdx] || '').trim();
+          if (!chunk) continue;
+          if (bIdx > 0) {
+            const readPause = 650 + Math.floor(Math.random() * 450);
+            await new Promise((r) => setTimeout(r, readPause));
+          }
+          if (simulatePresence) {
+            const chunkMs = computeHumanTypingMs(chunk, bIdx === 0 ? 1800 : 1600, 4400);
+            await runHumanPresence(state.sock, jid, 'composing', chunkMs);
+          }
+          lastResult = await state.sock.sendMessage(jid, { text: chunk });
+        }
+        scheduleIdleOffline();
+        return {
+          ok: true,
+          status: 200,
+          response: JSON.stringify({ id: lastResult?.key?.id || null, jid, bubbles: bubbles.length }),
+          provider: 'whatsapp',
+        };
+      }
+
+      if (simulatePresence) {
+        await runHumanPresence(state.sock, jid, simulatePresence, presenceMs || 2400);
       }
 
       const result = await state.sock.sendMessage(jid, contentObj);
       if (extraTextAfter && String(extraTextAfter).trim()) {
-        await new Promise((r) => setTimeout(r, 650));
-        if (typeof state.sock.sendPresenceUpdate === 'function') {
-          await state.sock.sendPresenceUpdate('composing', jid).catch(() => {});
-          await new Promise((r) => setTimeout(r, 550));
-          await state.sock.sendPresenceUpdate('paused', jid).catch(() => {});
+        const extraClean = String(extraTextAfter).trim();
+        await new Promise((r) => setTimeout(r, 850 + Math.floor(Math.random() * 350)));
+        if (Boolean(simulatePresence)) {
+          await runHumanPresence(state.sock, jid, 'composing', computeHumanTypingMs(extraClean, 1400, 2800));
         }
-        await state.sock.sendMessage(jid, { text: String(extraTextAfter).trim() }).catch(() => {});
+        await state.sock.sendMessage(jid, { text: extraClean }).catch(() => {});
       }
+      scheduleIdleOffline();
       return {
         ok: true,
         status: 200,
@@ -650,11 +772,15 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
         try {
           const digits = String(phoneDigits || '').replace(/\D/g, '');
           const fallbackJid = `${digits}@s.whatsapp.net`;
+          if (simulatePresence) {
+            await runHumanPresence(state.sock, fallbackJid, simulatePresence, Math.min(3200, presenceMs || 2000));
+          }
           const result = await state.sock.sendMessage(fallbackJid, contentObj);
           if (extraTextAfter && String(extraTextAfter).trim()) {
-            await new Promise((r) => setTimeout(r, 650));
+            await new Promise((r) => setTimeout(r, 750));
             await state.sock.sendMessage(fallbackJid, { text: String(extraTextAfter).trim() }).catch(() => {});
           }
+          scheduleIdleOffline();
           return {
             ok: true,
             status: 200,
@@ -680,10 +806,22 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
   }
 
   async function sendText(phoneDigits, text, opts = {}) {
-    return sendContentInternal(phoneDigits, { text: String(text) }, opts);
+    const clean = String(text || '');
+    const useTyping = opts.simulateTyping !== false && opts.simulatePresence !== false;
+    const bubbles = splitTextBubblesInternal(clean, Boolean(opts.splitBubbles));
+    return sendContentInternal(
+      phoneDigits,
+      { text: bubbles[0] || clean },
+      {
+        ...opts,
+        bubbles: bubbles.length > 1 ? bubbles : null,
+        simulatePresence: useTyping ? (opts.simulatePresence || 'composing') : '',
+        presenceMs: opts.presenceMs || (useTyping ? computeHumanTypingMs(clean) : 0),
+      }
+    );
   }
 
-  async function sendMedia(phoneDigits, { kind, buffer, mimetype, filename, caption = '', ptt = true, seconds = 0, waveform = null, simulateRecording = true } = {}) {
+  async function sendMedia(phoneDigits, { kind, buffer, mimetype, filename, caption = '', ptt = true, seconds = 0, waveform = null, simulateRecording = true, simulateTyping = true, allowSelf = false } = {}) {
     if (!Buffer.isBuffer(buffer) || !buffer.length) {
       return { ok: false, status: 400, response: 'Arquivo de mídia vazio ou inválido.', provider: 'whatsapp' };
     }
@@ -695,6 +833,10 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
         image: buffer,
         mimetype: mimetype || 'image/jpeg',
         caption: cleanCaption || undefined,
+      }, {
+        simulatePresence: simulateTyping && cleanCaption ? 'composing' : '',
+        presenceMs: simulateTyping && cleanCaption ? computeHumanTypingMs(cleanCaption, 1400, 3200) : 0,
+        allowSelf,
       });
     }
     if (k === 'audio') {
@@ -708,8 +850,8 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
       if (waveform && waveform.length === 64) {
         audioPayload.waveform = waveform instanceof Uint8Array ? waveform : new Uint8Array(waveform);
       }
-      const recMs = isPtt && simulateRecording ? Math.min(2600, Math.max(1100, Math.round((Number(seconds) || 6) * 140))) : 0;
-      // WhatsApp PTT voice notes do not support captions natively; if text/links are also supplied, send right after
+      const recMs = isPtt && simulateRecording ? computeHumanRecordingMs(seconds) : 0;
+      // WhatsApp PTT voice notes do not support captions natively; if text/links are also supplied, send right after with typing indicator
       return sendContentInternal(
         phoneDigits,
         audioPayload,
@@ -717,6 +859,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
           extraTextAfter: cleanCaption,
           simulatePresence: isPtt && simulateRecording ? 'recording' : '',
           presenceMs: recMs,
+          allowSelf,
         }
       );
     }
@@ -725,6 +868,10 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
       mimetype: mimetype || 'application/pdf',
       fileName: filename || 'documento.pdf',
       caption: cleanCaption || undefined,
+    }, {
+      simulatePresence: simulateTyping && cleanCaption ? 'composing' : '',
+      presenceMs: simulateTyping && cleanCaption ? computeHumanTypingMs(cleanCaption, 1400, 3000) : 0,
+      allowSelf,
     });
   }
 
@@ -759,6 +906,10 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
 
   function shutdown() {
     state.stopped = true;
+    if (idleOfflineTimer) {
+      clearTimeout(idleOfflineTimer);
+      idleOfflineTimer = null;
+    }
     clearInterval(ownerWatcher);
     clearReconnectTimer();
     clearDisconnectAlertTimer();

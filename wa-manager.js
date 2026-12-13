@@ -245,7 +245,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
     return { ch: fallback.ch, inst: getOrCreateInstance(fallback.ch) };
   }
 
-  async function sendMessage(workspaceId, phoneDigits, { text = '', media = null } = {}, requestedChannelId = '') {
+  async function sendMessage(workspaceId, phoneDigits, { text = '', media = null, humanPresence = true, splitBubbles = false, allowSelf = false } = {}, requestedChannelId = '') {
     const picked = pickChannelForSend(workspaceId, requestedChannelId);
     if (!picked || picked.error) {
       return {
@@ -268,10 +268,16 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
         ptt: media.ptt !== false,
         seconds: media.seconds || 0,
         waveform: media.waveform || null,
-        simulateRecording: media.simulateRecording !== false,
+        simulateRecording: humanPresence !== false && media.simulateRecording !== false,
+        simulateTyping: humanPresence !== false,
+        allowSelf,
       });
     } else {
-      result = await picked.inst.sendText(phoneDigits, text);
+      result = await picked.inst.sendText(phoneDigits, text, {
+        simulateTyping: humanPresence !== false,
+        splitBubbles: Boolean(splitBubbles),
+        allowSelf,
+      });
     }
 
     // Update chip circuit-breaker health (ignore status 400 user input errors like sending to own number)

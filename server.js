@@ -23,6 +23,7 @@ import {
   fetchAndExtractPageBrief,
   generateCampaignCopyWithAI,
   isAiConfigRunnable,
+  isLegacyFactoryTemplate,
   maskSecret,
   normalizeKey,
   parseRecipientList,
@@ -371,7 +372,7 @@ const DEFAULT_CADENCE_STEPS = [
     enabled: true,
     delayMin: 360,
     label: 'Etapa 2 · Quebra de objeção (6h)',
-    message: '{Oi|Olá} {{primeiro_nome|tudo bem}}! Passando rapidinho pra saber se conseguiu finalizar {{produto|seu pedido}} ({{valor_pedido|valor_simulado|}}). Se ficou alguma dúvida ou quiser um novo código, é só responder aqui.',
+    message: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! Vi que {{produto|seu pedido}} ({{valor_pedido|valor_simulado|}}) ainda ficou em aberto aqui. Travou em alguma parte ou quer que eu te mande um novo código agora?',
     mediaId: '',
   },
   {
@@ -424,7 +425,7 @@ function saveWorkspaceCadence(workspaceId, incoming) {
 
 // ---- Phone & CSV Helpers ----
 function normalizePhone(phone, prefix = '55') {
-  const s = String(phone || '').trim();
+  const s = String(phone || '').replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2060]/g, '').trim();
   const hasPlus = s.startsWith('+');
   const digits = s.replace(/\D/g, '');
   if (!digits) return null;
@@ -517,7 +518,7 @@ function getWorkspaceTemplates(workspaceId) {
       const nk = normalizeKey(k);
       if (!nk || typeof v !== 'string') continue;
       const clean = v.trim();
-      if (clean) {
+      if (clean && !isLegacyFactoryTemplate(clean)) {
         merged[nk] = clean;
         if (!(nk in DEFAULT_OCCASION_TEMPLATES)) customKeys.push(nk);
       }
@@ -1078,8 +1079,16 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
   }
 
   const transport = (cfg.transport || 'whatsapp').toLowerCase();
+  const humanPresence = typeof messageOrPayload === 'object' ? messageOrPayload?.humanPresence !== false : true;
+  const splitBubbles = typeof messageOrPayload === 'object' ? Boolean(messageOrPayload?.splitBubbles) : false;
+  const allowSelf = typeof messageOrPayload === 'object' ? Boolean(messageOrPayload?.allowSelf) : false;
   if (transport === 'whatsapp' || transport === 'baileys') {
-    const res = await waManager.sendMessage(workspaceId, phone, { text: outboundText, media }, channelId);
+    const res = await waManager.sendMessage(
+      workspaceId,
+      phone,
+      { text: outboundText, media, humanPresence, splitBubbles, allowSelf },
+      channelId
+    );
     return { ...res, mediaKind: media?.kind || '', voiceMeta };
   }
   if (transport === 'webhook') {
@@ -1409,7 +1418,13 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
       const result = await dispatchForWorkspace(
         workspaceId,
         phone,
-        { text: outboundMessage, mediaId: camp.mediaId, voice: camp.voice?.enabled ? camp.voice : null },
+        {
+          text: outboundMessage,
+          mediaId: camp.mediaId,
+          voice: camp.voice?.enabled ? camp.voice : null,
+          humanPresence: camp.ai?.humanPresence !== false,
+          splitBubbles: Boolean(camp.ai?.splitBubbles),
+        },
         cfg,
         camp.channelId
       );
@@ -1507,7 +1522,12 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
   const ceilSec = Math.max(floorSec, camp.intervalMaxSec || floorSec);
   const chosenSec =
     ceilSec > floorSec ? floorSec + Math.floor(Math.random() * (ceilSec - floorSec + 1)) : floorSec;
-  const waitMs = skippedInvalidNumber ? 2500 : chosenSec * 1000;
+  // Anti-ban human coffee-break micro-pause every 15 successful deliveries (+35s to +75s organic breather)
+  const useMicroPause = camp.ai?.microPause !== false;
+  const breatherSec = (!skippedInvalidNumber && sentDelta > 0 && useMicroPause && nextSent > 0 && nextSent % 15 === 0)
+    ? (35 + Math.floor(Math.random() * 41))
+    : 0;
+  const waitMs = skippedInvalidNumber ? 2500 : (chosenSec + breatherSec) * 1000;
   const nextSendAt = new Date(Date.now() + waitMs).toISOString();
 
   store.updateCampaignRow(campaignId, {
@@ -3207,24 +3227,37 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
     }
 
     let delivery = null;
-    const sendPhoneRaw = String(req.body?.sendToPhone || '').trim();
+    let sendPhoneRaw = String(req.body?.sendToPhone || '').trim();
+    const reqChannelId = String(req.body?.channelId || '').trim();
+    if (sendPhoneRaw === 'self') {
+      const chList = waManager.listWorkspaceChannelsStatus(ws.id);
+      const targetCh = (reqChannelId && reqChannelId !== 'rotate' ? chList.find((c) => c.id === reqChannelId && c.ready) : null)
+        || chList.find((c) => c.ready);
+      const selfDigits = targetCh?.me?.id ? String(targetCh.me.id).split(':')[0].split('@')[0].replace(/\D/g, '') : '';
+      if (!selfDigits) {
+        return res.status(400).json({ ok: false, error: 'Conecte um chip WhatsApp na aba Canal ou digite o número de destino para testar.' });
+      }
+      sendPhoneRaw = selfDigits;
+    }
     if (sendPhoneRaw) {
       const phone = cfg.transport === 'telegram'
         ? sendPhoneRaw
         : normalizePhone(sendPhoneRaw, ws.phonePrefix || cfg.phoneCountryPrefix);
       if (!phone) return res.status(400).json({ ok: false, error: 'Número de destino inválido para envio.' });
-      if (store.isBlacklisted(ws.id, phone, phoneMatchKeys)) {
+      const allowSelfStudio = req.body?.allowSelf !== false;
+      if (!allowSelfStudio && store.isBlacklisted(ws.id, phone, phoneMatchKeys)) {
         return res.status(403).json({ ok: false, error: 'Este número está na Blacklist (opt-out).' });
       }
-      const wrappedComp = synth.companionText
+      const wrappedComp = synth.companionText && req.body?.sendToPhone !== 'self'
         ? maybeWrapRecoveryLinks(ws.id, { text: synth.companionText, phone, name: sampleRec.name, req })
-        : { text: '' };
+        : { text: synth.companionText || '' };
       const sendRes = (cfg.transport || 'whatsapp').toLowerCase() === 'whatsapp' || (cfg.transport || '').toLowerCase() === 'baileys'
         ? await waManager.sendMessage(
             ws.id,
             phone,
             {
               text: wrappedComp.text,
+              allowSelf: allowSelfStudio,
               media: {
                 kind: 'audio',
                 buffer: synth.buffer,
@@ -3236,7 +3269,7 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
                 simulateRecording: true,
               },
             },
-            String(req.body?.channelId || '').trim()
+            reqChannelId
           )
         : { ok: true, status: 200, response: `log-transport: PTT ${synth.voiceName} (${synth.seconds}s)`, provider: cfg.transport || 'log', channelId: '' };
 
@@ -4337,6 +4370,9 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
     tone: String(aiReq.tone || 'natural'),
     instruction: String(aiReq.instruction || '').slice(0, 600),
     creativity: String(aiReq.creativity || 'media'),
+    humanPresence: aiReq.humanPresence !== false,
+    splitBubbles: Boolean(aiReq.splitBubbles),
+    microPause: aiReq.microPause !== false,
   };
   const voiceOpts = normalizeVoiceDispatchOptions(req.body?.voice, getWorkspaceVoiceEngineConfig(ws.id));
   if (voiceOpts.enabled && voiceOpts.voiceId.startsWith('clone:') && !store.getVoiceProfile(ws.id, voiceOpts.voiceId)) {
@@ -4365,17 +4401,27 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
   return res.json({ ...campaignStatusForWorkspace(ws.id), skippedRecentTotal, skippedBlacklistTotal });
 });
 
-// ---- Direct Single Message (Text + Optional Media/PTT/PDF) ----
+// ---- Direct Single Message & Live 1-Click Test (Text + Spintax/Vars + Presence + Optional Media/PTT/PDF) ----
 app.post('/v1/messages', requireAuth, async (req, res) => {
   const ws = req.ctx.workspace;
   const cfg = readConfig();
-  const message = String(req.body?.message || '').trim();
+  const rawMessage = String(req.body?.message || '').trim();
   const mediaId = String(req.body?.mediaId || '').trim();
   const voiceOpts = normalizeVoiceDispatchOptions(req.body?.voice, getWorkspaceVoiceEngineConfig(ws.id));
-  const phoneRaw = String(req.body?.phone || req.body?.to || '').trim();
+  const allowSelf = Boolean(req.body?.allowSelf);
+  let phoneRaw = String(req.body?.phone || req.body?.to || '').trim();
   const channelId = String(req.body?.channelId || '').trim();
-  if (!phoneRaw || (!message && !mediaId)) {
-    return res.status(400).json({ ok: false, error: 'Informe o destino e uma mensagem ou mídia anexada.' });
+
+  if ((!phoneRaw || phoneRaw === 'self') && allowSelf) {
+    const chList = waManager.listWorkspaceChannelsStatus(ws.id);
+    const targetCh = (channelId && channelId !== 'rotate' ? chList.find((c) => c.id === channelId && c.ready) : null)
+      || chList.find((c) => c.ready);
+    const selfDigits = targetCh?.me?.id ? String(targetCh.me.id).split(':')[0].split('@')[0].replace(/\D/g, '') : '';
+    if (selfDigits) phoneRaw = selfDigits;
+  }
+
+  if (!phoneRaw || (!rawMessage && !mediaId)) {
+    return res.status(400).json({ ok: false, error: allowSelf ? 'Conecte um chip WhatsApp na aba Canal ou digite um número para receber o teste.' : 'Informe o destino e uma mensagem ou mídia anexada.' });
   }
   if (voiceOpts.enabled && voiceOpts.voiceId.startsWith('clone:') && !store.getVoiceProfile(ws.id, voiceOpts.voiceId)) {
     return res.status(400).json({ ok: false, error: 'A voz clonada selecionada não foi encontrada.' });
@@ -4383,21 +4429,39 @@ app.post('/v1/messages', requireAuth, async (req, res) => {
   const phone = cfg.transport === 'telegram' ? phoneRaw : normalizePhone(phoneRaw, ws.phonePrefix || cfg.phoneCountryPrefix);
   if (!phone) return res.status(400).json({ ok: false, error: 'destino invalido' });
 
-  if (!req.body?.ignoreBlacklist && store.isBlacklisted(ws.id, phone, phoneMatchKeys)) {
+  if (!allowSelf && !req.body?.ignoreBlacklist && store.isBlacklisted(ws.id, phone, phoneMatchKeys)) {
     return res.status(403).json({ ok: false, error: 'Este número está na Blacklist (opt-out). Remova da blacklist para enviar.' });
   }
 
+  const renderedDirect = rawMessage
+    ? renderTemplate(rawMessage, {
+        phone,
+        name: String(req.body?.name || '').trim(),
+        occasion: String(req.body?.occasion || '').trim(),
+        obs: String(req.body?.obs || '').trim(),
+        vars: req.body?.vars && typeof req.body.vars === 'object' ? req.body.vars : {},
+      })
+    : { text: '', source: 'base' };
+  const message = renderedDirect.text;
+
   try {
-    const wrappedDirect = message && req.body?.trackLinks !== false
+    const wrappedDirect = message && req.body?.trackLinks !== false && !allowSelf
       ? maybeWrapRecoveryLinks(ws.id, { text: message, phone, req })
       : { text: message, linksCreated: [] };
     const outboundDirect = wrappedDirect.text;
     const result = await dispatchForWorkspace(
       ws.id,
       phone,
-      { text: outboundDirect, mediaId, voice: voiceOpts.enabled ? voiceOpts : null },
+      {
+        text: outboundDirect,
+        mediaId,
+        voice: voiceOpts.enabled ? voiceOpts : null,
+        humanPresence: req.body?.humanPresence !== false,
+        splitBubbles: Boolean(req.body?.splitBubbles),
+        allowSelf,
+      },
       cfg,
-      channelId
+      channelId === 'rotate' ? '' : channelId
     );
     const directLoggedMsg = result.voiceMeta
       ? `[PTT ${result.voiceMeta.voiceName} · ${result.voiceMeta.lang} · ${result.voiceMeta.seconds}s] ${result.voiceMeta.spokenScript || outboundDirect}`

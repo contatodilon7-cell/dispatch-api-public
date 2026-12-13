@@ -578,12 +578,7 @@
   $('btnVsGenerate')?.addEventListener('click', () => runStudioSynthesize({}));
   $('btnVsSaveLib')?.addEventListener('click', () => runStudioSynthesize({ saveToMedia: true }));
   $('btnVsSendNow')?.addEventListener('click', () => {
-    const phone = ($('vsSendPhone')?.value || '').trim();
-    if (!phone) {
-      setSt($('vsSynthStatus'), 'Digite o número de destino ao lado para disparar agora.', 'err');
-      $('vsSendPhone')?.focus();
-      return;
-    }
+    const phone = ($('vsSendPhone')?.value || '').trim() || 'self';
     runStudioSynthesize({ sendToPhone: phone });
   });
 
@@ -846,7 +841,7 @@
       const vid = tst.dataset.vsTestPreset;
       const lang = tst.dataset.vsTestLang || 'pt-BR';
       const samples = {
-        'pt-BR': 'Oi! Tudo bem? Passando rapidinho aqui no WhatsApp pra ver se você conseguiu finalizar seu pedido.',
+        'pt-BR': 'Oi! Tudo certo? Vi aqui que o seu pedido ficou em aberto no sistema e te mandei esse áudio rápido pra te ajudar a destravar agora.',
         'es-MX': 'Hola, ¿qué tal? Te mando este audio rapidito porque vi que tu pago quedó pendiente, avísame si te ayudo.',
         'es-ES': 'Hola, ¿qué tal? Te escribo por aquí porque vi que tu pedido quedó pendiente, dime si necesitas ayuda.',
         'es-LATAM': 'Hola, ¿cómo estás? Te dejo este audio corto porque vi que tu pedido quedó abierto.',
