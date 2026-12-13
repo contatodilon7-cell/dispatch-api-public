@@ -726,7 +726,7 @@
     if ($('newChipLabel')) $('newChipLabel').style.display = canAdd ? '' : 'none';
 
     bar.innerHTML = channelsCache.map((c) => {
-      const dotCls = c.ready ? 'ready' : c.hasQr || c.status === 'qr' ? 'qr' : c.status === 'error' ? 'err' : '';
+      const dotCls = c.ready ? 'ready' : c.hasQr || c.status === 'qr' || c.status === 'reconnecting' || c.status === 'connecting' ? 'qr' : c.status === 'error' ? 'err' : '';
       const num = c.me?.id ? String(c.me.id).split(':')[0].split('@')[0] : '';
       return `<button class="wa-chip-btn" type="button" role="tab" data-wa-chip="${esc(c.id)}" aria-selected="${String(c.id === activeId)}">
         <span class="wa-chip-dot ${dotCls}"></span>

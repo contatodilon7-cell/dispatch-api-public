@@ -1,5 +1,6 @@
-// Canal WhatsApp proprio via Baileys 7 (QR + resolucao LID/JID + Midia/PTT + Validacao + Escuta de Respostas + Handover Coolify)
+// Canal WhatsApp proprio via Baileys 7 (QR + resolucao LID/JID + Midia/PTT + Validacao + Escuta de Respostas + Handover Coolify + Blindagem Anti-Queda v3.4.1)
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
@@ -14,6 +15,30 @@ import { HttpsProxyAgent } from 'https-proxy-agent';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 
 const logger = pino({ level: 'silent' });
+
+// Cache global de versao WA Web (6h) com timeout curto para nunca travar reconexoes
+const WA_VERSION_TTL_MS = 6 * 3600_000;
+let cachedWaVersion = { version: null, fetchedAt: 0 };
+
+async function resolveWaVersionCached() {
+  const now = Date.now();
+  if (cachedWaVersion.version && now - cachedWaVersion.fetchedAt < WA_VERSION_TTL_MS) {
+    return cachedWaVersion.version;
+  }
+  try {
+    const res = await Promise.race([
+      fetchLatestBaileysVersion(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('wa_version_timeout')), 6000)),
+    ]);
+    if (res?.version && Array.isArray(res.version)) {
+      cachedWaVersion = { version: res.version, fetchedAt: now };
+      return res.version;
+    }
+  } catch (err) {
+    console.warn('[wa-version] usando fallback:', err?.message || err);
+  }
+  return cachedWaVersion.version || undefined;
+}
 
 function buildProxyAgent(proxyUrl) {
   const clean = String(proxyUrl || '').trim();
@@ -75,10 +100,11 @@ function extractSenderDigits(msg) {
   return raw.length >= 8 ? raw : '';
 }
 
-export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, proxyUrl = '', onIncomingMessage, onConnectionChange } = {}) {
+export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, proxyUrl = '', channelTag = '', onIncomingMessage, onConnectionChange } = {}) {
   if (!fs.existsSync(authDir)) fs.mkdirSync(authDir, { recursive: true });
 
   const instanceId = crypto.randomUUID();
+  const tag = String(channelTag || path.basename(authDir) || 'wa').slice(0, 32);
   const ownerFile = customOwnerFile || path.join(path.dirname(authDir), 'wa-owner.json');
 
   const state = {
@@ -89,11 +115,41 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     me: null,
     starting: null,
     reconnectTimer: null,
+    disconnectAlertTimer: null,
+    retryCount: 0,
+    badSessionCount: 0,
     conflictCount: 0,
+    lastDisconnectCode: null,
+    lastConnectedAt: 0,
     yielded: false,
     stopped: false,
     claimedOnce: false,
   };
+
+  // Fila serializada para creds.update: evita gravacoes concorrentes que corrompem creds.json
+  let credsSaveChain = Promise.resolve();
+  let credsSavePending = false;
+  function enqueueSaveCreds(saveCredsFn) {
+    credsSavePending = true;
+    credsSaveChain = credsSaveChain.then(async () => {
+      if (!credsSavePending) return;
+      credsSavePending = false;
+      if (state.stopped || state.yielded || !isOwner()) return;
+      try {
+        await saveCredsFn();
+      } catch (err) {
+        console.error(`[wa:${tag}] saveCreds falhou:`, err?.message || err);
+      }
+    });
+    return credsSaveChain;
+  }
+
+  function clearDisconnectAlertTimer() {
+    if (state.disconnectAlertTimer) {
+      clearTimeout(state.disconnectAlertTimer);
+      state.disconnectAlertTimer = null;
+    }
+  }
 
   function readOwner() {
     try {
@@ -159,22 +215,25 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     if (!isOwner()) {
       state.yielded = true;
       clearReconnectTimer();
+      clearDisconnectAlertTimer();
       closeSocketQuietly();
       state.status = 'handover';
       state.lastError = 'Sessao transferida para novo container';
+      console.log(`[wa:${tag}] handover para novo container`);
     }
-  }, 1500);
+  }, 1000);
   if (typeof ownerWatcher.unref === 'function') ownerWatcher.unref();
 
   function scheduleReconnect(delayMs) {
     if (state.stopped || state.yielded) return;
     clearReconnectTimer();
+    const wait = Math.max(400, Math.round(Number(delayMs) || 2500));
     state.reconnectTimer = setTimeout(() => {
       state.reconnectTimer = null;
       if (state.stopped || state.yielded || !isOwner()) return;
       state.starting = null;
       start().catch(() => {});
-    }, delayMs);
+    }, wait);
   }
 
   async function start() {
@@ -191,7 +250,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
             state.status = 'starting';
             state.lastError = '';
             // aguarda o container antigo detectar wa-owner.json e fechar o socket antes de conectar
-            await new Promise((r) => setTimeout(r, 3200));
+            await new Promise((r) => setTimeout(r, 2600));
             if (state.stopped || state.yielded || !isOwner()) {
               state.starting = null;
               return;
@@ -199,8 +258,11 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
           }
         }
 
+        // Garante que nenhum socket anterior ficou pendurado antes de abrir um novo
+        if (state.sock) closeSocketQuietly();
+
         const { state: authState, saveCreds } = await useMultiFileAuthState(authDir);
-        const { version } = await fetchLatestBaileysVersion();
+        const version = await resolveWaVersionCached();
         if (state.stopped || state.yielded || !isOwner()) {
           state.starting = null;
           return;
@@ -208,25 +270,30 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
 
         const proxyAgent = buildProxyAgent(proxyUrl);
         const sockOpts = {
-          version,
           auth: authState,
+          browser: Browsers.ubuntu('Chrome'),
           logger,
+          keepAliveIntervalMs: 25_000,
+          connectTimeoutMs: 60_000,
+          defaultQueryTimeoutMs: 60_000,
+          retryRequestDelayMs: 500,
           syncFullHistory: false,
+          shouldSyncHistoryMessage: () => false,
           markOnlineOnConnect: false,
           generateHighQualityLinkPreview: false,
         };
+        if (version) sockOpts.version = version;
         if (proxyAgent) {
           sockOpts.agent = proxyAgent;
           sockOpts.fetchAgent = proxyAgent;
         }
         const sock = makeWASocket(sockOpts);
         state.sock = sock;
+        state.starting = null;
 
-        sock.ev.on('creds.update', async () => {
-          if (state.stopped || state.yielded || !isOwner()) return;
-          try {
-            await saveCreds();
-          } catch {}
+        sock.ev.on('creds.update', () => {
+          if (state.sock !== sock || state.stopped || state.yielded || !isOwner()) return;
+          enqueueSaveCreds(saveCreds);
         });
 
         // Escuta de respostas recebidas (Auto-Stop de cadencia + Auto Opt-Out)
@@ -265,88 +332,180 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
           const { connection, lastDisconnect, qr } = update;
 
           if (qr) {
+            clearDisconnectAlertTimer();
             state.status = 'qr';
             state.lastError = '';
             state.conflictCount = 0;
+            state.retryCount = 0;
+            state.badSessionCount = 0;
             state.qrDataUrl = await qrcode.toDataURL(qr);
           }
 
           if (connection === 'open') {
+            clearDisconnectAlertTimer();
             const prevStatus = state.status;
             state.status = 'ready';
             state.qrDataUrl = null;
             state.lastError = '';
             state.conflictCount = 0;
+            state.retryCount = 0;
+            state.badSessionCount = 0;
+            state.lastDisconnectCode = null;
+            state.lastConnectedAt = Date.now();
+            state.starting = null;
             state.me = sock.user || null;
+            console.log(`[wa:${tag}] conectado (${state.me?.id || 'ok'})`);
             if (onConnectionChange && prevStatus !== 'ready') {
               try { onConnectionChange({ status: 'ready', prevStatus, me: state.me }); } catch {}
             }
           }
 
           if (connection === 'connecting') {
-            if (state.status !== 'ready') state.status = 'connecting';
+            if (state.status !== 'ready' && state.status !== 'reconnecting') {
+              state.status = 'connecting';
+            }
           }
 
           if (connection === 'close') {
+            try { sock.ev.removeAllListeners(); } catch {}
+            state.sock = null;
+            state.me = null;
+            state.starting = null;
+
             if (state.stopped || state.yielded || !isOwner()) {
-              state.sock = null;
-              state.me = null;
-              state.starting = null;
               return;
             }
 
             const prevStatus = state.status;
-            const code = lastDisconnect?.error?.output?.statusCode;
+            const code = lastDisconnect?.error?.output?.statusCode ?? lastDisconnect?.error?.statusCode ?? null;
             const rawMsg = String(lastDisconnect?.error?.message || 'conexao fechada');
-            const loggedOut = code === DisconnectReason.loggedOut || code === 401;
+            state.lastDisconnectCode = code;
+
+            const loggedOut =
+              code === DisconnectReason.loggedOut ||
+              code === DisconnectReason.forbidden ||
+              code === DisconnectReason.multideviceMismatch ||
+              code === 401 ||
+              code === 403 ||
+              code === 411;
+            const isRestartRequired = code === DisconnectReason.restartRequired || code === 515;
             const isConflict =
               code === DisconnectReason.connectionReplaced ||
               code === 440 ||
               /conflict|replaced/i.test(rawMsg);
+            const isBadSession = code === DisconnectReason.badSession || code === 500;
 
-            state.sock = null;
-            state.me = null;
+            console.log(`[wa:${tag}] desconectado code=${code ?? 'none'} prev=${prevStatus} msg=${rawMsg}`);
 
             if (loggedOut) {
-              // Limpa credenciais expiradas e gera novo QR automaticamente
+              clearDisconnectAlertTimer();
               state.status = 'starting';
               state.qrDataUrl = null;
               state.conflictCount = 0;
-              state.lastError = 'Sessao expirada. Gerando novo QR...';
+              state.retryCount = 0;
+              state.badSessionCount = 0;
+              state.lastError = 'Sessão desconectada no celular. Gerando novo QR...';
               clearAuthFiles();
               scheduleReconnect(1500);
-            } else if (isConflict) {
-              state.conflictCount += 1;
-              const backoffMs = Math.min(45000, 10000 + state.conflictCount * 8000);
-              state.status = 'error';
-              state.lastError = `Conflito de sessao (aguardando ${Math.round(backoffMs / 1000)}s para reconectar)`;
-              scheduleReconnect(backoffMs);
-            } else {
-              state.status = 'error';
-              state.lastError = rawMsg;
-              scheduleReconnect(3500);
+              if (onConnectionChange) {
+                try {
+                  onConnectionChange({
+                    status: 'logged_out',
+                    prevStatus,
+                    loggedOut: true,
+                    code,
+                    reason: state.lastError,
+                  });
+                } catch {}
+              }
+              return;
             }
 
-            if (onConnectionChange && (prevStatus === 'ready' || loggedOut)) {
-              try {
-                onConnectionChange({
-                  status: loggedOut ? 'logged_out' : 'disconnected',
-                  prevStatus,
-                  loggedOut,
-                  reason: state.lastError || rawMsg,
-                });
-              } catch {}
+            if (isRestartRequired) {
+              // Codigo 515 e normal apos escanear QR ou troca de servidor do WhatsApp: reconecta limpo sem alarme
+              state.status = 'reconnecting';
+              state.lastError = '';
+              state.conflictCount = 0;
+              scheduleReconnect(800);
+              return;
+            }
+
+            if (isConflict) {
+              state.conflictCount += 1;
+              const jitter = Math.floor(Math.random() * 2000);
+              const backoffMs = Math.min(60_000, 12_000 + state.conflictCount * 10_000) + jitter;
+              state.status = state.conflictCount >= 2 ? 'error' : 'reconnecting';
+              state.lastError = `Conflito de sessão (reconectando em ${Math.round(backoffMs / 1000)}s)`;
+              scheduleReconnect(backoffMs);
+            } else if (isBadSession) {
+              state.badSessionCount += 1;
+              if (state.badSessionCount >= 3) {
+                clearDisconnectAlertTimer();
+                state.status = 'starting';
+                state.qrDataUrl = null;
+                state.badSessionCount = 0;
+                state.retryCount = 0;
+                state.lastError = 'Sessão corrompida (500). Gerando novo QR...';
+                clearAuthFiles();
+                scheduleReconnect(2000);
+                if (onConnectionChange) {
+                  try {
+                    onConnectionChange({
+                      status: 'logged_out',
+                      prevStatus,
+                      loggedOut: true,
+                      code,
+                      reason: state.lastError,
+                    });
+                  } catch {}
+                }
+                return;
+              }
+              state.status = 'reconnecting';
+              state.lastError = `Reiniciando sessão (${state.badSessionCount}/3)...`;
+              scheduleReconnect(3000 * state.badSessionCount);
+            } else {
+              // Queda transitoria (408 timeout, 428 stream close, 503, rede): backoff exponencial com jitter
+              state.retryCount += 1;
+              const jitter = Math.floor(Math.random() * 1200);
+              const backoffMs = Math.min(45_000, Math.round(2000 * Math.pow(1.7, Math.min(state.retryCount - 1, 6)))) + jitter;
+              state.status = state.retryCount <= 2 ? 'reconnecting' : 'error';
+              state.lastError =
+                state.retryCount <= 2
+                  ? `Reconectando automaticamente (${Math.round(backoffMs / 1000)}s)...`
+                  : `${rawMsg} (tentativa ${state.retryCount}, próxima em ${Math.round(backoffMs / 1000)}s)`;
+              scheduleReconnect(backoffMs);
+            }
+
+            // Debounce de 15s no alerta de queda: evita alarme falso se o WhatsApp voltar sozinho em segundos
+            if (onConnectionChange && prevStatus === 'ready' && !state.disconnectAlertTimer) {
+              state.disconnectAlertTimer = setTimeout(() => {
+                state.disconnectAlertTimer = null;
+                if (state.stopped || state.yielded || state.status === 'ready') return;
+                try {
+                  onConnectionChange({
+                    status: 'disconnected',
+                    prevStatus,
+                    loggedOut: false,
+                    code,
+                    reason: state.lastError || rawMsg,
+                  });
+                } catch {}
+              }, 15_000);
+              if (typeof state.disconnectAlertTimer.unref === 'function') state.disconnectAlertTimer.unref();
             }
           }
         });
       } catch (err) {
-        state.status = 'error';
+        state.retryCount += 1;
+        const backoffMs = Math.min(45_000, 3000 * Math.min(state.retryCount, 10));
+        state.status = state.retryCount <= 2 ? 'reconnecting' : 'error';
         state.lastError = err.message || String(err);
         state.starting = null;
+        console.error(`[wa:${tag}] erro ao iniciar:`, state.lastError);
         if (!state.stopped && !state.yielded) {
-          scheduleReconnect(5000);
+          scheduleReconnect(backoffMs);
         }
-        throw err;
       }
     })();
 
@@ -355,13 +514,9 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
 
   async function ensureStarted() {
     if (state.stopped || state.yielded) return;
-    if (!state.sock && !state.reconnectTimer && state.status !== 'starting') {
-      state.starting = null;
+    if (state.sock || state.reconnectTimer || state.starting) return;
+    if (state.status !== 'starting') {
       await start();
-    } else if (state.starting) {
-      try {
-        await state.starting;
-      } catch {}
     }
   }
 
@@ -369,10 +524,13 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     return {
       status: state.status,
       ready: state.status === 'ready',
+      reconnecting: state.status === 'reconnecting',
       hasQr: Boolean(state.qrDataUrl),
       qrDataUrl: state.qrDataUrl,
       me: state.me,
       lastError: state.lastError,
+      retryCount: state.retryCount,
+      lastDisconnectCode: state.lastDisconnectCode,
     };
   }
 
@@ -572,19 +730,26 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
 
   async function logout() {
     clearReconnectTimer();
+    clearDisconnectAlertTimer();
     const sock = state.sock;
     state.sock = null;
     try {
       if (sock) await sock.logout();
     } catch {}
     try {
-      if (sock) sock.end();
+      if (sock) {
+        sock.ev.removeAllListeners();
+        sock.end();
+      }
     } catch {}
     state.status = 'starting';
     state.qrDataUrl = null;
     state.me = null;
     state.lastError = '';
     state.conflictCount = 0;
+    state.retryCount = 0;
+    state.badSessionCount = 0;
+    state.lastDisconnectCode = null;
     state.starting = null;
     state.yielded = false;
     claimOwnership();
@@ -596,6 +761,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     state.stopped = true;
     clearInterval(ownerWatcher);
     clearReconnectTimer();
+    clearDisconnectAlertTimer();
     closeSocketQuietly();
   }
 

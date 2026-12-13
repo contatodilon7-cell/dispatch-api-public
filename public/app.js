@@ -2832,6 +2832,10 @@
         setBanner('Escaneie o QR para ativar o WhatsApp.', 'warn', 'Ver QR', () => switchTab('canal'), 'falta QR');
         setMetric('mChannel', 'Pedindo QR', 'warn');
         tabCanalDot.classList.add('show');
+      } else if (wa.status === 'reconnecting') {
+        setBanner('Reconectando WhatsApp automaticamente...', 'warn', 'Abrir Canal', () => switchTab('canal'), 'reconectando');
+        setMetric('mChannel', 'Reconectando', 'warn');
+        tabCanalDot.classList.remove('show');
       } else if (wa.status === 'starting' || wa.status === 'connecting' || wa.status === 'idle') {
         setBanner('Conecte seu WhatsApp na aba Canal para começar.', 'warn', 'Abrir Canal', () => switchTab('canal'), 'conectar');
         setMetric('mChannel', wa.status === 'idle' ? 'Sem QR' : 'Iniciando', 'warn');
@@ -2874,6 +2878,9 @@
         setStatus(waLine, `${data.label || 'Chip'}: escaneie o QR Code abaixo`, 'warn');
         qrImg.src = data.qrDataUrl;
         qrBox.style.display = 'block';
+      } else if (data.status === 'reconnecting') {
+        setStatus(waLine, `${data.label || 'Chip'}: ${data.lastError || 'reconectando automaticamente...'}`, 'warn');
+        qrBox.style.display = 'none';
       } else {
         setStatus(waLine, `${data.label || 'Chip'}: ${data.status || 'iniciando'}` + (data.lastError ? ' — ' + data.lastError : ''), 'warn');
         qrBox.style.display = 'none';

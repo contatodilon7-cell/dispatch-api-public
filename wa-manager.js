@@ -61,6 +61,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
         authDir,
         ownerFile,
         proxyUrl: ch.proxyUrl || '',
+        channelTag: `${ch.workspaceId === 'ws_admin' ? 'admin' : ch.workspaceId.slice(-4)}:${ch.label || ch.id}`,
         onIncomingMessage: onIncomingMessage
           ? (msg) => onIncomingMessage({ channel: ch, workspaceId: ch.workspaceId, ...msg })
           : undefined,
@@ -98,10 +99,13 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
 
   async function bootPairedChannels() {
     const all = store.listAllChannels();
+    let idx = 0;
     for (const ch of all) {
       if (ch.id === ADMIN_CHANNEL_ID || hasSavedCreds(ch)) {
         const inst = getOrCreateInstance(ch);
+        if (idx > 0) await new Promise((r) => setTimeout(r, 400));
         inst.start().catch(() => {});
+        idx += 1;
       }
     }
   }
