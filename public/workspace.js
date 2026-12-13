@@ -1743,17 +1743,25 @@
   });
 
   // ===== ADMIN: MASTER AI & CLIENT ACCOUNTS =====
-  $('masterAiProvider')?.addEventListener('change', (e) => {
-    const prov = e.target.value;
-    const defaults = {
-      groq: 'llama-3.3-70b-versatile',
-      gemini: 'gemini-2.5-flash',
-      openai: 'gpt-4.1-mini',
-      openrouter: 'openai/gpt-4o-mini',
-      custom: 'llama3.1',
-    };
-    if ($('masterAiModel')) $('masterAiModel').value = defaults[prov] || '';
+  const MASTER_AI_MODELS = {
+    groq: ['meta-llama/llama-4-maverick-17b-128e-instruct', 'meta-llama/llama-4-scout-17b-16e-instruct', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'],
+    gemini: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'],
+    anthropic: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'],
+    openai: ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.4', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'],
+    openrouter: ['anthropic/claude-sonnet-5-5', 'google/gemini-3.8-flash', 'openai/gpt-5.4-mini', 'meta-llama/llama-4-maverick'],
+    custom: ['llama4'],
+  };
+
+  function fillMasterAiHints(prov, setDefault = false) {
+    const list = MASTER_AI_MODELS[prov] || [];
+    const dl = $('masterAiModelHints');
+    if (dl) dl.innerHTML = list.map((m) => `<option value="${esc(m)}"></option>`).join('');
+    if (setDefault && $('masterAiModel')) $('masterAiModel').value = list[0] || '';
     if ($('masterAiBaseUrlWrap')) $('masterAiBaseUrlWrap').style.display = prov === 'custom' ? '' : 'none';
+  }
+
+  $('masterAiProvider')?.addEventListener('change', (e) => {
+    fillMasterAiHints(e.target.value, true);
   });
 
   async function loadMasterAiConfig() {
@@ -1764,9 +1772,10 @@
       pill.className = 'ai-pill ' + (data.configured ? 'ok' : 'warn');
       pill.textContent = data.configured ? `ativa · ${data.provider}` : 'não configurada';
     }
-    if ($('masterAiProvider') && data.provider) $('masterAiProvider').value = data.provider;
+    const prov = data.provider || 'groq';
+    if ($('masterAiProvider')) $('masterAiProvider').value = prov;
+    fillMasterAiHints(prov, false);
     if ($('masterAiModel') && data.model) $('masterAiModel').value = data.model;
-    if ($('masterAiBaseUrlWrap')) $('masterAiBaseUrlWrap').style.display = data.provider === 'custom' ? '' : 'none';
     if ($('masterAiBaseUrl') && data.baseUrl) $('masterAiBaseUrl').value = data.baseUrl;
     if ($('masterAiHint')) $('masterAiHint').textContent = data.keyHint ? `ativa: ${data.keyHint}` : 'salva na VPS';
     if ($('btnDelMasterAi')) $('btnDelMasterAi').style.display = data.source === 'platform' ? '' : 'none';

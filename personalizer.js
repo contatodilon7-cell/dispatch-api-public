@@ -7,35 +7,53 @@ export const AI_PROVIDERS = {
   openai: {
     id: 'openai',
     label: 'OpenAI',
-    defaultModel: 'gpt-4o-mini',
+    defaultModel: 'gpt-5.4-mini',
     baseUrl: 'https://api.openai.com/v1/chat/completions',
-    models: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4.1-nano', 'gpt-4o'],
+    models: ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.4', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'],
   },
   gemini: {
     id: 'gemini',
     label: 'Google Gemini',
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-3.8-flash',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    models: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'],
+    models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'],
+  },
+  anthropic: {
+    id: 'anthropic',
+    label: 'Anthropic Claude',
+    defaultModel: 'claude-sonnet-5-5',
+    baseUrl: 'https://api.anthropic.com/v1/messages',
+    models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'],
   },
   groq: {
     id: 'groq',
     label: 'Groq (Ultra rápido)',
-    defaultModel: 'llama-3.3-70b-versatile',
+    defaultModel: 'meta-llama/llama-4-maverick-17b-128e-instruct',
     baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
-    models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
+    models: [
+      'meta-llama/llama-4-maverick-17b-128e-instruct',
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'llama-3.3-70b-versatile',
+    ],
   },
   openrouter: {
     id: 'openrouter',
     label: 'OpenRouter',
-    defaultModel: 'openai/gpt-4o-mini',
+    defaultModel: 'anthropic/claude-sonnet-5-5',
     baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
-    models: ['openai/gpt-4o-mini', 'google/gemini-2.5-flash', 'meta-llama/llama-3.3-70b-instruct'],
+    models: [
+      'anthropic/claude-sonnet-5-5',
+      'google/gemini-3.8-flash',
+      'openai/gpt-5.4-mini',
+      'meta-llama/llama-4-maverick',
+    ],
   },
   custom: {
     id: 'custom',
     label: 'Custom (OpenAI-compat)',
-    defaultModel: 'gpt-4o-mini',
+    defaultModel: 'llama4',
     baseUrl: '',
     models: [],
   },
@@ -759,6 +777,7 @@ export function readEnvAiConfig() {
     { env: 'OPENAI_API_KEY', provider: 'openai' },
     { env: 'GEMINI_API_KEY', provider: 'gemini' },
     { env: 'GOOGLE_API_KEY', provider: 'gemini' },
+    { env: 'ANTHROPIC_API_KEY', provider: 'anthropic' },
     { env: 'GROQ_API_KEY', provider: 'groq' },
     { env: 'OPENROUTER_API_KEY', provider: 'openrouter' },
   ];
@@ -1294,6 +1313,33 @@ async function callAiCompletion({
       const parsed = JSON.parse(raw);
       const parts = parsed?.candidates?.[0]?.content?.parts || [];
       text = parts.map((p) => p.text || '').join('').trim();
+    } else if (prov === 'anthropic') {
+      const endpoint = aiConfig.baseUrl || AI_PROVIDERS.anthropic.baseUrl;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': aiConfig.apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: maxTokens,
+          temperature,
+          system: systemPrompt,
+          messages: [{ role: 'user', content: userPrompt }],
+        }),
+      });
+      const raw = await res.text();
+      if (!res.ok) {
+        let detail = raw.slice(0, 240);
+        try { detail = JSON.parse(raw)?.error?.message || detail; } catch {}
+        return { ok: false, error: `Anthropic HTTP ${res.status}: ${detail}` };
+      }
+      const parsed = JSON.parse(raw);
+      const blocks = Array.isArray(parsed?.content) ? parsed.content : [];
+      text = blocks.filter((b) => b.type === 'text').map((b) => b.text || '').join('').trim();
     } else {
       const endpoint = aiConfig.baseUrl || AI_PROVIDERS[prov]?.baseUrl;
       const headers = {
@@ -1304,15 +1350,20 @@ async function callAiCompletion({
         headers['HTTP-Referer'] = 'https://dispatch-api.local';
         headers['X-Title'] = 'Dispatch API';
       }
+      const isNewOpenAi = prov === 'openai' && /^(?:gpt-[56]|o[134])/i.test(model);
       const payload = {
         model,
-        temperature,
-        max_tokens: maxTokens,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
         ],
       };
+      if (isNewOpenAi) {
+        payload.max_completion_tokens = maxTokens;
+      } else {
+        payload.temperature = temperature;
+        payload.max_tokens = maxTokens;
+      }
       if (jsonMode && (prov === 'openai' || prov === 'groq')) {
         payload.response_format = { type: 'json_object' };
       }

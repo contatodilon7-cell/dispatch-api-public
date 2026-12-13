@@ -1364,16 +1364,17 @@
                 <div class="field" style="margin-bottom:8px">
                   <label for="aiProvider">Provedor (API ou Open-Source)</label>
                   <select id="aiProvider">
-                    <option value="groq">Groq (Llama Open-Source · Grátis)</option>
-                    <option value="gemini">Google Gemini</option>
-                    <option value="openai">OpenAI</option>
-                    <option value="openrouter">OpenRouter</option>
+                    <option value="groq">Groq (Llama 4 / GPT-OSS · Ultra rápido)</option>
+                    <option value="gemini">Google Gemini (3.8 Flash / 4)</option>
+                    <option value="anthropic">Anthropic Claude (Sonnet 5.5 / Haiku 5.5)</option>
+                    <option value="openai">OpenAI (GPT-5.4 / GPT-6)</option>
+                    <option value="openrouter">OpenRouter (Multi-modelo)</option>
                     <option value="custom">Custom / Ollama (Open-Source local)</option>
                   </select>
                 </div>
                 <div class="field" style="margin-bottom:8px">
                   <label for="aiModel">Modelo</label>
-                  <input id="aiModel" class="mono" type="text" list="aiModelHints" placeholder="llama-3.3-70b-versatile" />
+                  <input id="aiModel" class="mono" type="text" list="aiModelHints" placeholder="meta-llama/llama-4-maverick-17b-128e-instruct" />
                   <datalist id="aiModelHints"></datalist>
                 </div>
               </div>
@@ -2647,16 +2648,18 @@
               <div class="field" style="margin-bottom:8px">
                 <label for="masterAiProvider">Provedor mestre</label>
                 <select id="masterAiProvider">
-                  <option value="groq">Groq (Llama Open-Source · Grátis/Barato)</option>
-                  <option value="gemini">Google Gemini (2.5 Flash)</option>
-                  <option value="openai">OpenAI (GPT-4.1 Mini/Nano)</option>
-                  <option value="openrouter">OpenRouter</option>
+                  <option value="groq">Groq (Llama 4 / GPT-OSS · Grátis/Barato)</option>
+                  <option value="gemini">Google Gemini (3.8 Flash / 4)</option>
+                  <option value="anthropic">Anthropic Claude (Sonnet 5.5 / Haiku 5.5)</option>
+                  <option value="openai">OpenAI (GPT-5.4 / GPT-6)</option>
+                  <option value="openrouter">OpenRouter (Multi-modelo)</option>
                   <option value="custom">Custom / Ollama (Open-Source próprio)</option>
                 </select>
               </div>
               <div class="field" style="margin-bottom:8px">
                 <label for="masterAiModel">Modelo mestre</label>
-                <input id="masterAiModel" class="mono" type="text" placeholder="llama-3.3-70b-versatile" />
+                <input id="masterAiModel" class="mono" type="text" list="masterAiModelHints" placeholder="meta-llama/llama-4-maverick-17b-128e-instruct" />
+                <datalist id="masterAiModelHints"></datalist>
               </div>
             </div>
             <div id="masterAiBaseUrlWrap" class="field" style="display:none;margin-bottom:8px">
@@ -3713,8 +3716,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=35" defer></script>
-  <script src="/workspace.js?v=16" defer></script>
+  <script src="/app.js?v=36" defer></script>
+  <script src="/workspace.js?v=17" defer></script>
   <script src="/voice-studio.js?v=4" defer></script>
 </body>
 </html>

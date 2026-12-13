@@ -219,15 +219,16 @@
     configured: false,
     source: 'none',
     provider: 'openai',
-    model: 'gpt-4o-mini',
+    model: 'gpt-5.4-mini',
     baseUrl: '',
     keyHint: '',
     providers: [
-      { id: 'openai', label: 'OpenAI', defaultModel: 'gpt-4o-mini', models: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4.1-nano', 'gpt-4o'] },
-      { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-2.5-flash', models: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'] },
-      { id: 'groq', label: 'Groq (Ultra rápido)', defaultModel: 'llama-3.3-70b-versatile', models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'] },
-      { id: 'openrouter', label: 'OpenRouter', defaultModel: 'openai/gpt-4o-mini', models: ['openai/gpt-4o-mini', 'google/gemini-2.5-flash', 'meta-llama/llama-3.3-70b-instruct'] },
-      { id: 'custom', label: 'Custom (OpenAI-compat)', defaultModel: 'gpt-4o-mini', models: [] },
+      { id: 'openai', label: 'OpenAI', defaultModel: 'gpt-5.4-mini', models: ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.4', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'] },
+      { id: 'gemini', label: 'Google Gemini', defaultModel: 'gemini-3.8-flash', models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon'] },
+      { id: 'anthropic', label: 'Anthropic Claude', defaultModel: 'claude-sonnet-5-5', models: ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'] },
+      { id: 'groq', label: 'Groq (Ultra rápido)', defaultModel: 'meta-llama/llama-4-maverick-17b-128e-instruct', models: ['meta-llama/llama-4-maverick-17b-128e-instruct', 'meta-llama/llama-4-scout-17b-16e-instruct', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile'] },
+      { id: 'openrouter', label: 'OpenRouter', defaultModel: 'anthropic/claude-sonnet-5-5', models: ['anthropic/claude-sonnet-5-5', 'google/gemini-3.8-flash', 'openai/gpt-5.4-mini', 'meta-llama/llama-4-maverick'] },
+      { id: 'custom', label: 'Custom (OpenAI-compat)', defaultModel: 'llama4', models: [] },
     ],
   };
   let previewState = { items: [], truncated: false, totalParsed: 0, stale: false, recentSkippedCount: 0, cooldownHours: 24 };
