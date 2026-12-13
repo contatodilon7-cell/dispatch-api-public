@@ -755,6 +755,16 @@
     document.querySelectorAll('[data-layout-opt]').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.layoutOpt === themeCfg.layout));
     });
+    const wideBtn = $('btnWideMode');
+    if (wideBtn) {
+      const isWideLayout = themeCfg.layout === 'wide';
+      wideBtn.setAttribute('aria-pressed', String(isWideLayout));
+      const lbl = wideBtn.querySelector('.btn-label');
+      if (lbl) lbl.textContent = isWideLayout ? 'Dividir tela' : 'Tela cheia';
+      wideBtn.title = isWideLayout
+        ? 'Voltar para visualização dividida com arte/checker'
+        : 'Expandir painel para tela cheia (melhor campo de visão)';
+    }
     document.querySelectorAll('[data-theme-opt]').forEach((b) => {
       b.setAttribute('aria-pressed', String(b.dataset.themeOpt === themeCfg.theme && !themeCfg.customAccent));
     });
@@ -859,6 +869,20 @@
       e.preventDefault();
       const tabs = ['disparo', 'fila', 'rastro', 'canal'];
       switchTab(tabs[Number(e.key) - 1]);
+    }
+  });
+
+  let lastNonWideLayout = themeCfg.layout === 'wide' ? 'split' : (themeCfg.layout || 'split');
+  $('btnWideMode')?.addEventListener('click', () => {
+    if (document.body.classList.contains('peek-art')) {
+      document.body.classList.remove('peek-art');
+      $('btnPeekArt')?.setAttribute('aria-pressed', 'false');
+    }
+    if (themeCfg.layout === 'wide') {
+      applyTheme({ ...themeCfg, layout: lastNonWideLayout || 'split' });
+    } else {
+      lastNonWideLayout = themeCfg.layout || 'split';
+      applyTheme({ ...themeCfg, layout: 'wide' });
     }
   });
 
@@ -1682,12 +1706,13 @@
     'documento', 'cpf', 'rfc', 'curp', 'dni', 'cedula', 'doc',
     'valor_simulado', 'valor', 'monto', 'amount',
     'etapa', 'onde_parou', 'estagio', 'stage', 'status',
+    'link', 'url', 'checkout', 'checkout_url', 'link_checkout', 'link_pagamento', 'payment_url', 'pix_link', 'pagina', 'carrinho',
     'ocasiao', 'obs', 'saudacao',
     'phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel', 'chat_id',
   ]);
   const PHONE_HEADERS_C = new Set(['phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel', 'chat_id']);
   const OCC_HEADERS_C = new Set(['ocasiao', 'assunto', 'motivo', 'campanha', 'tema', 'evento', 'produto', 'servico', 'contexto', 'occasion', 'tipo', 'etapa', 'onde_parou', 'estagio', 'stage']);
-  const KNOWN_COL_HEADERS_C = new Set(['nome', 'name', 'cliente', 'nome_completo', 'nombre', 'full_name', 'ocasiao', 'assunto', 'motivo', 'obs', 'observacao', 'detalhes', 'email', 'e_mail', 'correo', 'mail', 'valor_simulado', 'valor', 'monto', 'valor_pedido', 'status_pagamento', 'onde_parou', 'etapa', 'estagio', 'stage', 'documento', 'cpf', 'rfc', 'curp', 'dni', 'cedula', 'doc', ...PHONE_HEADERS_C]);
+  const KNOWN_COL_HEADERS_C = new Set(['nome', 'name', 'cliente', 'nome_completo', 'nombre', 'full_name', 'ocasiao', 'assunto', 'motivo', 'obs', 'observacao', 'detalhes', 'email', 'e_mail', 'correo', 'mail', 'valor_simulado', 'valor', 'monto', 'valor_pedido', 'status_pagamento', 'onde_parou', 'etapa', 'estagio', 'stage', 'documento', 'cpf', 'rfc', 'curp', 'dni', 'cedula', 'doc', 'link', 'url', 'checkout', 'checkout_url', 'link_checkout', 'link_pagamento', 'payment_url', 'pix_link', 'pagina', 'carrinho', ...PHONE_HEADERS_C]);
 
   function canonicalOccClient(raw) {
     const k = normKeyClient(raw);
@@ -1846,6 +1871,7 @@
       if (focus) ta.focus();
     }
     renderOccasionBar();
+    if (typeof updateCampMsgMeter === 'function') updateCampMsgMeter();
   }
 
   function renderOccasionBar() {
@@ -1977,18 +2003,29 @@
   function extractSampleLeadForCopyGen() {
     const raw = String($('phones')?.value || '').trim();
     if (!raw) return null;
-    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (lines.length < 2) return null;
-    const sep = lines[0].includes(';') ? ';' : (lines[0].includes('\t') ? '\t' : (lines[0].includes('|') ? '|' : ','));
-    const headers = lines[0].split(sep).map((h) => h.trim().toLowerCase().replace(/[^a-z0-9_]/g, ''));
-    const vals = lines[1].split(sep).map((v) => v.trim());
-    if (headers.length < 2) return null;
+    const info = analyzeRecipientInput(raw);
+    const lines = raw.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+    if (!lines.length) return null;
+    if (info.hasHeader && lines.length >= 2) {
+      const sep = detectDelimClient(lines[0]) || ';';
+      const headers = splitCsvClient(lines[0], sep).map((h) => normKeyClient(h));
+      const vals = splitCsvClient(lines[1], sep);
+      const sample = {};
+      headers.forEach((h, i) => {
+        if (h && vals[i] && !PHONE_HEADERS_C.has(h)) {
+          sample[h] = vals[i];
+        }
+      });
+      return Object.keys(sample).length ? sample : null;
+    }
+    const sep = detectDelimClient(lines[0]);
+    if (!sep) return null;
+    const cells = splitCsvClient(lines[0], sep);
+    if (cells.length < 2 || cells.every((c) => !c || looksPhoneClient(c))) return null;
     const sample = {};
-    headers.forEach((h, i) => {
-      if (h && vals[i] && !['phone', 'telefone', 'numero', 'celular', 'whatsapp', 'tel'].includes(h)) {
-        sample[h] = vals[i];
-      }
-    });
+    if (cells[1]) sample.nome = cells[1];
+    if (cells[2]) sample.ocasiao = cells[2];
+    if (cells[3]) sample.obs = cells[3];
     return Object.keys(sample).length ? sample : null;
   }
 
@@ -2034,14 +2071,16 @@
       return;
     }
     const url = String($('copyGenUrl')?.value || '').trim();
+    const destinationUrl = String($('copyGenDestUrl')?.value || '').trim();
+    const includeLink = $('copyGenIncludeLink') ? $('copyGenIncludeLink').checked : true;
     const context = String($('copyGenContext')?.value || '').trim();
     const niche = String($('copyGenNiche')?.value || 'auto');
     const style = String($('copyGenStyle')?.value || 'direto_conversao');
     const language = String($('copyGenLang')?.value || 'auto');
     const currentCopy = String($('campMessage')?.value || '').trim();
 
-    if (!url && !context && !currentCopy) {
-      setCopyGenStatus('Cole a URL de uma página/oferta ou escreva um resumo no campo de contexto para gerar a copy.', 'warn');
+    if (!url && !destinationUrl && !context && !currentCopy) {
+      setCopyGenStatus('Cole a URL da página/oferta, o link do checkout ou escreva um resumo no campo de contexto para gerar a copy.', 'warn');
       $('copyGenUrl')?.focus();
       return;
     }
@@ -2053,18 +2092,22 @@
     const prevAll = btnAll?.textContent || '';
     if (btnSingle) btnSingle.disabled = true;
     if (btnAll) btnAll.disabled = true;
-    if (mode === 'all' && btnAll) btnAll.textContent = url ? 'Lendo página e criando 5 copys...' : 'Gerando 5 copys...';
-    if (mode !== 'all' && btnSingle) btnSingle.textContent = url ? 'Lendo página e escrevendo...' : 'Escrevendo copy...';
-    setCopyGenStatus(url ? 'Acessando a página, extraindo oferta/benefícios e montando a copy...' : 'Montando copy de alta conversão com base no seu contexto...', 'warn');
+    const hasScrapeUrl = Boolean(url || destinationUrl);
+    if (mode === 'all' && btnAll) btnAll.textContent = hasScrapeUrl ? 'Lendo página e criando 5 copys...' : 'Gerando 5 copys...';
+    if (mode !== 'all' && btnSingle) btnSingle.textContent = hasScrapeUrl ? 'Lendo página e escrevendo...' : 'Escrevendo copy...';
+    setCopyGenStatus(hasScrapeUrl ? 'Acessando a página, extraindo oferta/benefícios e montando a copy...' : 'Montando copy de alta conversão com base no seu contexto...', 'warn');
 
     try {
-      const normalizedUrl = url ? (/^https?:\/\//i.test(url) ? url : `https://${url}`) : '';
+      const scrapeTarget = url || destinationUrl;
+      const normalizedUrl = scrapeTarget ? (/^https?:\/\//i.test(scrapeTarget) ? scrapeTarget : `https://${scrapeTarget}`) : '';
       const cachedToSend = copyGenCachedBrief && copyGenCachedBrief.url === normalizedUrl ? copyGenCachedBrief : null;
       const r = await fetch('/v1/ai/generate-copy', {
         method: 'POST',
         headers: tokenHeaders(),
         body: JSON.stringify({
           url,
+          destinationUrl,
+          includeLink,
           context,
           niche,
           currentCopy,
@@ -2097,17 +2140,30 @@
         if (ta) {
           ta.value = occTemplates[activeOccKey] || data.copy || '';
         }
+        syncActiveOccasionText();
         renderOccasionBar();
         markPreviewStaleIfNeeded();
+        updateCampMsgMeter();
         showToast('5 copys prontas (Padrão, simulou, pendente, expirou, pós-venda)!', 'ok');
       } else if (data.copy) {
         occTemplates[activeOccKey] = data.copy;
         if (ta) {
           ta.value = data.copy;
         }
+        syncActiveOccasionText();
         renderOccasionBar();
         markPreviewStaleIfNeeded();
+        updateCampMsgMeter();
         showToast(`Copy gerada para "${activeOccKey === 'default' ? 'Padrão' : activeOccKey}"!`, 'ok');
+      }
+
+      if (data.effectiveLink && /^https?:\/\//i.test(data.effectiveLink)) {
+        if ($('quickLinkInput') && !$('quickLinkInput').value.trim()) $('quickLinkInput').value = data.effectiveLink;
+        if ($('focusLinkInput') && !$('focusLinkInput').value.trim()) $('focusLinkInput').value = data.effectiveLink;
+      }
+
+      if ($('flowStepCopy')) {
+        $('flowStepCopy').classList.toggle('is-done', Boolean(String(ta?.value || '').trim()));
       }
 
       if (ta) {
@@ -2117,6 +2173,7 @@
 
       const infoBits = [];
       if (data.pageBrief?.title) infoBits.push(`Página lida: "${data.pageBrief.title}" (${data.pageBrief.charCount} chars)`);
+      if (data.effectiveLink) infoBits.push(`Link incluído: ${data.effectiveLink}`);
       if (data.summary) infoBits.push(data.summary);
       if (data.localNotice) infoBits.push(data.localNotice);
       if (data.urlWarning) infoBits.push(`Aviso URL: ${data.urlWarning}`);
@@ -2501,6 +2558,7 @@
     if ($('flowStepCopy')) $('flowStepCopy').classList.toggle('is-done', Boolean($('campMessage').value.trim()));
     renderOccasionBar();
     markPreviewStaleIfNeeded();
+    updateCampMsgMeter();
   });
   $('cooldownToggle')?.addEventListener('change', updateQueuePreview);
   $('cooldownHours')?.addEventListener('input', updateQueuePreview);
@@ -2540,22 +2598,154 @@
     updateQueuePreview();
   });
 
-  $('varChipsBar')?.addEventListener('click', (e) => {
-    const chip = e.target.closest('[data-insert-var]');
-    if (!chip) return;
-    const token = chip.dataset.insertVar;
-    const ta = $('campMessage');
+  function insertTokenAtCursor(ta, token) {
+    if (!ta) return;
     const start = ta.selectionStart ?? ta.value.length;
     const end = ta.selectionEnd ?? ta.value.length;
     const before = ta.value.slice(0, start);
     const after = ta.value.slice(end);
-    const padLeft = before && !/\s$/.test(before) ? ' ' : '';
+    const padLeft = before && !/[\s\n]$/.test(before) ? ' ' : '';
     const insert = padLeft + token;
     ta.value = before + insert + after;
     const pos = start + insert.length;
     ta.focus();
     ta.setSelectionRange(pos, pos);
+  }
+
+  function normalizeClientUrl(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^\{\{\s*[a-zA-Z0-9_|]+\s*\}\}$/.test(s)) return s;
+    if (/^https?:\/\//i.test(s)) return s;
+    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/\S*)?$/i.test(s)) return `https://${s}`;
+    return '';
+  }
+
+  function updateCampMsgMeter() {
+    const txt = String($('campMessage')?.value || '');
+    const countEl = $('campMsgCount');
+    const pillEl = $('campMsgLinkPill');
+    const lines = txt.trim() ? txt.trim().split(/\r?\n/).length : 0;
+    if (countEl) {
+      countEl.textContent = `${txt.length} caracteres · ${lines} ${lines === 1 ? 'linha' : 'linhas'}`;
+    }
+    if (pillEl) {
+      const hasUrl = /https?:\/\/[^\s<>"')]+/i.test(txt);
+      const hasLinkVar = /\{\{\s*(?:link|checkout|checkout_url|url)\b/i.test(txt);
+      const openBraces = (txt.match(/\{/g) || []).length;
+      const closeBraces = (txt.match(/\}/g) || []).length;
+      if (openBraces !== closeBraces) {
+        pillEl.className = 'msg-meter-pill warn';
+        pillEl.textContent = '⚠ chave { } aberta';
+      } else if (hasUrl) {
+        pillEl.className = 'msg-meter-pill ok';
+        pillEl.textContent = 'link fixo ✓';
+      } else if (hasLinkVar) {
+        pillEl.className = 'msg-meter-pill ok';
+        pillEl.textContent = '{{link}} por cliente ✓';
+      } else {
+        pillEl.className = 'msg-meter-pill';
+        pillEl.textContent = 'sem link';
+      }
+    }
+  }
+
+  function applyLinkToAllOccasions(rawUrl) {
+    const url = normalizeClientUrl(rawUrl);
+    if (!url) {
+      showToast('Cole um link válido (ex.: https://pay.kiwify.com.br/...).', 'err');
+      return false;
+    }
+    syncActiveOccasionText();
+    const keys = ['default', 'simulou', 'pendente', 'expirou'];
+    let updated = 0;
+    keys.forEach((k) => {
+      const cur = String(occTemplates[k] || '').trim();
+      if (!cur) return;
+      if (cur.includes(url)) return;
+      if (/https?:\/\/[^\s<>"')]+/i.test(cur)) {
+        occTemplates[k] = cur.replace(/https?:\/\/[^\s<>"')]+/gi, url);
+      } else {
+        occTemplates[k] = `${cur}\n\nSegue o link direto: ${url}`;
+      }
+      updated++;
+    });
+    const ta = $('campMessage');
+    if (ta) {
+      if (!ta.value.trim()) {
+        ta.value = `Segue o link direto: ${url}`;
+        syncActiveOccasionText();
+      } else if (occTemplates[activeOccKey]) {
+        ta.value = occTemplates[activeOccKey];
+      }
+    }
+    if ($('flowStepCopy')) $('flowStepCopy').classList.toggle('is-done', Boolean($('campMessage')?.value.trim()));
+    renderOccasionBar();
     markPreviewStaleIfNeeded();
+    updateCampMsgMeter();
+    showToast(updated > 0 ? `Link aplicado em ${updated} modelo(s) de ocasião!` : 'Link já estava presente nos modelos.', 'ok');
+    return true;
+  }
+
+  $('btnQuickLinkToggle')?.addEventListener('click', () => {
+    const dock = $('quickLinkDock');
+    const btn = $('btnQuickLinkToggle');
+    if (!dock) return;
+    const open = dock.style.display === 'none';
+    dock.style.display = open ? '' : 'none';
+    if (btn) btn.setAttribute('aria-expanded', String(open));
+    if (open) $('quickLinkInput')?.focus();
+  });
+  $('btnQuickLinkClose')?.addEventListener('click', () => {
+    if ($('quickLinkDock')) $('quickLinkDock').style.display = 'none';
+    $('btnQuickLinkToggle')?.setAttribute('aria-expanded', 'false');
+  });
+  $('btnQuickLinkInsert')?.addEventListener('click', () => {
+    const url = normalizeClientUrl($('quickLinkInput')?.value || '');
+    if (!url) {
+      showToast('Cole um link válido (ex.: https://sua-pagina.com/checkout).', 'err');
+      $('quickLinkInput')?.focus();
+      return;
+    }
+    const ta = $('campMessage');
+    const cur = String(ta?.value || '');
+    if (cur.trim() && (ta.selectionStart === cur.length || ta.selectionStart === 0)) {
+      ta.value = `${cur.trimEnd()}\n\n${url}`;
+      ta.focus();
+    } else {
+      insertTokenAtCursor(ta, url);
+    }
+    syncActiveOccasionText();
+    if ($('flowStepCopy')) $('flowStepCopy').classList.toggle('is-done', Boolean(ta.value.trim()));
+    renderOccasionBar();
+    markPreviewStaleIfNeeded();
+    updateCampMsgMeter();
+    showToast('Link inserido na mensagem!', 'ok');
+  });
+  $('btnQuickLinkApplyAll')?.addEventListener('click', () => {
+    applyLinkToAllOccasions($('quickLinkInput')?.value || '');
+  });
+  $('btnQuickLinkVar')?.addEventListener('click', () => {
+    insertTokenAtCursor($('campMessage'), '{{link}}');
+    syncActiveOccasionText();
+    if ($('flowStepCopy')) $('flowStepCopy').classList.toggle('is-done', Boolean($('campMessage')?.value.trim()));
+    renderOccasionBar();
+    markPreviewStaleIfNeeded();
+    updateCampMsgMeter();
+    showToast('Variável {{link}} inserida (puxa o link individual da coluna link/checkout).', 'ok');
+  });
+
+  $('varChipsBar')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-insert-var]');
+    if (!chip) return;
+    const token = chip.dataset.insertVar;
+    const ta = $('campMessage');
+    insertTokenAtCursor(ta, token);
+    syncActiveOccasionText();
+    if ($('flowStepCopy')) $('flowStepCopy').classList.toggle('is-done', Boolean(ta.value.trim()));
+    renderOccasionBar();
+    markPreviewStaleIfNeeded();
+    updateCampMsgMeter();
   });
 
   $('csvFileUpload')?.addEventListener('change', (e) => {
@@ -2579,19 +2769,23 @@
   });
 
   const STARTER_LIST = [
-    'nome_completo;numero;email;documento;valor_simulado;etapa',
-    'Ana Souza Exemplo;5511900001001;ana.exemplo@email.test;000.000.000-00;R$ 4.500,00;simulou',
-    'Luis Perez Exemplo;5215500001002;luis.exemplo@email.test;XAXX010101000;MXN 2.800;pendente',
-    'Carla Dias Exemplo;5511900001003;carla.exemplo@email.test;111.111.111-11;R$ 890,00;expirou',
+    'nome_completo;numero;email;documento;valor_simulado;etapa;link',
+    'Ana Souza Exemplo;5511900001001;ana.exemplo@email.test;000.000.000-00;R$ 4.500,00;simulou;https://sua-oferta.com/checkout/ana',
+    'Luis Perez Exemplo;5215500001002;luis.exemplo@email.test;XAXX010101000;MXN 2.800;pendente;https://sua-oferta.com/checkout/luis',
+    'Carla Dias Exemplo;5511900001003;carla.exemplo@email.test;111.111.111-11;R$ 890,00;expirou;https://sua-oferta.com/checkout/carla',
   ].join('\n');
-  const STARTER_COPY = '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Vi que você parou na etapa {{etapa|seu atendimento}}, no valor de {{valor_simulado|seu pedido}}. Quer que eu te ajude a concluir agora?';
+  const STARTER_COPY = '{Oi|Olá} {{primeiro_nome}}, {{saudacao}}! Vi que você parou na etapa {{etapa|seu atendimento}}, no valor de {{valor_simulado|seu pedido}}. Quer concluir agora?\n\nSegue seu link direto: {{link}}';
 
   function loadStarterList() {
     $('phones').value = STARTER_LIST;
-    if ($('campMessage') && !$('campMessage').value.trim()) $('campMessage').value = STARTER_COPY;
+    if ($('campMessage') && !$('campMessage').value.trim()) {
+      $('campMessage').value = STARTER_COPY;
+      syncActiveOccasionText();
+    }
     updateQueuePreview();
+    updateCampMsgMeter();
     clearPreviewUI();
-    showToast('Lista modelo carregada. Troque pelos seus clientes e gere a prévia.', 'ok');
+    showToast('Lista modelo carregada (já com coluna link). Troque pelos seus clientes e gere a prévia.', 'ok');
   }
 
   $('btnLoadSample')?.addEventListener('click', loadStarterList);
@@ -2605,7 +2799,7 @@
     URL.revokeObjectURL(a.href);
   });
 
-  $('btnDedup').addEventListener('click', () => {
+  function runDedupContacts() {
     const rawLines = $('phones').value.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     if (!rawLines.length) { showToast('Lista vazia.'); return; }
     const info = analyzeRecipientInput($('phones').value);
@@ -2613,9 +2807,16 @@
     const seen = new Set();
     let removed = 0;
     let startIdx = 0;
+    let phoneColIdx = 0;
     if (info.hasHeader) {
       out.push(rawLines[0]);
       startIdx = 1;
+      const d0 = detectDelimClient(rawLines[0]);
+      if (d0) {
+        const hdrs = splitCsvClient(rawLines[0], d0).map((c) => normKeyClient(c));
+        const foundIdx = hdrs.findIndex((h) => PHONE_HEADERS_C.has(h));
+        if (foundIdx >= 0) phoneColIdx = foundIdx;
+      }
     }
     for (let i = startIdx; i < rawLines.length; i++) {
       const line = rawLines[i];
@@ -2634,8 +2835,14 @@
           continue;
         }
       }
-      const firstCell = d ? splitCsvClient(line, d)[0] : line;
-      const key = normalizePhoneClient(firstCell) || firstCell.toLowerCase();
+      const cells = d ? splitCsvClient(line, d) : [line];
+      let phoneCell = cells[phoneColIdx] || '';
+      if (!looksPhoneClient(phoneCell)) {
+        const detected = cells.find((c) => looksPhoneClient(c));
+        if (detected) phoneCell = detected;
+        else if (!phoneCell) phoneCell = cells[0] || line;
+      }
+      const key = normalizePhoneClient(phoneCell) || phoneCell.toLowerCase();
       if (seen.has(key)) { removed++; continue; }
       seen.add(key);
       out.push(line);
@@ -2643,8 +2850,12 @@
     $('phones').value = out.join('\n');
     updateQueuePreview();
     markPreviewStaleIfNeeded();
+    if ($('focusPhonesModal')?.classList.contains('open')) {
+      syncFocusPhonesFromMain();
+    }
     showToast(removed > 0 ? `${removed} duplicado(s) removido(s).` : 'Nenhum duplicado na lista.', 'ok');
-  });
+  }
+  $('btnDedup').addEventListener('click', runDedupContacts);
 
   function getAiOptions() {
     return {
@@ -2855,7 +3066,43 @@
     }
   });
 
+  function setPreviewFullscreen(open) {
+    const panel = $('previewPanel');
+    const btn = $('btnExpandPreview');
+    const fbar = $('previewFilterBar');
+    if (!panel) return;
+    panel.classList.toggle('is-fullscreen', open);
+    if (fbar) fbar.style.display = open ? '' : 'none';
+    if (btn) btn.textContent = open ? '✕ Sair tela cheia' : '⛶ Tela cheia';
+    if (!open && $('previewSearchInput')) {
+      $('previewSearchInput').value = '';
+      filterPreviewCards('');
+    } else if (open) {
+      $('previewSearchInput')?.focus();
+    }
+  }
+
+  function filterPreviewCards(q) {
+    const needle = String(q || '').trim().toLowerCase();
+    document.querySelectorAll('#previewList .preview-item').forEach((card) => {
+      if (!needle) { card.style.display = ''; return; }
+      const hay = (card.textContent + ' ' + (card.querySelector('textarea')?.value || '')).toLowerCase();
+      card.style.display = hay.includes(needle) ? '' : 'none';
+    });
+  }
+
+  $('btnExpandPreview')?.addEventListener('click', () => {
+    const isFs = $('previewPanel')?.classList.contains('is-fullscreen');
+    setPreviewFullscreen(!isFs);
+  });
+  $('previewSearchInput')?.addEventListener('input', (e) => filterPreviewCards(e.target.value));
+  $('btnStartFromPreview')?.addEventListener('click', () => {
+    setPreviewFullscreen(false);
+    $('btnStart')?.click();
+  });
+
   function clearPreviewUI() {
+    setPreviewFullscreen(false);
     previewState = { items: [], truncated: false, totalParsed: 0, stale: false, recentSkippedCount: 0, cooldownHours: getCooldownHours() };
     const panel = $('previewPanel');
     if (panel) panel.style.display = 'none';
@@ -2924,6 +3171,8 @@
       const skipBtn = !it.blacklisted && it.recentSentAt
         ? `<button class="preview-mini-btn" type="button" data-prev-skip-toggle="${idx}" title="${skipped ? 'Incluir mesmo assim' : 'Pular este cliente'}">${skipped ? 'Incluir' : 'Pular'}</button>`
         : '';
+      const msgText = String(it.message || '');
+      const approxRows = Math.max(3, Math.min(8, msgText.split(/\r?\n/).length + Math.floor(msgText.length / 72)));
       return `
       <div class="preview-item${skipped ? ' is-skipped' : ''}" data-prev-idx="${idx}">
         <div class="preview-item-top">
@@ -2942,7 +3191,7 @@
             <button class="preview-mini-btn is-del" type="button" data-prev-del="${idx}" title="Remover da prévia">✕</button>
           </div>
         </div>
-        <textarea class="preview-edit" data-prev-edit="${idx}" rows="2">${escapeHtml(it.message || '')}</textarea>
+        <textarea class="preview-edit" data-prev-edit="${idx}" rows="${approxRows}">${escapeHtml(msgText)}</textarea>
         ${it.aiError ? `<div class="preview-item-err">Aviso: ${escapeHtml(it.aiError)}</div>` : ''}
       </div>`;
     }).join('');
@@ -4020,6 +4269,449 @@
       },
     };
   }
+
+  // ===== Focus Fullscreen Copy Editor + Live WhatsApp Preview & Fullscreen List Modal (v3.9) =====
+  let focusLeadsCache = [];
+  let focusLeadIdx = 0;
+  let focusSpinNonce = 0;
+
+  function parseClientLeadsForPreview(rawText) {
+    const lines = String(rawText || '').replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+    if (!lines.length) return [];
+    const info = analyzeRecipientInput(rawText);
+    const leads = [];
+    let headers = [];
+    let startIdx = 0;
+    let d0 = null;
+    if (info.hasHeader) {
+      d0 = detectDelimClient(lines[0]);
+      headers = splitCsvClient(lines[0], d0).map((c, idx) => normKeyClient(c) || `col_${idx + 1}`);
+      startIdx = 1;
+    }
+    const maxLeads = Math.min(lines.length, startIdx + 50);
+    for (let i = startIdx; i < maxLeads; i++) {
+      const line = lines[i];
+      const d = info.hasHeader ? (detectDelimClient(line) || d0) : detectDelimClient(line);
+      if (!d) {
+        leads.push({ phone: line, name: '', occasion: '', obs: '', vars: {} });
+        continue;
+      }
+      const cells = splitCsvClient(line, d);
+      if (info.hasHeader) {
+        const phoneIdx = Math.max(0, headers.findIndex((h) => PHONE_HEADERS_C.has(h)));
+        const vars = {};
+        let name = '';
+        let occasion = '';
+        let obs = '';
+        headers.forEach((h, c) => {
+          const val = String(cells[c] || '').trim();
+          if (!val) return;
+          vars[h] = val;
+          if (c !== phoneIdx) {
+            if (!name && ['nome', 'name', 'cliente', 'nome_completo', 'full_name', 'nombre', 'primeiro_nome'].includes(h)) name = val;
+            if (!occasion && OCC_HEADERS_C.has(h)) occasion = canonicalOccClient(val) || val;
+            if (!obs && ['obs', 'observacao', 'observacoes', 'detalhes', 'nota', 'notas'].includes(h)) obs = val;
+            if (['valor', 'monto', 'amount', 'valor_simulado'].includes(h)) vars.valor_simulado = val;
+            if (['cpf', 'rfc', 'curp', 'dni', 'cedula', 'doc', 'documento'].includes(h)) vars.documento = val;
+            if (['e_mail', 'correo', 'mail', 'email'].includes(h)) vars.email = val;
+            if (['etapa', 'estagio', 'stage', 'onde_parou', 'status'].includes(h)) { vars.etapa = val; vars.onde_parou = val; }
+            if (['link', 'url', 'checkout', 'checkout_url', 'link_checkout', 'link_pagamento', 'payment_url', 'pix_link', 'pagina', 'carrinho'].includes(h)) {
+              vars.link = val;
+              vars.checkout = val;
+              vars.checkout_url = val;
+            }
+          }
+        });
+        leads.push({ phone: cells[phoneIdx] || '', name, occasion, obs, vars });
+      } else {
+        const vars = {};
+        if (cells[1]) vars.nome = cells[1];
+        if (cells[2]) vars.ocasiao = cells[2];
+        if (cells[3]) { vars.obs = cells[3]; vars.valor_simulado = cells[3]; }
+        if (cells[4]) { vars.link = cells[4]; vars.checkout = cells[4]; }
+        leads.push({
+          phone: cells[0] || '',
+          name: cells[1] || '',
+          occasion: canonicalOccClient(cells[2] || '') || cells[2] || '',
+          obs: cells[3] || '',
+          vars,
+        });
+      }
+    }
+    return leads;
+  }
+
+  function clientGreetingBR() {
+    const h = new Date().getHours();
+    if (h >= 5 && h < 12) return 'Bom dia';
+    if (h >= 12 && h < 18) return 'Boa tarde';
+    return 'Boa noite';
+  }
+
+  function renderClientWhatsAppPreview(template, lead) {
+    const vars = { ...(lead?.vars || {}) };
+    const fullName = String(lead?.name || vars.nome || '').trim();
+    const firstName = fullName ? fullName.split(/\s+/)[0] : '';
+    const linkVal = String(vars.link || vars.checkout || vars.checkout_url || vars.url || '').trim();
+    const lookup = {
+      ...vars,
+      nome: fullName,
+      name: fullName,
+      cliente: fullName,
+      primeiro_nome: firstName,
+      ocasiao: String(lead?.occasion || vars.ocasiao || '').trim(),
+      obs: String(lead?.obs || vars.obs || '').trim(),
+      link: linkVal,
+      checkout: linkVal,
+      checkout_url: linkVal,
+      url: linkVal,
+      saudacao: clientGreetingBR(),
+      data: new Date().toLocaleDateString('pt-BR'),
+    };
+    const audit = [];
+    const seenVars = new Set();
+    const knownEmpty = new Set(['valor_pedido', 'valor_simulado', 'referencia', 'clabe', 'email', 'oferta', 'pedido', 'metodo_pagamento', 'status_pagamento', 'onde_parou', 'moeda', 'link', 'checkout', 'checkout_url', 'url']);
+
+    let out = String(template || '').replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_m, expr) => {
+      const parts = String(expr).split('|').map((p) => p.trim()).filter(Boolean);
+      if (!parts.length) return '';
+      const primaryKey = normKeyClient(parts[0]);
+      for (let i = 0; i < parts.length; i++) {
+        const k = normKeyClient(parts[i]);
+        if (lookup[k] && String(lookup[k]).trim()) {
+          if (!seenVars.has(primaryKey)) {
+            seenVars.add(primaryKey);
+            audit.push({ key: primaryKey, val: String(lookup[k]).trim(), missing: false });
+          }
+          return String(lookup[k]).trim();
+        }
+      }
+      if (parts.length > 1) {
+        const last = parts[parts.length - 1];
+        const lk = normKeyClient(last);
+        if (!(lk in lookup) && !knownEmpty.has(lk)) {
+          if (!seenVars.has(primaryKey)) {
+            seenVars.add(primaryKey);
+            audit.push({ key: primaryKey, val: `${last} (padrão)`, missing: false });
+          }
+          return last;
+        }
+      }
+      if (!seenVars.has(primaryKey)) {
+        seenVars.add(primaryKey);
+        audit.push({ key: primaryKey, val: 'vazio neste cliente', missing: true });
+      }
+      return '';
+    });
+
+    let spinIdx = 0;
+    let guard = 0;
+    while (guard < 30) {
+      guard++;
+      let changed = false;
+      out = out.replace(/\{([^{}]*\|[^{}]*)\}/g, (_m, inner) => {
+        changed = true;
+        const opts = inner.split('|');
+        const pick = opts[(focusSpinNonce + spinIdx++) % opts.length];
+        return pick;
+      });
+      if (!changed) break;
+    }
+
+    const cleaned = out
+      .split('\n')
+      .map((line) => line.replace(/[ \t]{2,}/g, ' ').replace(/\s+([,.;!?])/g, '$1').trim())
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    return { text: cleaned, audit };
+  }
+
+  function formatWhatsAppHtml(rawText) {
+    let html = escapeHtml(String(rawText || ''));
+    html = html.replace(/(https?:\/\/[^\s&lt;&gt;"]+)/gi, '<a class="wa-link-hl" href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+    html = html.replace(/\*([^\n*]+)\*/g, '<strong>$1</strong>');
+    html = html.replace(/(^|[\s(])_([^\n_]+)_(?=[\s.,!?;:)]|$)/g, '$1<em>$2</em>');
+    html = html.replace(/~([^\n~]+)~/g, '<s>$1</s>');
+    return html || '<span style="opacity:.55">Escreva sua copy ao lado para conferir exatamente como chegará no WhatsApp...</span>';
+  }
+
+  function renderFocusEditorOccTabs() {
+    const bar = $('focusEditorOccBar');
+    if (!bar) return;
+    const keys = ['default', ...STANDARD_OCCASIONS];
+    lastDetectedOccs.forEach((o) => { if (!keys.includes(o.key)) keys.push(o.key); });
+    Object.keys(occTemplates).forEach((k) => { if (k && !keys.includes(k)) keys.push(k); });
+    bar.innerHTML = keys.map((k) => {
+      const hasTpl = Boolean(String(occTemplates[k] || '').trim());
+      const label = k === 'default' ? 'Padrão' : k;
+      return `<button class="occ-chip ${hasTpl ? 'has-tpl' : ''} is-${escapeHtml(k)}" type="button" role="tab" data-focus-occ="${escapeHtml(k)}" aria-selected="${String(k === activeOccKey)}">
+        <span class="occ-dot" aria-hidden="true"></span>
+        <span>${escapeHtml(label)}</span>
+      </button>`;
+    }).join('');
+    if ($('focusEditorOccLabel')) {
+      $('focusEditorOccLabel').textContent = activeOccKey === 'default' ? 'Padrão' : activeOccKey;
+    }
+  }
+
+  function renderFocusEditorChips() {
+    const target = $('focusEditorChips');
+    const src = $('varChipsBar');
+    if (!target || !src) return;
+    target.innerHTML = src.innerHTML;
+  }
+
+  function updateFocusLivePreview() {
+    const ta = $('focusEditorTa');
+    const txt = String(ta?.value || '');
+    const statsEl = $('focusEditorStats');
+    const lines = txt.trim() ? txt.trim().split(/\r?\n/).length : 0;
+    const hasUrl = /https?:\/\/[^\s<>"')]+/i.test(txt);
+    const hasLinkVar = /\{\{\s*(?:link|checkout|checkout_url|url)\b/i.test(txt);
+    const spinCount = (txt.match(/\{[^{}]*\|[^{}]*\}/g) || []).length;
+    const openB = (txt.match(/\{/g) || []).length;
+    const closeB = (txt.match(/\}/g) || []).length;
+
+    if (statsEl) {
+      const pills = [
+        `<span>${txt.length} chars · ${lines} ${lines === 1 ? 'linha' : 'linhas'}</span>`,
+        `<span class="msg-meter-pill ${hasUrl || hasLinkVar ? 'ok' : ''}">${hasUrl ? 'link fixo ✓' : hasLinkVar ? '{{link}} dinâmico ✓' : 'sem link'}</span>`,
+        spinCount ? `<span class="msg-meter-pill ok">${spinCount} spintax</span>` : '',
+        openB !== closeB ? `<span class="msg-meter-pill warn">⚠ chave { } sem fechar</span>` : '',
+      ].filter(Boolean);
+      statsEl.innerHTML = pills.join('');
+    }
+
+    const fallbackLead = {
+      phone: '5511999999999',
+      name: 'Ana Souza (exemplo)',
+      occasion: activeOccKey === 'default' ? 'simulou' : activeOccKey,
+      obs: 'R$ 297,00',
+      vars: {
+        nome: 'Ana Souza',
+        email: 'ana@exemplo.com',
+        documento: '000.000.000-00',
+        valor_simulado: 'R$ 297,00',
+        valor_pedido: 'R$ 297,00',
+        etapa: activeOccKey === 'default' ? 'simulou' : activeOccKey,
+        link: normalizeClientUrl($('focusLinkInput')?.value || $('quickLinkInput')?.value || $('copyGenDestUrl')?.value || $('copyGenUrl')?.value || '') || 'https://sua-oferta.com/checkout',
+      },
+    };
+    const activeLead = focusLeadsCache.length
+      ? focusLeadsCache[focusLeadIdx % focusLeadsCache.length]
+      : fallbackLead;
+
+    if ($('focusLeadCounter')) {
+      $('focusLeadCounter').textContent = focusLeadsCache.length
+        ? `Cliente ${((focusLeadIdx % focusLeadsCache.length) + 1)}/${focusLeadsCache.length}`
+        : 'Cliente exemplo';
+    }
+    const displayName = activeLead.name || 'Sem nome na lista';
+    if ($('focusWaAvatar')) $('focusWaAvatar').textContent = (displayName[0] || 'C').toUpperCase();
+    if ($('focusWaContactName')) $('focusWaContactName').textContent = displayName;
+    if ($('focusWaContactMeta')) $('focusWaContactMeta').textContent = activeLead.phone || '—';
+    if ($('focusWaOccTag')) $('focusWaOccTag').textContent = activeLead.occasion || (activeOccKey === 'default' ? 'padrão' : activeOccKey);
+    if ($('focusWaTime')) {
+      const now = new Date();
+      $('focusWaTime').textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    }
+
+    const prev = renderClientWhatsAppPreview(txt, activeLead);
+    if ($('focusWaBubbleText')) $('focusWaBubbleText').innerHTML = formatWhatsAppHtml(prev.text);
+    if ($('focusVarsAudit')) {
+      if (!prev.audit.length) {
+        $('focusVarsAudit').innerHTML = '<span style="color:var(--ink-3)">Nenhuma variável {{...}} usada nesta mensagem.</span>';
+      } else {
+        $('focusVarsAudit').innerHTML = prev.audit.map((a) =>
+          `<span class="focus-var-badge${a.missing ? ' is-missing' : ''}">${escapeHtml(a.key)}: ${escapeHtml(a.val.slice(0, 42))}</span>`
+        ).join('');
+      }
+    }
+  }
+
+  function openFocusEditorModal() {
+    const modal = $('focusEditorModal');
+    const ta = $('focusEditorTa');
+    if (!modal || !ta) return;
+    syncActiveOccasionText();
+    focusLeadsCache = parseClientLeadsForPreview($('phones')?.value || '');
+    focusLeadIdx = 0;
+    ta.value = $('campMessage')?.value || '';
+    if ($('focusLinkInput') && !$('focusLinkInput').value.trim()) {
+      $('focusLinkInput').value = $('quickLinkInput')?.value || $('copyGenDestUrl')?.value || $('copyGenUrl')?.value || '';
+    }
+    renderFocusEditorOccTabs();
+    renderFocusEditorChips();
+    updateFocusLivePreview();
+    modal.classList.add('open');
+    setTimeout(() => ta.focus(), 40);
+  }
+
+  function closeFocusEditorModal() {
+    $('focusEditorModal')?.classList.remove('open');
+    updateCampMsgMeter();
+  }
+
+  $('btnExpandEditor')?.addEventListener('click', openFocusEditorModal);
+  $('btnExpandEditorFoot')?.addEventListener('click', openFocusEditorModal);
+  $('btnCloseFocusEditor')?.addEventListener('click', closeFocusEditorModal);
+  $('btnFocusDone')?.addEventListener('click', closeFocusEditorModal);
+  $('focusEditorModal')?.addEventListener('click', (e) => {
+    if (e.target === $('focusEditorModal')) closeFocusEditorModal();
+  });
+  $('campMessage')?.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
+      e.preventDefault();
+      openFocusEditorModal();
+    }
+  });
+  $('focusEditorTa')?.addEventListener('input', () => {
+    const val = $('focusEditorTa').value;
+    if ($('campMessage')) $('campMessage').value = val;
+    syncActiveOccasionText();
+    if ($('flowStepCopy')) $('flowStepCopy').classList.toggle('is-done', Boolean(val.trim()));
+    renderOccasionBar();
+    renderFocusEditorOccTabs();
+    markPreviewStaleIfNeeded();
+    updateCampMsgMeter();
+    updateFocusLivePreview();
+  });
+  $('focusEditorOccBar')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-focus-occ]');
+    if (!btn) return;
+    selectOccasionTab(btn.dataset.focusOcc, { focus: false });
+    if ($('focusEditorTa')) $('focusEditorTa').value = $('campMessage')?.value || '';
+    renderFocusEditorOccTabs();
+    updateFocusLivePreview();
+    $('focusEditorTa')?.focus();
+  });
+  $('focusEditorChips')?.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-insert-var]');
+    if (!chip) return;
+    const ta = $('focusEditorTa');
+    insertTokenAtCursor(ta, chip.dataset.insertVar);
+    if ($('campMessage')) $('campMessage').value = ta.value;
+    syncActiveOccasionText();
+    markPreviewStaleIfNeeded();
+    updateCampMsgMeter();
+    updateFocusLivePreview();
+  });
+  $('btnFocusInsertLink')?.addEventListener('click', () => {
+    const url = normalizeClientUrl($('focusLinkInput')?.value || '');
+    if (!url) {
+      showToast('Cole um link válido (https://...).', 'err');
+      $('focusLinkInput')?.focus();
+      return;
+    }
+    if ($('quickLinkInput')) $('quickLinkInput').value = url;
+    const ta = $('focusEditorTa');
+    const cur = String(ta?.value || '');
+    if (cur.trim() && (ta.selectionStart === cur.length || ta.selectionStart === 0)) {
+      ta.value = `${cur.trimEnd()}\n\n${url}`;
+    } else {
+      insertTokenAtCursor(ta, url);
+    }
+    if ($('campMessage')) $('campMessage').value = ta.value;
+    syncActiveOccasionText();
+    markPreviewStaleIfNeeded();
+    updateCampMsgMeter();
+    updateFocusLivePreview();
+    showToast('Link inserido na copy!', 'ok');
+  });
+  $('btnFocusApplyLinkAll')?.addEventListener('click', () => {
+    const raw = $('focusLinkInput')?.value || '';
+    if (applyLinkToAllOccasions(raw)) {
+      if ($('quickLinkInput')) $('quickLinkInput').value = normalizeClientUrl(raw);
+      if ($('focusEditorTa')) $('focusEditorTa').value = $('campMessage')?.value || '';
+      renderFocusEditorOccTabs();
+      updateFocusLivePreview();
+    }
+  });
+  $('btnFocusInsertLinkVar')?.addEventListener('click', () => {
+    const ta = $('focusEditorTa');
+    insertTokenAtCursor(ta, '{{link}}');
+    if ($('campMessage')) $('campMessage').value = ta.value;
+    syncActiveOccasionText();
+    markPreviewStaleIfNeeded();
+    updateCampMsgMeter();
+    updateFocusLivePreview();
+  });
+  $('btnFocusSaveTpls')?.addEventListener('click', () => $('btnSaveTemplates')?.click());
+  $('btnFocusPrevLead')?.addEventListener('click', () => {
+    if (!focusLeadsCache.length) return;
+    focusLeadIdx = (focusLeadIdx - 1 + focusLeadsCache.length) % focusLeadsCache.length;
+    updateFocusLivePreview();
+  });
+  $('btnFocusNextLead')?.addEventListener('click', () => {
+    if (!focusLeadsCache.length) return;
+    focusLeadIdx = (focusLeadIdx + 1) % focusLeadsCache.length;
+    updateFocusLivePreview();
+  });
+  $('btnFocusReroll')?.addEventListener('click', () => {
+    focusSpinNonce += 1;
+    updateFocusLivePreview();
+  });
+
+  function syncFocusPhonesFromMain() {
+    const raw = String($('phones')?.value || '');
+    if ($('focusPhonesTa') && $('focusPhonesTa').value !== raw) {
+      $('focusPhonesTa').value = raw;
+    }
+    const info = analyzeRecipientInput(raw);
+    if ($('focusPhonesCountPill')) {
+      $('focusPhonesCountPill').textContent = `${info.count} ${info.count === 1 ? 'cliente' : 'clientes'}`;
+    }
+    if ($('focusPhonesMetaBar')) {
+      const bits = [];
+      bits.push(info.hasHeader ? `Cabeçalho detectado: ${info.headerLine}` : 'Sem cabeçalho (formato: número;nome;ocasião;obs)');
+      if (info.occasions?.length) {
+        bits.push('Ocasiões: ' + info.occasions.map((o) => `${o.key} (${o.count})`).join(', '));
+      }
+      $('focusPhonesMetaBar').textContent = bits.join(' · ');
+    }
+  }
+  function openFocusPhonesModal() {
+    const modal = $('focusPhonesModal');
+    if (!modal) return;
+    syncFocusPhonesFromMain();
+    modal.classList.add('open');
+    setTimeout(() => $('focusPhonesTa')?.focus(), 40);
+  }
+  function closeFocusPhonesModal() {
+    $('focusPhonesModal')?.classList.remove('open');
+  }
+  $('btnExpandPhones')?.addEventListener('click', openFocusPhonesModal);
+  $('btnCloseFocusPhones')?.addEventListener('click', closeFocusPhonesModal);
+  $('btnFocusPhonesDone')?.addEventListener('click', closeFocusPhonesModal);
+  $('focusPhonesModal')?.addEventListener('click', (e) => {
+    if (e.target === $('focusPhonesModal')) closeFocusPhonesModal();
+  });
+  $('focusPhonesTa')?.addEventListener('input', () => {
+    if ($('phones')) $('phones').value = $('focusPhonesTa').value;
+    updateQueuePreview();
+    markPreviewStaleIfNeeded();
+    syncFocusPhonesFromMain();
+  });
+  $('btnFocusPhonesDedup')?.addEventListener('click', runDedupContacts);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if ($('focusEditorModal')?.classList.contains('open')) {
+      closeFocusEditorModal();
+      return;
+    }
+    if ($('focusPhonesModal')?.classList.contains('open')) {
+      closeFocusPhonesModal();
+      return;
+    }
+    if ($('previewPanel')?.classList.contains('is-fullscreen')) {
+      setPreviewFullscreen(false);
+    }
+  });
+
+  updateCampMsgMeter();
 
   window.DispatchCore = {
     setAuthed(val) {

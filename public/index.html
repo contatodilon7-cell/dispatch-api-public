@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=18" />
-  <link rel="stylesheet" href="/hybrid.css?v=30" />
+  <link rel="stylesheet" href="/hybrid.css?v=31" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -61,6 +61,16 @@
       <button id="btnAccountMenu" class="user-chip-btn" type="button" style="display:none" title="Minha conta e senha">
         <span id="userRoleTag" class="user-role-tag">ADMIN</span>
         <span id="userChipName" class="user-chip-name">Conta</span>
+      </button>
+
+      <button id="btnWideMode" class="icon-btn" type="button" aria-pressed="false" title="Expandir painel para tela cheia (melhor campo de visão)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="15 3 21 3 21 9"/>
+          <polyline points="9 21 3 21 3 15"/>
+          <line x1="21" y1="3" x2="14" y2="10"/>
+          <line x1="3" y1="21" x2="10" y2="14"/>
+        </svg>
+        <span class="btn-label">Tela cheia</span>
       </button>
 
       <button id="btnPeekArt" class="icon-btn theme-owner-only" type="button" aria-pressed="false" title="Ver arte limpa sem o console">
@@ -1136,9 +1146,12 @@
           <div class="field">
             <div class="field-row">
               <label for="phones">Lista de clientes (1 por linha)</label>
-              <span class="field-meta" id="listCount">0 destinos</span>
+              <div class="occ-label-actions">
+                <span class="field-meta" id="listCount">0 destinos</span>
+                <button id="btnExpandPhones" class="link-btn" type="button" title="Abrir lista em tela cheia para conferir melhor">⛶ Expandir</button>
+              </div>
             </div>
-            <textarea id="phones" class="mono" style="min-height:112px" placeholder="5511999999999;João;simulou;R$ 4.500&#10;5521988887777;Maria;pendente;R$ 2.800"></textarea>
+            <textarea id="phones" class="mono" style="min-height:128px" placeholder="5511999999999;João;simulou;R$ 4.500&#10;5521988887777;Maria;pendente;R$ 2.800"></textarea>
             <div class="list-toolbar">
               <div class="list-toolbar-left">
                 <button id="btnToggleTracking" class="link-btn is-accent" type="button" style="display:none" aria-expanded="false" aria-controls="trackingPullBox" title="Puxar leads direto do painel de tracking">
@@ -1157,7 +1170,7 @@
                 <button id="btnDedup" class="link-btn" type="button">Remover duplicados</button>
               </div>
             </div>
-            <p class="helper">Aceita colunas <code class="inline-code">nome;numero;email;documento;valor_simulado;etapa</code> ou <code class="inline-code">número;nome;ocasião;obs</code>.</p>
+            <p class="helper">Aceita colunas <code class="inline-code">nome;numero;email;documento;valor_simulado;etapa;link</code> ou <code class="inline-code">número;nome;ocasião;obs</code>.</p>
 
             <div id="trackingPullBox" class="tracking-pull-box" style="display:none">
               <div class="tracking-pull-head">
@@ -1247,9 +1260,20 @@
               <label id="campMsgLabel" for="campMessage">Mensagem do disparo (personalizada por cliente)</label>
               <div class="occ-label-actions">
                 <button id="btnCopyGenToggle" class="link-btn is-ai-spark" type="button" aria-expanded="false" aria-controls="copyGenDock" title="Ler uma URL de página/oferta ou briefing e gerar copy de alta conversão com IA">✦ Gerar Copy IA</button>
+                <button id="btnQuickLinkToggle" class="link-btn is-accent" type="button" aria-expanded="false" aria-controls="quickLinkDock" title="Informar ou inserir link de checkout / página na mensagem">🔗 + Link</button>
+                <button id="btnExpandEditor" class="link-btn" type="button" title="Abrir editor + prévia ao vivo em tela cheia (Ctrl+Shift+E)">⛶ Tela cheia</button>
                 <button id="btnCampMediaToggle" class="link-btn is-accent" type="button" title="Anexar áudio gravado PTT, imagem ou PDF na fila">+ Mídia / Áudio</button>
                 <button id="btnToggleOccLibrary" class="link-btn" type="button" title="Abrir modelos por ocasião">Modelos ▾</button>
                 <button id="btnSaveTemplates" class="link-btn is-accent" type="button" style="display:none" title="Salvar modelos de ocasião na conta">Salvar modelos</button>
+              </div>
+            </div>
+            <div id="quickLinkDock" class="quick-link-dock" style="display:none">
+              <div class="quick-link-row">
+                <input id="quickLinkInput" class="mono" type="url" placeholder="Cole o link do checkout, página, loja ou grupo (https://...)" autocomplete="off" />
+                <button id="btnQuickLinkInsert" class="btn btn-primary btn-sm" type="button">Inserir na copy</button>
+                <button id="btnQuickLinkApplyAll" class="btn btn-secondary btn-sm" type="button" title="Aplica esse link em todas as ocasiões (Padrão, simulou, pendente e expirou)">Em todas</button>
+                <button id="btnQuickLinkVar" class="btn btn-secondary btn-sm" type="button" title="Usa a coluna link/checkout da sua lista CSV (1 link por cliente)">Usar {{link}}</button>
+                <button id="btnQuickLinkClose" class="link-btn" type="button" aria-label="Fechar">✕</button>
               </div>
             </div>
             <div id="copyGenDock" class="copy-gen-dock" style="display:none">
@@ -1259,15 +1283,25 @@
                     <strong>Gerador de Copy IA · Leitor de Página / Oferta</strong>
                     <span class="copy-gen-free-pill">IA Grátis Ativa</span>
                   </div>
-                  <span>Lê a URL da oferta (ou briefing), adapta ao nicho e escreve copy persuasiva pronta com suas variáveis</span>
+                  <span>Lê a página da oferta, adapta ao nicho e já pode encaixar seu link de checkout/página direto no CTA</span>
                 </div>
                 <button id="btnCopyGenClose" class="link-btn" type="button" aria-label="Fechar gerador">Fechar</button>
               </div>
               <div class="copy-gen-grid">
-                <div class="field" style="margin-bottom:0">
-                  <label for="copyGenUrl">URL da página / oferta / checkout (opcional)</label>
-                  <input id="copyGenUrl" class="mono" type="url" placeholder="https://sua-oferta.com/pagina" autocomplete="off" />
+                <div class="grid-2" style="gap:8px">
+                  <div class="field" style="margin-bottom:0">
+                    <label for="copyGenUrl">URL da página / oferta pra IA ler (opcional)</label>
+                    <input id="copyGenUrl" class="mono" type="url" placeholder="https://sua-oferta.com/pagina" autocomplete="off" />
+                  </div>
+                  <div class="field" style="margin-bottom:0">
+                    <label for="copyGenDestUrl">Link do checkout / página pra mandar (opcional)</label>
+                    <input id="copyGenDestUrl" class="mono" type="url" placeholder="Se vazio, usa a URL ao lado ou {{link}}" autocomplete="off" />
+                  </div>
                 </div>
+                <label class="trk-check copy-gen-link-check">
+                  <input id="copyGenIncludeLink" type="checkbox" checked />
+                  <span>Incluir o link do checkout/página dentro da copy gerada (ou <code class="inline-code">{{link}}</code> se a lista tiver link individual)</span>
+                </label>
                 <div class="field" style="margin-bottom:0">
                   <label for="copyGenContext">Ou descreva a oferta, produto, público, preço, bônus ou ângulo</label>
                   <textarea id="copyGenContext" rows="2" placeholder="Ex.: Curso de tráfego pago R$ 297, bônus mentoria ao vivo, quebrar objeção de quem não tem tempo e chamar pro WhatsApp..."></textarea>
@@ -1324,11 +1358,19 @@
               <button class="var-chip" type="button" data-insert-var="{{documento}}">+ documento</button>
               <button class="var-chip" type="button" data-insert-var="{{valor_simulado}}">+ valor</button>
               <button class="var-chip" type="button" data-insert-var="{{etapa}}">+ etapa</button>
+              <button class="var-chip is-link-chip" type="button" data-insert-var="{{link}}">+ link</button>
               <button class="var-chip" type="button" data-insert-var="{{obs}}">+ obs</button>
               <button class="var-chip" type="button" data-insert-var="{{saudacao}}">+ saudação</button>
               <button class="var-chip is-spin" type="button" data-insert-var="{Oi|Olá|Salve}">+ {Oi|Olá|Salve}</button>
             </div>
             <textarea id="campMessage" placeholder="{Oi|Olá|Salve} {{primeiro_nome}}, {{saudacao}}! Passando pra falar sobre {{ocasiao}}."></textarea>
+            <div class="camp-msg-meter" id="campMsgMeter">
+              <div class="camp-msg-meter-left">
+                <span id="campMsgCount">0 caracteres</span>
+                <span id="campMsgLinkPill" class="msg-meter-pill">sem link</span>
+              </div>
+              <button id="btnExpandEditorFoot" class="link-btn" type="button">⛶ Abrir editor + prévia WhatsApp</button>
+            </div>
             <div id="campMediaChip" class="media-attached-pill" style="display:none"></div>
             <div id="campMediaDock" class="media-dock" style="display:none">
               <div class="media-dock-row">
@@ -1582,9 +1624,14 @@
                 <span id="previewMeta" class="field-meta"></span>
               </div>
               <div class="preview-actions">
+                <button id="btnExpandPreview" class="link-btn is-accent" type="button" title="Abrir prévia em tela cheia para revisar cada cliente">⛶ Tela cheia</button>
                 <button id="btnRerollPreview" class="link-btn" type="button">Re-sortear</button>
                 <button id="btnClearPreview" class="link-btn is-danger" type="button">Fechar</button>
               </div>
+            </div>
+            <div id="previewFilterBar" class="preview-filter-bar" style="display:none">
+              <input id="previewSearchInput" type="search" placeholder="Filtrar prévia por nome, telefone, ocasião ou trecho da mensagem..." />
+              <button id="btnStartFromPreview" class="btn btn-primary btn-sm" type="button">Iniciar fila agora</button>
             </div>
             <div id="previewNotice" class="preview-notice" style="display:none"></div>
             <div id="previewList" class="preview-list"></div>
@@ -3754,9 +3801,89 @@
     </div>
   </div>
 
+  <!-- FULLSCREEN FOCUS COPY EDITOR + LIVE WHATSAPP CONFERENCE MODAL -->
+  <div id="focusEditorModal" class="modal-backdrop is-front focus-modal-backdrop" style="z-index:1240" role="dialog" aria-modal="true" aria-labelledby="focusEditorTitle">
+    <div class="focus-modal-box">
+      <div class="focus-modal-head">
+        <div class="focus-modal-title-wrap">
+          <h3 id="focusEditorTitle">Editor de Copy &amp; Conferência WhatsApp</h3>
+          <span id="focusEditorOccLabel" class="ai-pill ok">Padrão</span>
+        </div>
+        <div class="focus-modal-actions">
+          <button id="btnFocusSaveTpls" class="btn btn-secondary btn-sm" type="button">Salvar modelos</button>
+          <button id="btnFocusDone" class="btn btn-primary btn-sm" type="button">Concluir</button>
+          <button id="btnCloseFocusEditor" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+        </div>
+      </div>
+
+      <div id="focusEditorOccBar" class="occ-bar focus-occ-bar" role="tablist" aria-label="Ocasiões"></div>
+
+      <div class="focus-editor-split">
+        <div class="focus-pane-left">
+          <div class="focus-quick-link">
+            <input id="focusLinkInput" class="mono" type="url" placeholder="Link de checkout / página (https://...)" autocomplete="off" />
+            <button id="btnFocusInsertLink" class="btn btn-primary btn-sm" type="button">Inserir</button>
+            <button id="btnFocusApplyLinkAll" class="btn btn-secondary btn-sm" type="button">Em todas</button>
+            <button id="btnFocusInsertLinkVar" class="btn btn-secondary btn-sm" type="button">{{link}}</button>
+          </div>
+          <div id="focusEditorChips" class="var-chips"></div>
+          <textarea id="focusEditorTa" class="focus-editor-ta" placeholder="Escreva ou edite sua copy aqui com conforto..."></textarea>
+          <div id="focusEditorStats" class="focus-editor-stats"></div>
+        </div>
+
+        <div class="focus-pane-right">
+          <div class="focus-preview-bar">
+            <div class="focus-preview-nav">
+              <button id="btnFocusPrevLead" class="btn btn-secondary btn-sm" type="button" title="Cliente anterior">◀</button>
+              <span id="focusLeadCounter" class="mono">Exemplo</span>
+              <button id="btnFocusNextLead" class="btn btn-secondary btn-sm" type="button" title="Próximo cliente">▶</button>
+            </div>
+            <button id="btnFocusReroll" class="btn btn-secondary btn-sm" type="button">↻ Sortear spintax</button>
+          </div>
+          <div class="focus-wa-stage">
+            <div class="focus-wa-phone-head">
+              <div class="focus-wa-avatar" id="focusWaAvatar">C</div>
+              <div class="focus-wa-contact">
+                <strong id="focusWaContactName">Cliente Exemplo</strong>
+                <span id="focusWaContactMeta" class="mono">5511999999999</span>
+              </div>
+              <span id="focusWaOccTag" class="mini-tag">padrão</span>
+            </div>
+            <div class="focus-wa-chat-bg">
+              <div class="focus-wa-bubble">
+                <div id="focusWaBubbleText" class="focus-wa-bubble-text"></div>
+                <div class="focus-wa-bubble-meta"><span id="focusWaTime">19:15</span> <span class="focus-wa-checks">✓✓</span></div>
+              </div>
+            </div>
+            <div id="focusVarsAudit" class="focus-vars-audit"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN CONTACTS LIST EDITOR MODAL -->
+  <div id="focusPhonesModal" class="modal-backdrop is-front focus-modal-backdrop" style="z-index:1240" role="dialog" aria-modal="true" aria-labelledby="focusPhonesTitle">
+    <div class="focus-modal-box focus-phones-box">
+      <div class="focus-modal-head">
+        <div class="focus-modal-title-wrap">
+          <h3 id="focusPhonesTitle">Lista de Clientes · Tela Cheia</h3>
+          <span id="focusPhonesCountPill" class="ai-pill ok">0 clientes</span>
+        </div>
+        <div class="focus-modal-actions">
+          <button id="btnFocusPhonesDedup" class="btn btn-secondary btn-sm" type="button">Remover duplicados</button>
+          <button id="btnFocusPhonesDone" class="btn btn-primary btn-sm" type="button">Concluir</button>
+          <button id="btnCloseFocusPhones" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+        </div>
+      </div>
+      <div id="focusPhonesMetaBar" class="focus-phones-meta"></div>
+      <textarea id="focusPhonesTa" class="mono focus-phones-ta" placeholder="nome;numero;valor_simulado;etapa;link&#10;Ana Souza;5511999999999;R$ 297;simulou;https://checkout.sua-loja.com/ana"></textarea>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=38" defer></script>
+  <script src="/app.js?v=39" defer></script>
   <script src="/workspace.js?v=19" defer></script>
   <script src="/voice-studio.js?v=5" defer></script>
 </body>

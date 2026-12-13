@@ -531,11 +531,22 @@ const HEADER_ALIASES = {
   stage: 'etapa',
   onde_parou: 'etapa',
   status: 'etapa',
+  link: 'link',
+  url: 'link',
+  checkout: 'link',
+  checkout_url: 'link',
+  link_checkout: 'link',
+  link_pagamento: 'link',
+  payment_url: 'link',
+  pix_link: 'link',
+  pagina: 'link',
+  carrinho: 'link',
+  abandoned_checkout_url: 'link',
 };
 const HEADER_KNOWN = new Set([
   ...PHONE_HEADERS,
   ...NAME_HEADERS,
-  'email', 'documento', 'valor_simulado', 'valor_pedido', 'etapa', 'ocasiao', 'obs', 'copy', 'mensagem',
+  'email', 'documento', 'valor_simulado', 'valor_pedido', 'etapa', 'ocasiao', 'obs', 'copy', 'mensagem', 'link',
 ]);
 
 export function canonicalHeader(raw) {
@@ -701,6 +712,12 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
           }
           if (key === 'valor_simulado') vars.valor_simulado = val;
           if (key === 'email') vars.email = val;
+          if (key === 'link') {
+            vars.link = val;
+            vars.checkout = val;
+            vars.checkout_url = val;
+            vars.url = val;
+          }
         }
       }
     } else {
@@ -827,6 +844,10 @@ export function renderTemplate(template, recipient = {}) {
   const obs = String(recipient.obs || vars.obs || '').trim();
   const phone = String(recipient.phone || recipient.raw || '').trim();
 
+  const linkVal = String(
+    vars.link || vars.checkout || vars.checkout_url || vars.url || vars.link_checkout || vars.link_pagamento || vars.payment_url || ''
+  ).trim();
+
   const lookup = {
     ...vars,
     nome: fullName,
@@ -843,6 +864,10 @@ export function renderTemplate(template, recipient = {}) {
     numero: phone,
     telefone: phone,
     phone,
+    link: linkVal,
+    checkout: linkVal,
+    checkout_url: linkVal,
+    url: linkVal,
     saudacao: brazilGreeting(),
     data: brazilDate(),
   };
@@ -865,6 +890,7 @@ export function renderTemplate(template, recipient = {}) {
       const KNOWN_EMPTY_VAR_KEYS = new Set([
         'valor_pedido', 'valor_simulado', 'referencia', 'clabe', 'email',
         'oferta', 'pedido', 'metodo_pagamento', 'status_pagamento', 'onde_parou', 'moeda',
+        'link', 'checkout', 'checkout_url', 'url',
       ]);
       if (!(lastKey in lookup) && !KNOWN_EMPTY_VAR_KEYS.has(lastKey)) {
         return last;
@@ -1533,6 +1559,9 @@ function normalizeMustacheVars(text, knownVars = []) {
     'clabe',
     'pix',
     'link',
+    'checkout',
+    'checkout_url',
+    'url',
     'produto',
     'metodo_pagamento',
     'status_pagamento',
@@ -1751,6 +1780,59 @@ function parseJsonLoose(raw) {
   }
 }
 
+function normalizeDestinationLink(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^\{\{\s*[a-zA-Z0-9_|]+\s*\}\}$/.test(s)) return s;
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/\S*)?$/i.test(s)) return `https://${s}`;
+  return '';
+}
+
+function resolveEffectiveCopyLink({ includeLink = false, destinationUrl = '', pageBrief = null, availableVars = [] } = {}) {
+  if (!includeLink) return '';
+  const explicit = normalizeDestinationLink(destinationUrl);
+  if (explicit) return explicit;
+  const varsLower = new Set(
+    (Array.isArray(availableVars) ? availableVars : [])
+      .map((v) => String(v || '').replace(/[{}]/g, '').trim().toLowerCase())
+  );
+  if (varsLower.has('link') || varsLower.has('checkout') || varsLower.has('checkout_url') || varsLower.has('url')) {
+    return '{{link}}';
+  }
+  const pageUrl = normalizeDestinationLink(pageBrief?.url || '');
+  return pageUrl || '';
+}
+
+function ensureDestinationLinkInCopy(copy, effectiveLink, { occasion = 'default', language = 'pt-BR', style = 'direto_conversao' } = {}) {
+  const text = String(copy || '').trim();
+  const link = String(effectiveLink || '').trim();
+  if (!text || !link) return text;
+  if (occasion === 'pos_venda') return text;
+  if (text.includes(link)) return text;
+  if (link === '{{link}}' && /\{\{\s*(?:link|checkout|checkout_url|url)\b/i.test(text)) return text;
+  if (style === 'audio_roteiro') {
+    return `${text}\n\n${link}`;
+  }
+  const leadIn = language === 'es'
+    ? 'Aquí tienes el enlace directo:'
+    : language === 'en'
+      ? 'Here is the direct link:'
+      : 'Segue o link direto:';
+  return `${text}\n\n${leadIn} ${link}`;
+}
+
+function preserveUrlsInRewrite(baseMessage, rewritten) {
+  const out = String(rewritten || '').trim();
+  if (!out) return out;
+  const baseUrls = Array.from(new Set(String(baseMessage || '').match(/https?:\/\/[^\s<>"')]+/gi) || []))
+    .map((u) => u.replace(/[.,;!?]+$/, ''));
+  if (!baseUrls.length) return out;
+  const missing = baseUrls.filter((u) => !out.includes(u));
+  if (!missing.length) return out;
+  return `${out}\n\n${missing.join('\n')}`;
+}
+
 export function buildSmartHeuristicCopy({
   pageBrief = null,
   userBrief = '',
@@ -1760,6 +1842,8 @@ export function buildSmartHeuristicCopy({
   language = 'auto',
   availableVars = [],
   sampleLead = null,
+  includeLink = false,
+  destinationUrl = '',
 }) {
   const varsSet = new Set((availableVars || []).map((v) => String(v || '').replace(/[{}]/g, '').trim().toLowerCase()));
   const sampleText = sampleLead && typeof sampleLead === 'object' ? Object.values(sampleLead).join(' ') : '';
@@ -1885,13 +1969,16 @@ export function buildSmartHeuristicCopy({
     ? `Página lida (${pageBrief.source}): "${pageBrief.title}"${detectedPrice ? ` · valor detectado: ${detectedPrice}` : ''}.`
     : 'Copy estruturada a partir do seu briefing.';
 
+  const effectiveLink = resolveEffectiveCopyLink({ includeLink, destinationUrl, pageBrief, availableVars });
+  const finalizeOcc = (occ, txt) => ensureDestinationLinkInCopy(txt, effectiveLink, { occasion: occ, language: lang, style });
+
   if (mode === 'all') {
     const templates = {
-      default: compose('default'),
-      simulou: compose('simulou'),
-      pendente: compose('pendente'),
-      expirou: compose('expirou'),
-      pos_venda: compose('pos_venda'),
+      default: finalizeOcc('default', compose('default')),
+      simulou: finalizeOcc('simulou', compose('simulou')),
+      pendente: finalizeOcc('pendente', compose('pendente')),
+      expirou: finalizeOcc('expirou', compose('expirou')),
+      pos_venda: finalizeOcc('pos_venda', compose('pos_venda')),
     };
     return {
       ok: true,
@@ -1900,6 +1987,7 @@ export function buildSmartHeuristicCopy({
       summary,
       templates,
       copy: templates[occasion] || templates.default,
+      effectiveLink,
       language: lang,
       style,
       provider: 'local-reader',
@@ -1914,7 +2002,8 @@ export function buildSmartHeuristicCopy({
     mode: 'single',
     occasion,
     summary,
-    copy: compose(occasion),
+    copy: finalizeOcc(occasion, compose(occasion)),
+    effectiveLink,
     language: lang,
     style,
     provider: 'local-reader',
@@ -1936,6 +2025,8 @@ export async function generateCampaignCopyWithAI({
   availableVars = [],
   sampleLead = null,
   currentCopy = '',
+  includeLink = false,
+  destinationUrl = '',
   timeoutMs = 34000,
 }) {
   if (!isAiConfigRunnable(aiConfig)) {
@@ -2002,6 +2093,13 @@ export async function generateCampaignCopyWithAI({
   const isAll = mode === 'all';
   const occKey = String(occasion || 'default').trim().toLowerCase() || 'default';
   const currentOccDesc = occGuides[occKey] || `Lead na ocasião "${occKey}". Crie copy sob medida para esse momento exato do funil.`;
+  const effectiveLink = resolveEffectiveCopyLink({ includeLink, destinationUrl, pageBrief, availableVars: cleanVars });
+
+  const linkRule = effectiveLink
+    ? (style === 'audio_roteiro'
+        ? `8. LINK DE DESTINO / CHECKOUT: escreva o roteiro falado natural SEM ler URL em voz alta, e coloque EXATAMENTE "${effectiveLink}" isolado na última linha (separado por uma linha em branco) — o Dispatch envia esse link clicável logo abaixo do áudio. Não altere nem invente outro link.`
+        : `8. LINK DE DESTINO / CHECKOUT OBRIGATÓRIO: inclua EXATAMENTE "${effectiveLink}" no fechamento/CTA da mensagem (para default, simulou, pendente e expirou) de forma natural, levando o cliente a clicar para concluir ou ver a oferta. NUNCA altere, encurte ou invente outro link.`)
+    : '8. NÃO inclua links/URLs inventados; foque em puxar a resposta direta do cliente no WhatsApp.';
 
   const systemPrompt = [
     'Você é um copywriter sênior de resposta direta (Direct Response) especialista em fechamento X1 no WhatsApp.',
@@ -2029,6 +2127,7 @@ export async function generateCampaignCopyWithAI({
     '5. NÃO invente preços, descontos, porcentagens, prazos ou bônus que não estejam na página/briefing ou nas variáveis da lista.',
     '6. Formate em 2 a 4 blocos curtos de WhatsApp real (1 a 2 frases por bloco, fáceis de ler no celular), exceto se o estilo for Roteiro p/ Áudio PTT (texto corrido falado, sem emojis e sem asteriscos).',
     '7. Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown em volta, sem comentários).',
+    linkRule,
   ].join('\n');
 
   const varsInfo = cleanVars.length
@@ -2060,6 +2159,7 @@ export async function generateCampaignCopyWithAI({
 
   const userPrompt = [
     briefParts.join('\n\n'),
+    effectiveLink ? `Link de destino / checkout para incluir no CTA da mensagem: ${effectiveLink}` : '',
     varsInfo,
     sampleContextText ? `Exemplo real de 1 lead da fila (use só para entender o formato dos dados/moeda, NÃO fixe o nome desse lead no modelo): ${sampleContextText}` : '',
     outputSpec,
@@ -2084,7 +2184,11 @@ export async function generateCampaignCopyWithAI({
       const t = parsed?.templates || parsed || {};
       const templates = {};
       for (const k of ['default', 'simulou', 'pendente', 'expirou', 'pos_venda']) {
-        const val = normalizeMustacheVars(stripWrappingQuotes(t[k] || ''), cleanVars);
+        const val = ensureDestinationLinkInCopy(
+          normalizeMustacheVars(stripWrappingQuotes(t[k] || ''), cleanVars),
+          effectiveLink,
+          { occasion: k, language: targetLang, style }
+        );
         if (val) templates[k] = val;
       }
       if (!Object.keys(templates).length) {
@@ -2098,6 +2202,7 @@ export async function generateCampaignCopyWithAI({
         summary,
         templates,
         copy: templates[occKey] || templates.default || Object.values(templates)[0],
+        effectiveLink,
         language: targetLang,
         style,
         provider: aiRes.provider,
@@ -2106,7 +2211,11 @@ export async function generateCampaignCopyWithAI({
       };
     }
 
-    const copy = normalizeMustacheVars(stripWrappingQuotes(parsed?.copy || parsed?.message || parsed?.text || ''), cleanVars);
+    const copy = ensureDestinationLinkInCopy(
+      normalizeMustacheVars(stripWrappingQuotes(parsed?.copy || parsed?.message || parsed?.text || ''), cleanVars),
+      effectiveLink,
+      { occasion: occKey, language: targetLang, style }
+    );
     if (!copy) {
       return { ok: false, error: 'A IA retornou copy vazia. Tente novamente.' };
     }
@@ -2117,6 +2226,7 @@ export async function generateCampaignCopyWithAI({
       niche: nicheObj.id,
       summary,
       copy,
+      effectiveLink,
       language: targetLang,
       style,
       provider: aiRes.provider,
@@ -2125,9 +2235,13 @@ export async function generateCampaignCopyWithAI({
     };
   } catch {
     // Graceful fallback if provider returned plain text instead of JSON in single mode
-    const rawClean = normalizeMustacheVars(
-      stripWrappingQuotes(aiRes.text.replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?/gi, '').replace(/```/g, ''))),
-      cleanVars
+    const rawClean = ensureDestinationLinkInCopy(
+      normalizeMustacheVars(
+        stripWrappingQuotes(aiRes.text.replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?/gi, '').replace(/```/g, ''))),
+        cleanVars
+      ),
+      effectiveLink,
+      { occasion: occKey, language: targetLang, style }
     );
     if (!isAll && rawClean.length >= 20) {
       return {
@@ -2137,6 +2251,7 @@ export async function generateCampaignCopyWithAI({
         niche: nicheObj.id,
         summary: pageBrief?.title ? `Baseado em "${pageBrief.title}"` : 'Copy gerada pelo motor IA',
         copy: rawClean,
+        effectiveLink,
         language: targetLang,
         style,
         provider: aiRes.provider,
@@ -2199,7 +2314,7 @@ export async function rewriteWithAI({
     `Mensagem-base:\n${baseMessage}`,
   ].join('\n\n');
 
-  const res = await callAiCompletion({
+  let res = await callAiCompletion({
     aiConfig,
     systemPrompt,
     userPrompt,
@@ -2209,10 +2324,23 @@ export async function rewriteWithAI({
     jsonMode: false,
   });
 
+  if (!res.ok && aiConfig?.provider !== 'free_auto') {
+    const freeFallback = await callAiCompletion({
+      aiConfig: FREE_BUILTIN_AI_CONFIG,
+      systemPrompt,
+      userPrompt,
+      temperature,
+      maxTokens: 650,
+      timeoutMs: Math.max(timeoutMs, 20000),
+      jsonMode: false,
+    });
+    if (freeFallback.ok) res = freeFallback;
+  }
+
   if (!res.ok) {
     return { ok: false, error: res.error, fallbackMessage: baseMessage };
   }
-  const cleaned = cleanRenderedText(stripWrappingQuotes(res.text));
+  const cleaned = preserveUrlsInRewrite(baseMessage, cleanRenderedText(stripWrappingQuotes(res.text)));
   if (!cleaned) {
     return { ok: false, error: 'IA retornou resposta vazia', fallbackMessage: baseMessage };
   }

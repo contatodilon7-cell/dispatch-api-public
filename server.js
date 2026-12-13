@@ -3424,6 +3424,8 @@ app.post('/v1/ai/test', requireAuth, async (req, res) => {
 app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
   try {
     const rawUrl = String(req.body?.url || '').trim();
+    const destinationUrl = String(req.body?.destinationUrl || '').trim();
+    const includeLink = Boolean(req.body?.includeLink);
     const userBrief = String(req.body?.context || '').trim();
     const currentCopy = String(req.body?.currentCopy || '').trim();
     const niche = NICHE_PRESETS[req.body?.niche] ? req.body.niche : 'auto';
@@ -3435,7 +3437,7 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
     const sampleLead = req.body?.sampleLead && typeof req.body.sampleLead === 'object' ? req.body.sampleLead : null;
     const cachedPageBrief = req.body?.cachedPageBrief && typeof req.body.cachedPageBrief === 'object' ? req.body.cachedPageBrief : null;
 
-    if (!rawUrl && !userBrief && !currentCopy) {
+    if (!rawUrl && !destinationUrl && !userBrief && !currentCopy) {
       return res.status(400).json({
         ok: false,
         error: 'Cole a URL da página/oferta ou descreva o produto no campo de contexto para a IA gerar a copy.',
@@ -3446,12 +3448,13 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
 
     let pageBrief = null;
     let urlWarning = '';
-    if (rawUrl) {
-      const normalizedReq = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    const scrapeTargetUrl = rawUrl || destinationUrl;
+    if (scrapeTargetUrl) {
+      const normalizedReq = /^https?:\/\//i.test(scrapeTargetUrl) ? scrapeTargetUrl : `https://${scrapeTargetUrl}`;
       if (cachedPageBrief && cachedPageBrief.ok && cachedPageBrief.url === normalizedReq) {
         pageBrief = cachedPageBrief;
       } else {
-        const fetched = await fetchAndExtractPageBrief(rawUrl);
+        const fetched = await fetchAndExtractPageBrief(scrapeTargetUrl);
         if (!fetched.ok) {
           if (!userBrief && !currentCopy) {
             return res.status(422).json({
@@ -3483,6 +3486,8 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
       availableVars,
       sampleLead,
       currentCopy,
+      includeLink,
+      destinationUrl,
     });
 
     // Resilient cascade: if a user/master paid key failed (401/429/etc), auto-fallback to Free Built-in AI Pool
@@ -3500,6 +3505,8 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
         availableVars,
         sampleLead,
         currentCopy,
+        includeLink,
+        destinationUrl,
       });
       if (freeAttempt.ok) {
         gen = freeAttempt;
@@ -3522,6 +3529,8 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
         language,
         availableVars,
         sampleLead,
+        includeLink,
+        destinationUrl,
       });
       effectiveSource = 'local_reader';
       localNotice = `Motor LLM temporariamente ocupado (${remoteErr}) — copy estruturada pelo leitor local; clique em gerar novamente em alguns segundos.`;
@@ -3534,6 +3543,7 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
       niche: gen.niche || niche,
       copy: gen.copy,
       templates: gen.templates || null,
+      effectiveLink: gen.effectiveLink || '',
       summary: gen.summary || '',
       language: gen.language,
       style: gen.style,

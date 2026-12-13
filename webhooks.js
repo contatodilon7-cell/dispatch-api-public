@@ -257,6 +257,7 @@ export function parseUniversalWebhook({ body, headers = {}, querySource = '', no
   if (orderRef) vars.referencia = orderRef;
   if (checkoutUrl) {
     vars.link = checkoutUrl;
+    vars.checkout = checkoutUrl;
     vars.checkout_url = checkoutUrl;
   }
   if (pixCode) vars.pix = pixCode;
