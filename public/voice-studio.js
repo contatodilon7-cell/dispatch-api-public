@@ -932,11 +932,22 @@
     });
   }
 
+  function revealInConsole(el) {
+    const body = document.querySelector('.console-body');
+    if (!body || !el) return;
+    const br = body.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    if (er.bottom > br.bottom - 8 || er.top < br.top + 4) {
+      body.scrollTop += er.top - br.top - 10;
+    }
+  }
+
   // ---- Direct Dispatch Voice Controls ----
   $('directVoiceToggle')?.addEventListener('change', () => {
     const on = Boolean($('directVoiceToggle').checked);
     if ($('directVoiceOptionsBox')) $('directVoiceOptionsBox').style.display = on ? '' : 'none';
     updateVoiceSummaryBadges();
+    if (on) revealInConsole($('directVoiceOptionsBox'));
   });
 
   $('btnDirectVoicePreview')?.addEventListener('click', async () => {
@@ -973,6 +984,7 @@
     const on = Boolean($('campVoiceToggle').checked);
     if ($('campVoiceOptionsBox')) $('campVoiceOptionsBox').style.display = on ? '' : 'none';
     updateVoiceSummaryBadges();
+    if (on) revealInConsole($('campVoiceOptionsBox'));
   });
 
   $('btnOpenVoiceFromQueue')?.addEventListener('click', () => core()?.switchTab('voz'));
