@@ -101,9 +101,9 @@
   }
 
   const LOGO_PRESETS = [
-    { id: 'anon-br', label: 'Máscara 3D BR', src: '/assets/mask-br-3d.png?v=1' },
-    { id: 'anon-j', label: 'Ordem 3D', src: '/assets/mask-ordem-3d.png?v=1' },
-    { id: 'hood-anon', label: 'Dupla 3D', src: '/assets/mask-dupla-3d.png?v=1' },
+    { id: 'anon-br', label: 'Máscara 3D BR', src: '/assets/mask-br-3d.png?v=2' },
+    { id: 'anon-j', label: 'Ordem 3D', src: '/assets/mask-ordem-3d.png?v=2' },
+    { id: 'hood-anon', label: 'Dupla 3D', src: '/assets/mask-dupla-3d.png?v=2' },
   ];
 
   function getLogoPresetObj(id) {
@@ -361,7 +361,7 @@
     if (!fav) return;
     if (!sessionAuthed) {
       fav.type = 'image/png';
-      fav.href = '/assets/mask-br-3d.png?v=1';
+      fav.href = '/assets/mask-br-3d.png?v=2';
       return;
     }
     const p = getLogoPresetObj(themeCfg.logoPreset || 'anon-br');
