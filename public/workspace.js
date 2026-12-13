@@ -236,6 +236,7 @@
       loadWebhookConfig(),
       loadWebhookEvents(),
       isAdmin ? loadAdminWorkspaces() : Promise.resolve(),
+      isAdmin ? loadAdminBackups() : Promise.resolve(),
       isAdmin ? loadMasterAiConfig() : Promise.resolve(),
       isAdmin ? loadSecurityAll() : Promise.resolve(),
     ]);
@@ -1491,12 +1492,18 @@
       const expTag = w.planExpiresAt ? `<span class="mini-tag warn">Vence ${esc(w.planExpiresAt)}</span>` : '';
       const planTag = `<span class="mini-tag">${esc(w.planName || 'Plano')}</span>`;
       const credTag = `<span class="mini-tag">crédito ${cred}</span>`;
+      const accessTag = isAdminWs
+        ? ''
+        : w.ownerLoginClaimed
+          ? '<span class="mini-tag ok">login próprio</span>'
+          : '<span class="mini-tag warn">1º acesso chave</span>';
       return `
         <div class="item-row${paused ? ' is-paused' : ''}">
           <div class="item-row-main">
             <div class="item-row-title">
               <span>${esc(w.name)}</span>
               ${isAdminWs ? '<span class="mini-tag ok">ADMIN</span>' : paused ? '<span class="mini-tag warn">PAUSADA</span>' : '<span class="mini-tag ok">ATIVA</span>'}
+              ${accessTag}
               <span class="mini-tag">${w.waReadyCount}/${w.maxChannels} chip(s)</span>
               ${planTag}
               <span class="mini-tag">${esc(aiTxt)}</span>
@@ -1514,6 +1521,7 @@
             <button class="btn btn-secondary btn-sm" type="button" data-ws-edit="${esc(w.id)}" data-ws-name="${esc(w.name)}" data-ws-limit="${w.monthlySendLimit || 0}" data-ws-exp="${esc(w.planExpiresAt || '')}" data-ws-chips="${w.maxChannels || 1}" data-ws-cycle="${esc(w.planCycle || 'monthly')}" data-ws-credits="${cred}" data-ws-plan="${esc(w.planName || '')}">Plano</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-toggle="${esc(w.id)}" data-ws-next="${paused ? 'active' : 'paused'}">${paused ? 'Ativar' : 'Pausar'}</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-reset="${esc(w.id)}" data-ws-email="${esc(w.ownerEmail)}">Reset senha</button>
+            ${w.ownerLoginClaimed ? `<button class="btn btn-secondary btn-sm" type="button" data-ws-reopen-key="${esc(w.id)}" data-ws-name="${esc(w.name)}" title="Permitir que o cliente entre uma vez pela chave para recriar e-mail e senha">Liberar chave</button>` : ''}
             <button class="btn btn-danger btn-sm" type="button" data-ws-del="${esc(w.id)}" data-ws-name="${esc(w.name)}">Excluir</button>
           </div>`}
         </div>
@@ -1642,6 +1650,21 @@
       else toast(data.error || 'Erro ao redefinir.', 'err');
       return;
     }
+    const reop = e.target.closest('[data-ws-reopen-key]');
+    if (reop) {
+      if (!confirm(`Liberar 1º acesso por chave novamente para "${reop.dataset.wsName}"?`)) return;
+      const { res, data } = await apiFetch(`/v1/admin/workspaces/${encodeURIComponent(reop.dataset.wsReopenKey)}/reopen-key-login`, {
+        method: 'POST',
+        body: '{}',
+      });
+      if (res.ok && data.ok) {
+        toast('Chave liberada para 1º acesso.', 'ok');
+        await loadAdminWorkspaces();
+      } else {
+        toast(data.error || 'Erro ao liberar chave.', 'err');
+      }
+      return;
+    }
     const del = e.target.closest('[data-ws-del]');
     if (del) {
       if (!confirm(`Excluir permanentemente a conta "${del.dataset.wsName}" e todos os dados/chips dela?`)) return;
@@ -1652,6 +1675,64 @@
       } else {
         toast(data.error || 'Erro ao excluir.', 'err');
       }
+    }
+  });
+
+  // ===== ADMIN: SCHEDULED BACKUPS =====
+  function fmtBytes(n) {
+    const v = Number(n || 0);
+    if (v >= 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+    if (v >= 1024) return `${Math.max(1, Math.round(v / 1024))} KB`;
+    return `${v} B`;
+  }
+
+  function renderAdminBackups(data) {
+    const pill = $('adminBackupsPill');
+    const box = $('adminBackupsList');
+    const list = data?.backups || [];
+    if (pill) {
+      pill.className = 'ai-pill ' + (list.length ? 'ok' : 'warn');
+      pill.textContent = list.length
+        ? `${list.length}/${data.keepCount || 14} · banco ${fmtBytes(data.dbSizeBytes)}`
+        : `0/${data?.keepCount || 14}`;
+    }
+    if (!box) return;
+    if (!list.length) {
+      box.innerHTML = '<div class="stage-feed-empty">Nenhum snapshot salvo ainda. Clique em "Gerar backup agora".</div>';
+      return;
+    }
+    box.innerHTML = list.slice(0, 8).map((b) => `
+      <div class="item-row">
+        <div class="item-row-main">
+          <div class="item-row-title">
+            <span class="mono">${esc(b.filename)}</span>
+            <span class="mini-tag">${esc(b.label)}</span>
+            <span class="mini-tag">${fmtBytes(b.sizeBytes)}</span>
+          </div>
+          <div class="item-row-meta">${esc(fmtT(b.createdAt))}</div>
+        </div>
+        <div class="item-row-actions">
+          <a class="btn btn-secondary btn-sm" href="/v1/admin/backups/${encodeURIComponent(b.filename)}/download" download>Baixar</a>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  async function loadAdminBackups() {
+    const { res, data } = await apiFetch('/v1/admin/backups');
+    if (res.ok && data.ok) renderAdminBackups(data);
+  }
+
+  $('btnReloadBackups')?.addEventListener('click', loadAdminBackups);
+  $('btnRunBackupNow')?.addEventListener('click', async () => {
+    setSt($('adminBackupsStatus'), 'Gerando snapshot...', 'warn');
+    const { res, data } = await apiFetch('/v1/admin/backups/run', { method: 'POST', body: '{}' });
+    if (res.ok && data.ok) {
+      renderAdminBackups(data);
+      setSt($('adminBackupsStatus'), `Salvo: ${data.created?.filename || 'OK'}`, 'ok');
+      toast('Backup gerado com sucesso.', 'ok');
+    } else {
+      setSt($('adminBackupsStatus'), data.error || 'Erro ao gerar backup.', 'err');
     }
   });
 

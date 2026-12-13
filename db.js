@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import zlib from 'zlib';
 import { DEFAULT_SPLIT_CONFIG, calculateSplitAmounts, roundMoney } from './split-engine.js';
 import { encryptVoiceBuffer } from './voice-engine.js';
 
@@ -1125,6 +1126,14 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return { id: user.id, email: cleanEmail, name: user.name, role: user.role };
   }
 
+  function reopenUserLoginClaim(userId) {
+    const user = getUserById(userId);
+    if (!user || !user.active) throw new Error('Usuário da conta não encontrado.');
+    if (user.role === 'admin') throw new Error('Conta admin já entra com chave.');
+    db.prepare('UPDATE users SET login_claimed = 0 WHERE id = ?').run(user.id);
+    return { id: user.id, email: user.email, loginClaimed: false };
+  }
+
   function rotateWorkspaceApiKey(workspaceId) {
     const nextKey = randomToken('dsp_', 20);
     db.prepare('UPDATE workspaces SET api_key = ? WHERE id = ?').run(nextKey, workspaceId);
@@ -1403,6 +1412,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         (SELECT name FROM users u WHERE u.workspace_id = w.id ORDER BY role ASC, created_at ASC LIMIT 1) AS owner_name,
         (SELECT id FROM users u WHERE u.workspace_id = w.id ORDER BY role ASC, created_at ASC LIMIT 1) AS owner_user_id,
         (SELECT role FROM users u WHERE u.workspace_id = w.id ORDER BY role ASC, created_at ASC LIMIT 1) AS owner_role,
+        (SELECT login_claimed FROM users u WHERE u.workspace_id = w.id ORDER BY role ASC, created_at ASC LIMIT 1) AS owner_login_claimed,
         (SELECT last_login_at FROM users u WHERE u.workspace_id = w.id ORDER BY role ASC, created_at ASC LIMIT 1) AS last_login_at,
         (SELECT COUNT(*) FROM channels c WHERE c.workspace_id = w.id) AS channel_count,
         (SELECT COUNT(*) FROM send_logs l WHERE l.workspace_id = w.id AND l.ok = 1) AS total_sent,
@@ -1416,6 +1426,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       ownerName: r.owner_name || '',
       ownerUserId: r.owner_user_id || '',
       ownerRole: r.owner_role || 'client',
+      ownerLoginClaimed: Boolean(r.owner_login_claimed),
       lastLoginAt: r.last_login_at || '',
       channelCount: Number(r.channel_count || 0),
       totalSent: Number(r.total_sent || 0),
@@ -3059,6 +3070,76 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return destFilePath;
   }
 
+  function createScheduledBackup(backupDir, { label = 'auto', keep = 14 } = {}) {
+    fs.mkdirSync(backupDir, { recursive: true });
+    const safeLabel = String(label || 'auto').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 16) || 'auto';
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getUTCFullYear()}${pad2(now.getUTCMonth() + 1)}${pad2(now.getUTCDate())}-${pad2(now.getUTCHours())}${pad2(now.getUTCMinutes())}${pad2(now.getUTCSeconds())}`;
+    const filename = `dispatch-${stamp}-${safeLabel}.db.gz`;
+    const tmpRaw = path.join(backupDir, `.tmp-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.db`);
+    const tmpGz = path.join(backupDir, `.tmp-${filename}`);
+    const finalPath = path.join(backupDir, filename);
+    try {
+      createConsistentBackup(tmpRaw);
+      const rawBuf = fs.readFileSync(tmpRaw);
+      const gzBuf = zlib.gzipSync(rawBuf, { level: 6 });
+      fs.writeFileSync(tmpGz, gzBuf);
+      fs.renameSync(tmpGz, finalPath);
+    } finally {
+      try { fs.rmSync(tmpRaw, { force: true }); } catch {}
+      try { fs.rmSync(tmpGz, { force: true }); } catch {}
+    }
+
+    const maxKeep = Math.max(2, Math.min(90, Number(keep) || 14));
+    const all = listBackups(backupDir).backups;
+    let pruned = 0;
+    for (const old of all.slice(maxKeep)) {
+      try {
+        fs.rmSync(path.join(backupDir, old.filename), { force: true });
+        pruned += 1;
+      } catch {}
+    }
+    const st = fs.statSync(finalPath);
+    return {
+      filename,
+      sizeBytes: st.size,
+      createdAt: st.mtime.toISOString(),
+      label: safeLabel,
+      pruned,
+    };
+  }
+
+  function listBackups(backupDir) {
+    let dbSizeBytes = 0;
+    try { dbSizeBytes = fs.statSync(dbPath).size; } catch {}
+    if (!fs.existsSync(backupDir)) return { dbSizeBytes, backups: [] };
+    const entries = fs.readdirSync(backupDir)
+      .filter((f) => /^dispatch-\d{8}-\d{6}-[a-z0-9-]+\.db\.gz$/.test(f))
+      .map((filename) => {
+        try {
+          const st = fs.statSync(path.join(backupDir, filename));
+          const m = filename.match(/^dispatch-\d{8}-\d{6}-([a-z0-9-]+)\.db\.gz$/);
+          return {
+            filename,
+            sizeBytes: st.size,
+            createdAt: st.mtime.toISOString(),
+            label: m ? m[1] : 'auto',
+          };
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+    return { dbSizeBytes, backups: entries };
+  }
+
+  function checkpointAndClose() {
+    try { db.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch {}
+    try { db.close(); } catch {}
+  }
+
   // ---- Split 50/50 Config, Financial Ledger, Tracked Links, Payment Claims & Settlements ----
   function mapSplitConfigRow(r) {
     return {
@@ -4051,6 +4132,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getUserById,
     updateUserPassword,
     claimUserLogin,
+    reopenUserLoginClaim,
     setUserTotpSecret,
     enableUserTotp,
     disableUserTotp,
@@ -4140,6 +4222,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getWorkspaceOverview,
     getForensicDossier,
     createConsistentBackup,
+    createScheduledBackup,
+    listBackups,
+    checkpointAndClose,
     getSplitConfig,
     getSplitConfigByShareToken,
     updateSplitConfig,

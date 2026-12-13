@@ -6,11 +6,11 @@
   <title>Dispatch · J &amp; Yuba</title>
   <meta name="theme-color" content="#050706" />
   <meta name="robots" content="noindex, nofollow, noarchive" />
-  <link id="dynFavicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' fill='none'%3E%3Crect width='40' height='40' rx='10' fill='%23070B09'/%3E%3Crect x='1' y='1' width='38' height='38' rx='9' stroke='%2300C247' stroke-opacity='.35'/%3E%3Cpath d='M11 11H21.5C26.75 11 30 14.55 30 20C30 25.45 26.75 29 21.5 29H11V11Z' stroke='%23F3F6F4' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M16.5 20H24.5M21.5 16.5L25 20L21.5 23.5' stroke='%2300C247' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link id="dynFavicon" rel="icon" type="image/png" href="/assets/mask-br-3d.png?v=1" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=16" />
+  <link rel="stylesheet" href="/styles.css?v=17" />
   <link rel="stylesheet" href="/hybrid.css?v=23" />
 </head>
 <body class="auth-loading">
@@ -2403,6 +2403,22 @@
           <div id="adminWorkspacesList" class="item-list">
             <div class="stage-feed-empty">Carregando contas...</div>
           </div>
+
+          <div class="panel-box" style="margin-top:12px">
+            <div class="panel-box-head">
+              <strong>Backups automáticos (a cada 6h · últimos 14)</strong>
+              <span id="adminBackupsPill" class="ai-pill warn">carregando</span>
+            </div>
+            <div class="btn-row" style="margin-bottom:8px">
+              <button id="btnRunBackupNow" class="btn btn-primary btn-sm" type="button">Gerar backup agora</button>
+              <a class="btn btn-secondary btn-sm" href="/v1/admin/backup/db" download>⬇ Baixar .db completo</a>
+              <button id="btnReloadBackups" class="link-btn" type="button">Atualizar</button>
+              <span id="adminBackupsStatus" class="inline-status"></span>
+            </div>
+            <div id="adminBackupsList" class="item-list">
+              <div class="stage-feed-empty">Nenhum snapshot salvo ainda.</div>
+            </div>
+          </div>
         </div>
 
         <!-- VIEW: DEFESA / SEGURANÇA & CONTROLE DE ACESSOS (ADMIN ONLY) -->
@@ -2998,8 +3014,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=27" defer></script>
-  <script src="/workspace.js?v=10" defer></script>
+  <script src="/app.js?v=28" defer></script>
+  <script src="/workspace.js?v=11" defer></script>
   <script src="/voice-studio.js?v=3" defer></script>
 </body>
 </html>

@@ -101,10 +101,19 @@
   }
 
   const LOGO_PRESETS = [
-    { id: 'anon-br', label: 'Anônimo BR' },
-    { id: 'anon-j', label: 'Anônimo (J)' },
-    { id: 'hood-anon', label: 'Capuz BR' },
+    { id: 'anon-br', label: 'Máscara 3D BR', src: '/assets/mask-br-3d.png?v=1' },
+    { id: 'anon-j', label: 'Ordem 3D', src: '/assets/mask-ordem-3d.png?v=1' },
+    { id: 'hood-anon', label: 'Dupla 3D', src: '/assets/mask-dupla-3d.png?v=1' },
   ];
+
+  function getLogoPresetObj(id) {
+    return LOGO_PRESETS.find((p) => p.id === id) || LOGO_PRESETS[0];
+  }
+
+  function makeLogoHtml(id) {
+    const p = getLogoPresetObj(id);
+    return `<img class="brand-mask-3d" src="${p.src}" alt="${p.label}" draggable="false" />`;
+  }
 
   const SYMBOL_PACKS = {
     'anon-br': {
@@ -351,16 +360,17 @@
     const fav = $('dynFavicon');
     if (!fav) return;
     if (!sessionAuthed) {
-      fav.href = CLEAN_LOGIN_FAVICON;
+      fav.type = 'image/png';
+      fav.href = '/assets/mask-br-3d.png?v=1';
       return;
     }
-    const rawSvg = makeLogoSvg(themeCfg.logoPreset || 'anon-br');
-    const wrapped = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="8" fill="#050706"/>${rawSvg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')}</svg>`;
-    fav.href = 'data:image/svg+xml,' + encodeURIComponent(wrapped);
+    const p = getLogoPresetObj(themeCfg.logoPreset || 'anon-br');
+    fav.type = 'image/png';
+    fav.href = p.src;
   }
 
   function renderLogoVisuals() {
-    const html = makeLogoSvg(themeCfg.logoPreset || 'anon-br');
+    const html = makeLogoHtml(themeCfg.logoPreset || 'anon-br');
     $('brandMarkInner').innerHTML = html;
     $('stageSigilLogo').innerHTML = html;
     updateFaviconFromLogo();
@@ -376,7 +386,7 @@
   const logoGrid = $('logoPickerGrid');
   logoGrid.innerHTML = LOGO_PRESETS.map((p) => `
     <button class="logo-card" type="button" data-logo-preset="${p.id}" aria-pressed="false">
-      <span class="logo-card-preview">${makeLogoSvg(p.id)}</span>
+      <span class="logo-card-preview">${makeLogoHtml(p.id)}</span>
       <span>${p.label}</span>
     </button>
   `).join('');

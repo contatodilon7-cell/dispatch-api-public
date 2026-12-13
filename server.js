@@ -1889,7 +1889,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.3.14',
+    version: '3.3.15',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2136,6 +2136,24 @@ app.post('/v1/auth/login-key', (req, res) => {
   }
 
   const owner = store.getUserById(ctx.user.id);
+  if (owner && owner.role !== 'admin' && Number(owner.login_claimed)) {
+    sec.recordEvent(req, {
+      category: 'auth_fail',
+      severity: 'low',
+      ruleId: 'KEY_LOGIN_CLAIMED_BLOCKED',
+      score: 15,
+      ip,
+      workspaceId: ctx.workspace.id,
+      userEmail: owner.email,
+      payloadSnippet: 'Tentativa de login web com API Key após cadastro de e-mail e senha',
+      actionTaken: 'blocked',
+      suppressExternalAlert: true,
+    });
+    return res.status(403).json({
+      ok: false,
+      error: 'Esta conta já cadastrou e-mail e senha. Entre com usuário e senha (a API Key continua válida apenas para webhooks e integrações).',
+    });
+  }
   if (owner && owner.totp_enabled && owner.totp_secret) {
     const totpCode = String(req.body?.totpCode || '').trim();
     if (!totpCode) {
@@ -4447,7 +4465,82 @@ app.post('/v1/admin/impersonate/:id', requireAuth, requireAdmin, (req, res) => {
   return res.json({ ok: true, workspace: publicWorkspaceSummary(target) });
 });
 
-// Consistent Hot SQLite Backup (1-click download)
+// Consistent Hot SQLite Backup (1-click download + rolling 6h automatic snapshots)
+const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
+const BACKUP_INTERVAL_HOURS = 6;
+const BACKUP_KEEP_COUNT = 14;
+const SAFE_BACKUP_RE = /^dispatch-\d{8}-\d{6}-[a-z0-9-]+\.db\.gz$/;
+
+function runAutoBackupIfDue(force = false, label = 'auto') {
+  try {
+    const info = store.listBackups(BACKUPS_DIR);
+    if (!force && info.backups.length > 0) {
+      const latestMs = new Date(info.backups[0].createdAt).getTime();
+      if (Number.isFinite(latestMs) && (Date.now() - latestMs) < (BACKUP_INTERVAL_HOURS * 60 * 60 * 1000 - 5 * 60 * 1000)) {
+        return null;
+      }
+    }
+    const created = store.createScheduledBackup(BACKUPS_DIR, { label, keep: BACKUP_KEEP_COUNT });
+    console.log(`[backup] ${label} snapshot salvo: ${created.filename} (${Math.round(created.sizeBytes / 1024)} KB)`);
+    return created;
+  } catch (err) {
+    console.error('[backup] erro ao gerar snapshot:', err?.message || err);
+    return null;
+  }
+}
+
+const bootBackupTimer = setTimeout(() => { runAutoBackupIfDue(false, 'auto'); }, 30_000);
+if (typeof bootBackupTimer.unref === 'function') bootBackupTimer.unref();
+const backupInterval = setInterval(() => { runAutoBackupIfDue(false, 'auto'); }, BACKUP_INTERVAL_HOURS * 60 * 60 * 1000);
+if (typeof backupInterval.unref === 'function') backupInterval.unref();
+
+app.get('/v1/admin/backups', requireAuth, requireAdmin, (_req, res) => {
+  const info = store.listBackups(BACKUPS_DIR);
+  return res.json({
+    ok: true,
+    intervalHours: BACKUP_INTERVAL_HOURS,
+    keepCount: BACKUP_KEEP_COUNT,
+    dbSizeBytes: info.dbSizeBytes,
+    backups: info.backups,
+  });
+});
+
+app.post('/v1/admin/backups/run', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const created = store.createScheduledBackup(BACKUPS_DIR, { label: 'manual', keep: BACKUP_KEEP_COUNT });
+    audit(req, 'DB_BACKUP_CREATED', created.filename, `Snapshot manual (${Math.round(created.sizeBytes / 1024)} KB)`);
+    const info = store.listBackups(BACKUPS_DIR);
+    return res.json({
+      ok: true,
+      created,
+      intervalHours: BACKUP_INTERVAL_HOURS,
+      keepCount: BACKUP_KEEP_COUNT,
+      dbSizeBytes: info.dbSizeBytes,
+      backups: info.backups,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || 'Falha ao criar snapshot.' });
+  }
+});
+
+app.get('/v1/admin/backups/:filename/download', requireAuth, requireAdmin, (req, res) => {
+  const filename = String(req.params.filename || '').trim();
+  if (!SAFE_BACKUP_RE.test(filename)) {
+    return res.status(400).json({ ok: false, error: 'Nome de backup inválido.' });
+  }
+  const fullPath = path.join(BACKUPS_DIR, filename);
+  if (!fs.existsSync(fullPath)) {
+    return res.status(404).json({ ok: false, error: 'Snapshot não encontrado.' });
+  }
+  audit(req, 'DB_BACKUP_DOWNLOADED', filename, 'Download de snapshot compactado (.db.gz)');
+  res.setHeader('Content-Type', 'application/gzip');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  const stream = fs.createReadStream(fullPath);
+  stream.on('error', () => { if (!res.headersSent) res.status(500).end(); });
+  return stream.pipe(res);
+});
+
 app.get('/v1/admin/backup/db', requireAuth, requireAdmin, (req, res) => {
   const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
   const tmpFile = path.join(DATA_DIR, `tmp-backup-${Date.now()}.db`);
@@ -4481,6 +4574,21 @@ app.post('/v1/admin/workspaces/:id/reset-password', requireAuth, requireAdmin, (
   }
   store.updateUserPassword(target.ownerUserId, newPassword);
   return res.json({ ok: true, email: target.ownerEmail });
+});
+
+app.post('/v1/admin/workspaces/:id/reopen-key-login', requireAuth, requireAdmin, (req, res) => {
+  const list = store.listWorkspacesForAdmin();
+  const target = list.find((w) => w.id === req.params.id);
+  if (!target || !target.ownerUserId) {
+    return res.status(404).json({ ok: false, error: 'Usuário da conta não encontrado.' });
+  }
+  try {
+    store.reopenUserLoginClaim(target.ownerUserId);
+    audit(req, 'KEY_LOGIN_REOPENED', target.name, `Reaberto 1º acesso por chave para ${target.ownerEmail}`);
+    return res.json({ ok: true, email: target.ownerEmail });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Falha ao liberar chave.' });
+  }
 });
 
 app.delete('/v1/admin/workspaces/:id', requireAuth, requireAdmin, (req, res) => {
@@ -4801,18 +4909,31 @@ const server = app.listen(port, async () => {
   bootResumeCampaigns();
 });
 
-function gracefulShutdown() {
+let isShuttingDown = false;
+function gracefulShutdown(signal = 'SIGTERM') {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`[shutdown] sinal ${signal} recebido — encerrando filas, WhatsApp e SQLite WAL...`);
+  clearTimeout(bootBackupTimer);
+  clearInterval(backupInterval);
   clearInterval(webhookInterval);
   clearInterval(financeInterval);
-  sec.shutdown();
+  try { sec.shutdown(); } catch {}
   for (const runner of activeRunners.values()) {
     runner.stop = true;
     if (runner.timer) clearTimeout(runner.timer);
   }
   activeRunners.clear();
-  waManager.shutdownAll();
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 2000).unref();
+  try { waManager.shutdownAll(); } catch {}
+  let finalized = false;
+  const finish = () => {
+    if (finalized) return;
+    finalized = true;
+    store.checkpointAndClose();
+    process.exit(0);
+  };
+  server.close(finish);
+  setTimeout(finish, 4500).unref();
 }
-process.on('SIGTERM', gracefulShutdown);
-process.on('SIGINT', gracefulShutdown);
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
