@@ -386,6 +386,7 @@
     if (REMOVED_BGS.has(merged.bgSrc)) merged.bgSrc = DEFAULT_THEME.bgSrc;
     if (!LOGO_PRESETS.some((p) => p.id === merged.logoPreset)) merged.logoPreset = DEFAULT_THEME.logoPreset;
     merged.customLogo = '';
+    merged.title = 'DISPATCH';
     if (!SYMBOL_PACKS[merged.symbolPack]) merged.symbolPack = DEFAULT_THEME.symbolPack;
     if (!['tatico', 'cyber', 'imperial', 'brutal'].includes(merged.fontPack)) merged.fontPack = DEFAULT_THEME.fontPack;
     const cw = Number(merged.consoleWidth || 0);
@@ -679,7 +680,6 @@
     $('rngBlur').value = themeCfg.panelBlur;
     $('valBlur').textContent = themeCfg.panelBlur + 'px';
     $('customAccent').value = accentHex;
-    $('cfgTitle').value = themeCfg.title;
     $('cfgTag').value = themeCfg.tag;
     $('cfgMotto').value = themeCfg.motto;
 
@@ -1123,7 +1123,6 @@
   $('rngAlpha').addEventListener('input', (e) => applyTheme({ ...themeCfg, panelAlpha: Number(e.target.value) }));
   $('rngBlur').addEventListener('input', (e) => applyTheme({ ...themeCfg, panelBlur: Number(e.target.value) }));
   $('customAccent').addEventListener('input', (e) => applyTheme({ ...themeCfg, customAccent: e.target.value }));
-  $('cfgTitle').addEventListener('input', (e) => applyTheme({ ...themeCfg, title: e.target.value }));
   $('cfgTag').addEventListener('input', (e) => applyTheme({ ...themeCfg, tag: e.target.value }));
   $('cfgMotto').addEventListener('input', (e) => applyTheme({ ...themeCfg, motto: e.target.value }));
 

@@ -1878,7 +1878,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.3.10',
+    version: '3.3.11',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
