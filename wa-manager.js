@@ -2,7 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createWhatsAppChannel } from './whatsapp.js';
-import { ADMIN_CHANNEL_ID } from './db.js';
+import { ADMIN_CHANNEL_ID, ADMIN_WORKSPACE_ID } from './db.js';
 
 const WARMUP_SCHEDULE = [20, 35, 60, 90, 130, 180, 250];
 
