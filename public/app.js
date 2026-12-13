@@ -807,6 +807,8 @@
     document.querySelectorAll('.view').forEach((v) => {
       v.classList.toggle('active', v.id === 'view-' + name);
     });
+    const bodyEl = document.querySelector('.console-body');
+    if (bodyEl) bodyEl.scrollTop = 0;
   }
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
