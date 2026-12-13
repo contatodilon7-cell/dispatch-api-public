@@ -1770,6 +1770,18 @@ function requireAuth(req, res, next) {
   }
   capturePublicBaseUrl(req);
   req.ctx = ctx;
+  if (ctx.accessLocked && ctx.user?.role !== 'admin') {
+    const p = String(req.path || req.originalUrl || '');
+    const allowedWhenLocked = /^\/v1\/(auth|billing|health|status|theme|workspace\/theme)(\/|$)/.test(p);
+    if (!allowedWhenLocked) {
+      return res.status(402).json({
+        ok: false,
+        paymentRequired: true,
+        lockReason: ctx.lockReason || 'pending_payment',
+        error: ctx.lockMessage || 'Ative um plano via Pix para liberar o painel.',
+      });
+    }
+  }
   return next();
 }
 
@@ -1791,11 +1803,17 @@ function requireAdmin(req, res, next) {
 }
 
 function publicWorkspaceSummary(ws) {
+  const planCheck = store.checkWorkspacePlanStatus(ws);
   return {
     id: ws.id,
     name: ws.name,
     slug: ws.slug,
     status: ws.status,
+    accessLocked: Boolean(planCheck.locked),
+    lockReason: planCheck.locked ? (planCheck.pendingPayment ? 'pending_payment' : planCheck.expired ? 'plan_expired' : 'paused') : '',
+    lockMessage: planCheck.reason || '',
+    ownerPhone: ws.ownerPhone || '',
+    signupPlanHint: ws.signupPlanHint || '',
     aiMode: ws.aiMode,
     aiMonthlyQuota: ws.aiMonthlyQuota,
     monthlySendLimit: ws.monthlySendLimit || 0,
@@ -2082,7 +2100,7 @@ app.post('/v1/auth/login', (req, res) => {
   }
   const ws = store.getWorkspaceById(user.workspace_id);
   const planCheck = store.checkWorkspacePlanStatus(ws);
-  if (!ws || !planCheck.active) {
+  if (!ws || !planCheck.canLogin) {
     sec.recordEvent(req, {
       category: 'auth_fail',
       severity: 'low',
@@ -2297,26 +2315,111 @@ app.post('/v1/auth/logout', (req, res) => {
   return res.json({ ok: true });
 });
 
+app.post('/v1/auth/register', (req, res) => {
+  const ip = extractClientIp(req);
+  const secCfg = sec.getConfig();
+  const billCfg = getBillingConfig();
+  if (billCfg.publicSignupEnabled === false) {
+    return res.status(403).json({ ok: false, error: 'Cadastro público desativado no momento. Fale com o suporte.' });
+  }
+  if (secCfg.lockdownMode) {
+    return res.status(403).json({ ok: false, error: 'Painel em manutenção de segurança. Tente novamente em breve.' });
+  }
+
+  const botField = String(req.body?.company_code || req.body?.website_url || '').trim();
+  if (botField) {
+    if (secCfg.honeypotAutoBan && !sec.isProtectedIp(ip)) {
+      store.upsertIpBan({
+        ip,
+        reason: 'Bot capturado no campo isca do cadastro (company_code)',
+        ruleId: 'HONEYPOT_SIGNUP_FIELD',
+        source: 'auto',
+        score: 100,
+        durationHours: secCfg.honeypotBanHours,
+      });
+    }
+    return res.status(400).json({ ok: false, error: 'Não foi possível concluir o cadastro.' });
+  }
+
+  const rl = sec.checkRateLimit('register_post', ip, 4, 3600_000);
+  if (!rl.allowed) {
+    return res.status(429).json({ ok: false, error: 'Muitos cadastros deste IP. Aguarde alguns minutos.' });
+  }
+
+  try {
+    const created = store.registerPublicAccount({
+      name: req.body?.name,
+      email: req.body?.email,
+      password: req.body?.password,
+      phone: req.body?.phone,
+      planHint: req.body?.planHint,
+    });
+    capturePublicBaseUrl(req);
+    const meta = buildSessionMeta(req, 'register');
+    const sess = store.createSession(created.user, meta);
+    setSessionCookie(req, res, sess.token);
+
+    store.recordAudit({
+      workspaceId: created.workspace.id,
+      userEmail: created.user.email,
+      action: 'PUBLIC_SIGNUP',
+      target: created.workspace.name,
+      details: `Aguardando Pix · WA ${created.workspace.ownerPhone || '—'}${created.workspace.signupPlanHint ? ` · plano ${created.workspace.signupPlanHint}` : ''}`,
+      ip,
+    });
+
+    opsAlerts.sendAlert({
+      title: 'Novo Cadastro (Aguardando Pix)',
+      body: `Conta: ${created.workspace.name}\nE-mail: ${created.user.email}\nWhatsApp: ${created.workspace.ownerPhone || '—'}${created.workspace.signupPlanHint ? `\nPlano escolhido: ${created.workspace.signupPlanHint}` : ''}`,
+      throttleKey: `signup:${created.workspace.id}`,
+      force: true,
+    }).catch(() => {});
+
+    return res.status(201).json({
+      ok: true,
+      accessLocked: true,
+      lockReason: 'pending_payment',
+      workspace: publicWorkspaceSummary(created.workspace),
+      user: {
+        id: created.user.id,
+        email: created.user.email,
+        name: created.user.name,
+        role: created.user.role,
+      },
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Falha ao criar conta.' });
+  }
+});
+
 app.get('/v1/auth/me', (req, res) => {
   const secCfg = sec.getConfig();
+  const billCfg = getBillingConfig();
   const ctx = resolveRequestAuth(req);
   if (!ctx) {
     return res.json({
       ok: true,
       authenticated: false,
       allowWebKeyLogin: Boolean(secCfg.allowWebKeyLogin),
+      publicSignupEnabled: billCfg.publicSignupEnabled !== false,
     });
   }
+  const wsSummary = publicWorkspaceSummary(ctx.workspace);
+  const locked = Boolean(ctx.accessLocked && ctx.user?.role !== 'admin');
   return res.json({
     ok: true,
     authenticated: true,
     authType: ctx.authType,
     allowWebKeyLogin: Boolean(secCfg.allowWebKeyLogin),
+    publicSignupEnabled: billCfg.publicSignupEnabled !== false,
+    accessLocked: locked,
+    lockReason: locked ? (ctx.lockReason || wsSummary.lockReason || 'pending_payment') : '',
+    lockMessage: locked ? (ctx.lockMessage || wsSummary.lockMessage || '') : '',
     impersonating: ctx.impersonating || null,
     user: ctx.user,
     workspace: {
-      ...publicWorkspaceSummary(ctx.workspace),
-      apiKey: ctx.workspace.apiKey,
+      ...wsSummary,
+      apiKey: locked ? '' : ctx.workspace.apiKey,
     },
     aiQuota: store.getAiQuotaState(ctx.workspace.id),
     sendQuota: store.getSendQuotaState(ctx.workspace.id),
@@ -4866,6 +4969,9 @@ function getPublicBillingConfig(req) {
   const mpTok = String(c.mpAccessToken || process.env.MP_ACCESS_TOKEN || '').trim();
   return {
     enabled: Boolean(c.enabled),
+    publicSignupEnabled: c.publicSignupEnabled !== false,
+    signupRecoveryEnabled: c.signupRecoveryEnabled !== false,
+    signupRecoveryDelayMin: Math.max(3, Math.min(240, Number(c.signupRecoveryDelayMin ?? 15) || 15)),
     webhookSecret: c.webhookSecret,
     hasMpAccessToken: Boolean(mpTok),
     mpAccessTokenMasked: mpTok ? `${mpTok.slice(0, 10)}••••${mpTok.slice(-4)}` : '',
@@ -5017,6 +5123,16 @@ app.post('/v1/billing/pix/create', requireAuth, async (req, res) => {
       const list = store.listWorkspacesForAdmin();
       payerEmail = list.find((x) => x.id === ws.id)?.ownerEmail || payerEmail;
       payerName = ws.name;
+    }
+
+    if (item.kind === 'credits' && req.ctx.user?.role !== 'admin') {
+      const planCheck = store.checkWorkspacePlanStatus(targetWs);
+      if (!planCheck.active) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Ative primeiro um plano (Teste, Semanal, Mensal ou Pro) para liberar pacotes de créditos.',
+        });
+      }
     }
 
     const base = resolvePublicBaseUrl(req) || '';
@@ -5172,6 +5288,11 @@ app.post('/v1/admin/billing/config', requireAuth, requireAdmin, (req, res) => {
   const next = {
     ...cur,
     enabled: b.enabled !== undefined ? Boolean(b.enabled) : cur.enabled,
+    publicSignupEnabled: b.publicSignupEnabled !== undefined ? Boolean(b.publicSignupEnabled) : (cur.publicSignupEnabled !== false),
+    signupRecoveryEnabled: b.signupRecoveryEnabled !== undefined ? Boolean(b.signupRecoveryEnabled) : (cur.signupRecoveryEnabled !== false),
+    signupRecoveryDelayMin: b.signupRecoveryDelayMin !== undefined
+      ? Math.max(3, Math.min(240, Math.round(Number(b.signupRecoveryDelayMin) || 15)))
+      : (Number(cur.signupRecoveryDelayMin ?? 15) || 15),
     webhookSecret: b.rotateSecret
       ? 'bilsec_' + crypto.randomBytes(18).toString('hex')
       : (b.webhookSecret !== undefined && b.webhookSecret !== '__KEEP__' ? String(b.webhookSecret).trim().slice(0, 120) || cur.webhookSecret : cur.webhookSecret),
@@ -5765,6 +5886,37 @@ const server = app.listen(port, async () => {
   bootResumeCampaigns();
 });
 
+// Automated pending-signup WhatsApp recovery (15 min after signup without Pix) + 7-day cleanup
+let lastPendingCleanupAt = 0;
+const signupRecoveryInterval = setInterval(async () => {
+  try {
+    const now = Date.now();
+    if (now - lastPendingCleanupAt > 3600_000) {
+      lastPendingCleanupAt = now;
+      store.cleanupAbandonedPendingWorkspaces(7);
+    }
+    const cfg = getBillingConfig();
+    if (cfg.signupRecoveryEnabled === false) return;
+    const pending = store.listPendingSignupRecovery(cfg.signupRecoveryDelayMin || 15);
+    if (!pending.length) return;
+    const adminChs = waManager.listWorkspaceChannelsStatus(ADMIN_WORKSPACE_ID);
+    const readyAdmin = adminChs.some((c) => c.ready);
+    if (!readyAdmin) return;
+    const baseUrl = store.platformGet('public_base_url')?.value || 'https://dispatchbrazil.sbs';
+    for (const ws of pending) {
+      const firstName = String(ws.ownerName || ws.name || '').trim().split(/\s+/)[0] || 'tudo bem';
+      const text = `Oi ${firstName}, seu acesso no DispatchBrazil já está criado.\n\nAssim que escolher seu plano via Pix (a partir de R$ 37), o painel e o chip liberam automaticamente em segundos:\n${baseUrl}`;
+      try {
+        const sent = await waManager.sendText(ADMIN_WORKSPACE_ID, ws.ownerPhone, text, '');
+        if (sent && sent.ok !== false) {
+          store.markWorkspaceRecoveryNotified(ws.id);
+        }
+      } catch {}
+    }
+  } catch {}
+}, 3 * 60_000);
+signupRecoveryInterval.unref();
+
 let isShuttingDown = false;
 function gracefulShutdown(signal = 'SIGTERM') {
   if (isShuttingDown) return;
@@ -5774,6 +5926,7 @@ function gracefulShutdown(signal = 'SIGTERM') {
   clearInterval(backupInterval);
   clearInterval(webhookInterval);
   clearInterval(financeInterval);
+  clearInterval(signupRecoveryInterval);
   try { sec.shutdown(); } catch {}
   for (const runner of activeRunners.values()) {
     runner.stop = true;

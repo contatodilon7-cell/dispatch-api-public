@@ -101,6 +101,11 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
     const all = store.listAllChannels();
     let idx = 0;
     for (const ch of all) {
+      if (ch.id !== ADMIN_CHANNEL_ID) {
+        const ws = store.getWorkspaceById(ch.workspaceId);
+        const planCheck = store.checkWorkspacePlanStatus(ws);
+        if (!planCheck.active) continue;
+      }
       if (ch.id === ADMIN_CHANNEL_ID || hasSavedCreds(ch)) {
         const inst = getOrCreateInstance(ch);
         if (idx > 0) await new Promise((r) => setTimeout(r, 400));
@@ -111,6 +116,11 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
   }
 
   async function ensureChannelStarted(workspaceId, channelId) {
+    if (workspaceId !== ADMIN_WORKSPACE_ID) {
+      const ws = store.getWorkspaceById(workspaceId);
+      const planCheck = store.checkWorkspacePlanStatus(ws);
+      if (!planCheck.active) return null;
+    }
     const ch = channelId
       ? store.getChannelById(workspaceId, channelId)
       : store.getDefaultChannel(workspaceId);

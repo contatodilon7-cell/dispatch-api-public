@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=17" />
-  <link rel="stylesheet" href="/hybrid.css?v=24" />
+  <link rel="stylesheet" href="/hybrid.css?v=25" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -36,24 +36,17 @@
     </div>
 
     <div id="topbarGrowthDock" class="topbar-growth-dock" style="display:none" aria-label="Nível, pacotes e créditos">
-      <button id="btnTopLevel" class="top-tier-pill lvl-3" type="button" data-jump-tab="plano" title="Ver níveis e planos disponíveis">
-        <span class="top-tier-ico" aria-hidden="true">★</span>
-        <span class="top-tier-meta">
-          <strong id="topLevelLabel">NÍVEL · PLANO</strong>
-          <small id="topLevelSub">Subir nível</small>
-        </span>
-        <span class="top-tier-chip">Níveis</span>
+      <button id="btnTopLevel" class="top-tier-pill" type="button" data-jump-tab="plano" title="Ver níveis e planos">
+        <span class="top-tier-dot" aria-hidden="true"></span>
+        <span id="topLevelLabel" class="top-tier-label">Nível · Plano</span>
       </button>
 
       <div class="top-credits-split">
         <button id="btnTopPackages" class="top-pkg-btn" type="button" data-jump-tab="pacotes" title="Ver pacotes de disparos">
-          <span class="top-pkg-ico" aria-hidden="true">⚡</span>
-          <span class="top-pkg-meta">
-            <strong id="topCreditsVal">0</strong>
-            <small>Pacotes</small>
-          </span>
+          <strong id="topCreditsVal">0</strong>
+          <span class="top-pkg-unit">envios</span>
         </button>
-        <button id="btnTopAddCredits" class="top-add-credits-btn" type="button" data-jump-tab="pacotes" title="Adicionar créditos de disparo via Pix">
+        <button id="btnTopAddCredits" class="top-add-credits-btn" type="button" data-jump-tab="pacotes" title="Adicionar créditos via Pix">
           <span>+ Créditos</span>
         </button>
       </div>
@@ -170,6 +163,24 @@
           </button>
         </div>
 
+        <div id="registerFields" class="auth-art-fields is-register-mode" style="display:none">
+          <div class="auth-art-field">
+            <input id="regName" type="text" placeholder="Seu nome ou empresa" aria-label="Nome ou empresa" autocomplete="organization" />
+          </div>
+          <div class="auth-art-field">
+            <input id="regPhone" class="mono" type="tel" placeholder="WhatsApp com DDD (ex: 11999999999)" aria-label="WhatsApp" autocomplete="tel" />
+          </div>
+          <div class="auth-art-field">
+            <input id="regEmail" type="email" placeholder="Seu melhor e-mail" aria-label="E-mail" autocomplete="email" />
+          </div>
+          <div class="auth-art-field">
+            <input id="regPassword" type="password" placeholder="Crie uma senha (mín. 6)" aria-label="Senha" autocomplete="new-password" />
+          </div>
+          <button id="btnRegisterSubmit" class="auth-art-submit" type="button">
+            <span>CRIAR CONTA</span>
+          </button>
+        </div>
+
         <div id="login2faWrap" class="auth-art-2fa" style="display:none">
           <div class="auth-art-field">
             <span class="auth-art-icon" aria-hidden="true">
@@ -184,6 +195,7 @@
       </form>
 
       <div id="loginModeTabs" class="auth-art-mode-bar">
+        <button id="btnToggleRegisterMode" class="auth-art-mode-btn is-signup" type="button">Criar conta</button>
         <button id="btnToggleLoginMode" class="auth-art-mode-btn" type="button">Entrar com API Key</button>
         <button id="btnOpenForgotPw" class="auth-art-mode-btn" type="button">Esqueci a senha</button>
       </div>
@@ -478,6 +490,13 @@
       <div id="impersonateBar" class="impersonate-bar" style="display:none" role="status">
         <span id="impersonateText">Modo suporte · visualizando cliente</span>
         <button id="btnExitImpersonate" class="btn btn-secondary btn-sm" type="button">Voltar p/ Admin</button>
+      </div>
+
+      <div id="paywallBar" class="paywall-bar" style="display:none" role="status">
+        <div class="paywall-bar-copy">
+          <strong id="paywallBarTitle">Ative sua conta para começar</strong>
+          <span id="paywallBarDesc">Escolha um plano abaixo via Pix. A liberação do painel e do WhatsApp acontece em segundos.</span>
+        </div>
       </div>
 
       <div id="banner" class="alert-strip warn" role="status">
@@ -2383,26 +2402,23 @@
 
             <div class="panel-box" style="margin-bottom:12px">
               <div class="panel-box-head">
-                <strong>Níveis de Escala &amp; Assinatura</strong>
-                <span id="cliMpPill" class="ai-pill ok">⚡ Pix Instantâneo · ~5s</span>
+                <strong>Planos &amp; Níveis</strong>
+                <span id="cliMpPill" class="field-meta">Pix instantâneo · liberação automática</span>
               </div>
-              <div class="conv-hero">
-                <h3 class="conv-hero-title">Suba de nível para multiplicar chips e derrubar seu custo por lead.</h3>
-                <p class="conv-hero-sub">Pagou o Pix, libera em segundos. Se já tiver dias ativos, os novos dias somam ao seu vencimento sem perder nada.</p>
+              <div class="conv-lead">
+                <h3>Suba de nível para operar com mais chips e menor custo por lead.</h3>
+                <p>Pagou o Pix, libera na hora. Se ainda tiver dias ativos, os novos dias somam ao seu vencimento.</p>
               </div>
-              <div id="planLevelsBar" class="level-track" aria-label="Progressão de níveis"></div>
+              <div id="planLevelsBar" class="level-track" aria-label="Níveis disponíveis"></div>
               <div id="clientPlansGrid" class="plan-cards-grid">
                 <div class="stage-feed-empty">Carregando planos...</div>
               </div>
-              <div class="conv-trust-strip" aria-label="Garantias do serviço">
-                <span>⚡ Liberação automática em ~5s</span>
-                <span>🛡 Sem WhatsApp não gasta saldo</span>
-                <span>∞ Créditos extras nunca expiram</span>
-                <span>🔓 Sem fidelidade nem multa</span>
+              <div class="conv-footnote">
+                Liberação automática via Pix · Números sem WhatsApp não gastam saldo · Créditos extras não expiram · Sem fidelidade
               </div>
               <div class="btn-row" style="margin-top:10px;justify-content:space-between;align-items:center">
-                <span class="helper" style="margin:0">Precisa só de disparos avulsos com bônus sem trocar de plano?</span>
-                <button class="btn btn-secondary btn-sm" type="button" data-jump-tab="pacotes">Ir para Pacotes com Bônus →</button>
+                <span class="helper" style="margin:0">Precisa só de disparos avulsos sem trocar de plano?</span>
+                <button class="link-btn is-accent" type="button" data-jump-tab="pacotes">Ver Pacotes →</button>
               </div>
             </div>
 
@@ -2531,25 +2547,22 @@
 
           <div class="panel-box" style="margin-bottom:12px">
             <div class="panel-box-head">
-              <strong>Pacotes de Créditos de Disparo (Com Bônus)</strong>
-              <span id="pkgMpPill" class="ai-pill ok">⚡ Pix Instantâneo · ~5s</span>
+              <strong>Pacotes de Créditos</strong>
+              <span id="pkgMpPill" class="field-meta">Pix instantâneo · nunca expiram</span>
             </div>
-            <div class="conv-hero is-gold">
-              <h3 class="conv-hero-title">Não deixe sua campanha parar no meio da conversão.</h3>
-              <p class="conv-hero-sub">A partir de <strong>4,3 centavos por contato</strong>, 1 única venda recuperada já paga o pacote inteiro — e seus créditos extras <strong>nunca expiram</strong>.</p>
+            <div class="conv-lead">
+              <h3>Não pare sua campanha no meio da conversão.</h3>
+              <p>A partir de <strong>4,3 centavos por lead</strong>, uma única venda já paga o pacote inteiro — créditos avulsos não vencem.</p>
             </div>
             <div id="clientCreditsGrid" class="credit-cards-grid">
               <div class="stage-feed-empty">Carregando pacotes...</div>
             </div>
-            <div class="conv-trust-strip" aria-label="Garantias da recarga">
-              <span>⚡ Liberação automática em ~5s</span>
-              <span>🛡 Sem WhatsApp não gasta saldo</span>
-              <span>∞ Créditos extras nunca expiram</span>
-              <span>🔓 Sem fidelidade nem multa</span>
+            <div class="conv-footnote">
+              Liberação automática via Pix · Números sem WhatsApp não gastam saldo · Créditos extras não expiram · Sem fidelidade
             </div>
             <div class="btn-row" style="margin-top:10px;justify-content:space-between;align-items:center">
-              <span class="helper" style="margin:0">Quer liberar mais chips simultâneos e subir seu nível operacional?</span>
-              <button class="btn btn-secondary btn-sm" type="button" data-jump-tab="plano">Ver Níveis &amp; Planos →</button>
+              <span class="helper" style="margin:0">Quer liberar mais chips simultâneos e subir de nível?</span>
+              <button class="link-btn is-accent" type="button" data-jump-tab="plano">Ver Níveis &amp; Planos →</button>
             </div>
           </div>
 
@@ -2692,7 +2705,15 @@
 
           <div class="section-head" style="margin-top:6px">
             <h2>Contas cadastradas</h2>
-            <button id="btnReloadWorkspaces" class="link-btn" type="button">Atualizar</button>
+            <div class="occ-label-actions">
+              <div class="seg-group" role="group" aria-label="Filtrar contas">
+                <button class="seg-btn" type="button" data-ws-filter="all" aria-pressed="true">Todas</button>
+                <button class="seg-btn" type="button" data-ws-filter="active" aria-pressed="false">Ativas</button>
+                <button class="seg-btn" type="button" data-ws-filter="pending" aria-pressed="false">Aguardando Pix</button>
+                <button class="seg-btn" type="button" data-ws-filter="expired" aria-pressed="false">Vencidas</button>
+              </div>
+              <button id="btnReloadWorkspaces" class="link-btn" type="button">Atualizar</button>
+            </div>
           </div>
           <div id="adminWorkspacesList" class="item-list">
             <div class="stage-feed-empty">Carregando contas...</div>
@@ -2827,6 +2848,18 @@
                 <input id="billSupportWa" class="mono" type="text" placeholder="5511999999999 (opcional)" autocomplete="off" />
               </div>
             </div>
+            <div class="grid-2" style="margin-bottom:8px">
+              <label class="toggle-wrap" for="billPublicSignup">
+                <input id="billPublicSignup" type="checkbox" checked />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Cadastro público ativo (trava até pagar Pix)</span>
+              </label>
+              <label class="toggle-wrap" for="billSignupRecovery">
+                <input id="billSignupRecovery" type="checkbox" checked />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Chamar no WhatsApp após 15 min sem pagar</span>
+              </label>
+            </div>
             <div class="code-line" style="margin-bottom:8px">
               <span id="billingMpUrl" class="mono" style="font-size:0.72rem">POST /v1/billing/webhook/mercadopago</span>
               <button class="link-btn" type="button" data-copy-target="billingMpUrl">Copiar Webhook MP</button>
@@ -2909,7 +2942,19 @@
                   <span id="billingPixSecret" class="mono" style="font-size:0.72rem">X-Billing-Secret: ...</span>
                   <button class="link-btn" type="button" data-copy-target="billingPixSecret">Copiar Secret</button>
                 </div>
-                <div class="code-line" style="margin-bottom:8px">
+                <div class="grid-2" style="margin-bottom:8px">
+              <label class="toggle-wrap" for="billPublicSignup">
+                <input id="billPublicSignup" type="checkbox" checked />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Cadastro público ativo (trava até pagar Pix)</span>
+              </label>
+              <label class="toggle-wrap" for="billSignupRecovery">
+                <input id="billSignupRecovery" type="checkbox" checked />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Chamar no WhatsApp após 15 min sem pagar</span>
+              </label>
+            </div>
+            <div class="code-line" style="margin-bottom:8px">
                   <span id="billingStripeUrl" class="mono" style="font-size:0.72rem">POST /v1/billing/webhook/stripe</span>
                   <button class="link-btn" type="button" data-copy-target="billingStripeUrl">Copiar Stripe</button>
                 </div>
@@ -3607,8 +3652,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=31" defer></script>
-  <script src="/workspace.js?v=14" defer></script>
+  <script src="/app.js?v=32" defer></script>
+  <script src="/workspace.js?v=15" defer></script>
   <script src="/voice-studio.js?v=3" defer></script>
 </body>
 </html>

@@ -605,6 +605,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     addColIfMissing('workspaces', 'webhook_stop_on_reply', 'webhook_stop_on_reply INTEGER NOT NULL DEFAULT 1');
     addColIfMissing('workspaces', 'auto_optout_enabled', 'auto_optout_enabled INTEGER NOT NULL DEFAULT 1');
     addColIfMissing('workspaces', 'auto_optout_keywords', "auto_optout_keywords TEXT NOT NULL DEFAULT 'sair,parar,pare,stop,cancelar,remover,descadastrar,nao quero,não quero'");
+    addColIfMissing('workspaces', 'owner_phone', "owner_phone TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('workspaces', 'recovery_notified_at', "recovery_notified_at TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('workspaces', 'signup_plan_hint', "signup_plan_hint TEXT NOT NULL DEFAULT ''");
 
     addColIfMissing('users', 'totp_secret', "totp_secret TEXT NOT NULL DEFAULT ''");
     addColIfMissing('users', 'totp_enabled', 'totp_enabled INTEGER NOT NULL DEFAULT 0');
@@ -871,21 +874,46 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   }
 
   function checkWorkspacePlanStatus(ws) {
-    if (!ws) return { active: false, reason: 'Conta não encontrada.' };
-    if (ws.id === ADMIN_WORKSPACE_ID) return { active: true, expired: false };
-    if (ws.status !== 'active') return { active: false, expired: false, reason: 'Esta conta está pausada.' };
+    if (!ws) {
+      return { active: false, canLogin: false, locked: true, pendingPayment: false, expired: false, reason: 'Conta não encontrada.' };
+    }
+    if (ws.id === ADMIN_WORKSPACE_ID) {
+      return { active: true, canLogin: true, locked: false, pendingPayment: false, expired: false, reason: '' };
+    }
+    if (ws.status === 'pending_payment') {
+      return {
+        active: false,
+        canLogin: true,
+        locked: true,
+        pendingPayment: true,
+        expired: false,
+        reason: 'Conta criada. Ative um plano via Pix para liberar o painel e o WhatsApp.',
+      };
+    }
+    if (ws.status !== 'active') {
+      return {
+        active: false,
+        canLogin: false,
+        locked: true,
+        pendingPayment: false,
+        expired: false,
+        reason: 'Esta conta está pausada. Fale com o administrador.',
+      };
+    }
     if (ws.planExpiresAt && /^\d{4}-\d{2}-\d{2}$/.test(ws.planExpiresAt)) {
       const today = todayKeyBr();
       if (ws.planExpiresAt < today) {
-        if (ws.autoPauseExpired) {
-          db.prepare("UPDATE workspaces SET status = 'paused' WHERE id = ?").run(ws.id);
-          db.prepare('DELETE FROM sessions WHERE workspace_id = ?').run(ws.id);
-          return { active: false, expired: true, reason: `Plano vencido em ${ws.planExpiresAt}. Fale com o administrador.` };
-        }
-        return { active: true, expired: true };
+        return {
+          active: false,
+          canLogin: true,
+          locked: true,
+          pendingPayment: false,
+          expired: true,
+          reason: `Plano vencido em ${ws.planExpiresAt}. Renove via Pix para voltar a disparar.`,
+        };
       }
     }
-    return { active: true, expired: false };
+    return { active: true, canLogin: true, locked: false, pendingPayment: false, expired: false, reason: '' };
   }
 
   // ---- Auth & Sessions ----
@@ -947,7 +975,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     }
     const baseWs = extractWorkspaceRow(row);
     const planCheck = checkWorkspacePlanStatus(baseWs);
-    if (!row.user_active || !planCheck.active) return null;
+    if (!row.user_active || !planCheck.canLogin) return null;
 
     // Resolve optional Admin impersonation (view/configure client workspace safely)
     let activeWs = baseWs;
@@ -976,6 +1004,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       } catch {}
     }
 
+    const activePlanCheck = checkWorkspacePlanStatus(activeWs);
     return {
       authType: 'session',
       sessionHash: tokenHash,
@@ -989,6 +1018,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         deviceLabel: row.device_label || '',
       },
       impersonating,
+      accessLocked: Boolean(row.role !== 'admin' && !impersonating && activePlanCheck.locked),
+      lockReason: activePlanCheck.locked ? (activePlanCheck.pendingPayment ? 'pending_payment' : activePlanCheck.expired ? 'plan_expired' : 'paused') : '',
+      lockMessage: activePlanCheck.reason || '',
       user: {
         id: row.user_id,
         email: row.email,
@@ -1139,6 +1171,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       webhookStopOnReply: r.webhook_stop_on_reply === undefined ? true : Boolean(r.webhook_stop_on_reply),
       autoOptoutEnabled: r.auto_optout_enabled === undefined ? true : Boolean(r.auto_optout_enabled),
       autoOptoutKeywords: r.auto_optout_keywords || 'sair,parar,pare,stop,cancelar,remover,descadastrar,nao quero,não quero',
+      ownerPhone: r.owner_phone || '',
+      recoveryNotifiedAt: r.recovery_notified_at || '',
+      signupPlanHint: r.signup_plan_hint || '',
       phonePrefix: r.phone_prefix || '55',
       createdAt: r.created_at,
     };
@@ -1286,6 +1321,25 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       db.prepare('UPDATE workspaces SET send_used_month = ?, send_used_count = 0 WHERE id = ?').run(period, workspaceId);
     }
     const credits = Math.max(0, Number(ws.creditBalance || 0));
+    const planCheck = checkWorkspacePlanStatus(ws);
+    if (!planCheck.active) {
+      return {
+        limit: 0,
+        used,
+        remaining: 0,
+        credits,
+        planRemaining: 0,
+        totalRemaining: 0,
+        unlimited: false,
+        exceeded: true,
+        locked: true,
+        lockReason: planCheck.pendingPayment ? 'pending_payment' : (planCheck.expired ? 'plan_expired' : 'paused'),
+        month: period,
+        period,
+        cycle,
+        planName: ws.planName || '',
+      };
+    }
     const unlimited = ws.id === ADMIN_WORKSPACE_ID || ws.monthlySendLimit <= 0;
     const planRemaining = unlimited ? 9999999 : Math.max(0, ws.monthlySendLimit - used);
     const totalRemaining = unlimited ? 9999999 : planRemaining + credits;
@@ -1462,6 +1516,120 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     };
   }
 
+  function registerPublicAccount({ name, email, password, phone = '', planHint = '' }) {
+    const cleanName = String(name || '').trim().slice(0, 80);
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanPass = String(password || '');
+    const cleanPhone = String(phone || '').replace(/\D/g, '').slice(0, 20);
+    const cleanHint = ['teste', 'semanal', 'mensal', 'pro'].includes(String(planHint || '').trim().toLowerCase())
+      ? String(planHint || '').trim().toLowerCase()
+      : '';
+    if (cleanName.length < 2) throw new Error('Informe seu nome ou nome da empresa.');
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) throw new Error('Informe um e-mail válido.');
+    if (cleanPass.length < 6) throw new Error('A senha precisa ter ao menos 6 caracteres.');
+    if (cleanPhone.length < 10) throw new Error('Informe um WhatsApp válido com DDD.');
+    if (getUserByEmail(cleanEmail)) throw new Error('Este e-mail já está cadastrado. Faça login ou use Esqueci a senha.');
+
+    const now = new Date().toISOString();
+    const wsId = 'ws_' + crypto.randomBytes(6).toString('hex');
+    const userId = 'usr_' + crypto.randomBytes(6).toString('hex');
+    const chId = 'ch_' + crypto.randomBytes(6).toString('hex');
+    const baseSlug = slugify(cleanName);
+    let slug = baseSlug;
+    let suffix = 1;
+    while (db.prepare('SELECT id FROM workspaces WHERE slug = ?').get(slug)) {
+      slug = `${baseSlug}-${++suffix}`;
+    }
+
+    const phoneWithDdi = cleanPhone.startsWith('55') || cleanPhone.length >= 12 ? cleanPhone : `55${cleanPhone}`;
+    const period = periodKeyForCycle('monthly');
+
+    db.prepare(`
+      INSERT INTO workspaces (
+        id, name, slug, status, api_key, webhook_token,
+        ai_mode, ai_monthly_quota, ai_used_month, ai_used_count,
+        monthly_send_limit, send_used_month, send_used_count, plan_expires_at, plan_name,
+        plan_cycle, credit_balance, max_channels, phone_prefix,
+        owner_phone, recovery_notified_at, signup_plan_hint, created_at
+      ) VALUES (?, ?, ?, 'pending_payment', ?, ?, 'included', 0, ?, 0, 0, ?, 0, '', 'Aguardando Pix', 'monthly', 0, 1, '55', ?, '', ?, ?)
+    `).run(
+      wsId,
+      cleanName,
+      slug,
+      randomToken('dsp_', 20),
+      randomToken('whk_', 18),
+      currentMonthKey(),
+      period,
+      phoneWithDdi,
+      cleanHint,
+      now
+    );
+
+    db.prepare(`
+      INSERT INTO users (id, workspace_id, email, name, role, password_hash, active, login_claimed, created_at)
+      VALUES (?, ?, ?, ?, 'client', ?, 1, 1, ?)
+    `).run(userId, wsId, cleanEmail, cleanName, hashPassword(cleanPass), now);
+
+    db.prepare(`
+      INSERT INTO channels (id, workspace_id, label, auth_rel_dir, is_default, created_at)
+      VALUES (?, ?, 'Principal', ?, 1, ?)
+    `).run(chId, wsId, `wa-channels/${chId}`, now);
+
+    return {
+      workspace: getWorkspaceById(wsId),
+      user: getUserById(userId),
+      channelId: chId,
+    };
+  }
+
+  function listPendingSignupRecovery(delayMin = 15) {
+    const mins = Math.max(3, Math.min(240, Number(delayMin) || 15));
+    const cutoffMax = new Date(Date.now() - mins * 60_000).toISOString();
+    const cutoffMin = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const rows = db.prepare(`
+      SELECT w.*, u.email AS owner_email, u.name AS owner_name
+      FROM workspaces w
+      LEFT JOIN users u ON u.workspace_id = w.id AND u.active = 1
+      WHERE w.id != ?
+        AND w.status = 'pending_payment'
+        AND w.owner_phone != ''
+        AND w.recovery_notified_at = ''
+        AND w.created_at <= ?
+        AND w.created_at >= ?
+      ORDER BY w.created_at ASC
+      LIMIT 15
+    `).all(ADMIN_WORKSPACE_ID, cutoffMax, cutoffMin);
+    return rows.map((r) => ({
+      ...extractWorkspaceRow(r),
+      ownerEmail: r.owner_email || '',
+      ownerName: r.owner_name || r.name,
+    }));
+  }
+
+  function markWorkspaceRecoveryNotified(workspaceId) {
+    db.prepare('UPDATE workspaces SET recovery_notified_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), workspaceId);
+  }
+
+  function cleanupAbandonedPendingWorkspaces(daysOld = 7) {
+    const cutoff = new Date(Date.now() - Math.max(1, Number(daysOld) || 7) * 86400_000).toISOString();
+    const rows = db.prepare(`
+      SELECT id FROM workspaces
+      WHERE id != ?
+        AND status = 'pending_payment'
+        AND created_at < ?
+        AND NOT EXISTS (
+          SELECT 1 FROM billing_orders bo WHERE bo.workspace_id = workspaces.id AND bo.status = 'approved'
+        )
+    `).all(ADMIN_WORKSPACE_ID, cutoff);
+    let removed = 0;
+    for (const r of rows) {
+      db.prepare('DELETE FROM workspaces WHERE id = ?').run(r.id);
+      removed += 1;
+    }
+    return removed;
+  }
+
   function listWorkspacesForAdmin() {
     const rows = db.prepare(`
       SELECT
@@ -1500,7 +1668,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const status =
       workspaceId === ADMIN_WORKSPACE_ID
         ? 'active'
-        : ['active', 'paused'].includes(patch.status)
+        : ['active', 'paused', 'pending_payment'].includes(patch.status)
           ? patch.status
           : ws.status;
     const aiMode = ['included', 'byok', 'disabled'].includes(patch.aiMode) ? patch.aiMode : ws.aiMode;
@@ -4520,6 +4688,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       const nextLimit = Number(monthlySendLimit) > 0 ? Math.round(Number(monthlySendLimit)) : Number(ws.monthlySendLimit || 0);
       const nextMaxCh = Number(maxChannels) > 0 ? Math.max(1, Math.min(20, Math.round(Number(maxChannels)))) : Number(ws.maxChannels || 1);
       const nextAiQuota = Number(aiMonthlyQuota) > 0 ? Math.round(Number(aiMonthlyQuota)) : Number(ws.aiMonthlyQuota || 0);
+      const resetUsage = ws.status === 'pending_payment' && days > 0;
       db.prepare(`
         UPDATE workspaces
         SET status = 'active',
@@ -4529,9 +4698,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
             plan_cycle = ?,
             monthly_send_limit = ?,
             max_channels = ?,
-            ai_monthly_quota = ?
+            ai_monthly_quota = ?,
+            send_used_count = CASE WHEN ? = 1 THEN 0 ELSE send_used_count END,
+            recovery_notified_at = CASE WHEN ? > 0 THEN '' ELSE recovery_notified_at END
         WHERE id = ?
-      `).run(nextExpires, nextCredits, nextPlanName, nextCycle, nextLimit, nextMaxCh, nextAiQuota, ws.id);
+      `).run(nextExpires, nextCredits, nextPlanName, nextCycle, nextLimit, nextMaxCh, nextAiQuota, resetUsage ? 1 : 0, days, ws.id);
 
       const id = 'bil_' + crypto.randomBytes(6).toString('hex');
       const now = new Date().toISOString();
@@ -4605,5 +4776,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         daysLeft: Math.max(0, Math.round((new Date(`${r.plan_expires_at}T12:00:00Z`) - new Date(`${today}T12:00:00Z`)) / 86400_000)),
       }));
     },
+    registerPublicAccount,
+    listPendingSignupRecovery,
+    markWorkspaceRecoveryNotified,
+    cleanupAbandonedPendingWorkspaces,
   };
 }

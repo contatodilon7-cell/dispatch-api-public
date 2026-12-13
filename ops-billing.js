@@ -16,6 +16,9 @@ export const DEFAULT_OPS_ALERTS_CONFIG = {
 
 export const DEFAULT_BILLING_CONFIG = {
   enabled: true,
+  publicSignupEnabled: true,
+  signupRecoveryEnabled: true,
+  signupRecoveryDelayMin: 15,
   webhookSecret: '',
   mpAccessToken: '',
   supportWhatsapp: '',

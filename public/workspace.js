@@ -3,13 +3,17 @@
   const $ = (id) => document.getElementById(id);
   const core = () => window.DispatchCore;
 
-  let authState = { authenticated: false, user: null, workspace: null, aiQuota: null, allowWebKeyLogin: true };
+  let authState = { authenticated: false, user: null, workspace: null, aiQuota: null, allowWebKeyLogin: true, publicSignupEnabled: true, accessLocked: false, lockReason: '', lockMessage: '' };
   let channelsCache = [];
   let maxChannelsCache = 1;
   let whConfigCache = null;
   let whPendingCsv = '';
   let activePlatformGuide = '';
   let loginWithKeyMode = false;
+  let registerMode = false;
+  let signupPlanHint = '';
+  let adminWorkspacesCache = [];
+  let adminWsFilter = 'all';
   let secCategoryFilter = 'all';
   let secOverviewCache = null;
   let secPollTimer = null;
@@ -47,21 +51,44 @@
   function setSt(el, msg, kind = '') { if (el) core()?.setStatus(el, msg, kind); }
 
   // ===== AUTH & LOGIN =====
-  function syncWebKeyLoginPolicy(allowed) {
+  function syncWebKeyLoginPolicy(allowed, publicSignup = true) {
     authState.allowWebKeyLogin = allowed !== false;
-    const tabs = $('loginModeTabs');
-    if (tabs) tabs.style.display = authState.allowWebKeyLogin ? '' : 'none';
+    authState.publicSignupEnabled = publicSignup !== false;
+    if ($('btnToggleLoginMode')) $('btnToggleLoginMode').style.display = authState.allowWebKeyLogin ? '' : 'none';
+    if ($('btnToggleRegisterMode')) $('btnToggleRegisterMode').style.display = authState.publicSignupEnabled ? '' : 'none';
     if (!authState.allowWebKeyLogin && loginWithKeyMode) {
       setLoginMode(false, false);
+    }
+    if (!authState.publicSignupEnabled && registerMode) {
+      setRegisterMode(false, false);
+    }
+  }
+
+  function setRegisterMode(on, focusInput = true) {
+    registerMode = Boolean(on);
+    if (registerMode) loginWithKeyMode = false;
+    if ($('loginEmailFields')) $('loginEmailFields').style.display = (!registerMode && !loginWithKeyMode) ? '' : 'none';
+    if ($('loginKeyFields')) $('loginKeyFields').style.display = (!registerMode && loginWithKeyMode) ? '' : 'none';
+    if ($('registerFields')) $('registerFields').style.display = registerMode ? '' : 'none';
+    if ($('login2faWrap')) $('login2faWrap').style.display = 'none';
+    if ($('btnToggleRegisterMode')) $('btnToggleRegisterMode').textContent = registerMode ? 'Já tenho conta (Entrar)' : 'Criar conta';
+    if ($('btnToggleLoginMode')) $('btnToggleLoginMode').textContent = loginWithKeyMode ? 'Usar Usuário e Senha' : 'Entrar com API Key';
+    setSt($('loginStatus'), '', '');
+    if (focusInput) {
+      if (registerMode) $('regName')?.focus();
+      else $('loginEmail')?.focus();
     }
   }
 
   function setLoginMode(useKey, focusInput = true) {
+    registerMode = false;
     loginWithKeyMode = Boolean(useKey);
+    if ($('registerFields')) $('registerFields').style.display = 'none';
     if ($('loginEmailFields')) $('loginEmailFields').style.display = loginWithKeyMode ? 'none' : '';
     if ($('loginKeyFields')) $('loginKeyFields').style.display = loginWithKeyMode ? '' : 'none';
     if ($('tabLoginEmail')) $('tabLoginEmail').setAttribute('aria-selected', String(!loginWithKeyMode));
     if ($('tabLoginKey')) $('tabLoginKey').setAttribute('aria-selected', String(loginWithKeyMode));
+    if ($('btnToggleRegisterMode')) $('btnToggleRegisterMode').textContent = 'Criar conta';
     if ($('btnToggleLoginMode')) $('btnToggleLoginMode').textContent = loginWithKeyMode ? 'Usar Usuário e Senha' : 'Entrar com API Key';
     if ($('loginModeHint')) $('loginModeHint').textContent = loginWithKeyMode ? 'Acesso via chave da conta' : 'Sessão protegida por conta';
     setSt($('loginStatus'), '', '');
@@ -71,10 +98,46 @@
     }
   }
 
-  function handleLoggedOut(allowWebKeyLogin = authState.allowWebKeyLogin) {
-    authState = { authenticated: false, user: null, workspace: null, aiQuota: null, allowWebKeyLogin: allowWebKeyLogin !== false };
+  function applyAccountLockUI(locked, lockReason = '', lockMessage = '') {
+    document.body.classList.toggle('account-locked', Boolean(locked));
+    const bar = $('paywallBar');
+    if (bar) {
+      bar.style.display = locked ? '' : 'none';
+      if (locked) {
+        if ($('paywallBarTitle')) {
+          $('paywallBarTitle').textContent = lockReason === 'plan_expired'
+            ? 'Plano vencido · Renove para continuar disparando'
+            : 'Conta criada · Ative um plano para liberar o painel';
+        }
+        if ($('paywallBarDesc')) {
+          $('paywallBarDesc').textContent = lockMessage || 'Escolha um plano abaixo via Pix. A liberação do painel e do WhatsApp acontece em segundos.';
+        }
+      }
+    }
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      const tab = btn.dataset.tab || '';
+      btn.classList.toggle('is-locked', Boolean(locked && tab !== 'plano'));
+    });
+    if (locked) {
+      core()?.switchTab?.('plano');
+    }
+  }
+
+  function handleLoggedOut(allowWebKeyLogin = authState.allowWebKeyLogin, publicSignupEnabled = authState.publicSignupEnabled) {
+    authState = {
+      authenticated: false,
+      user: null,
+      workspace: null,
+      aiQuota: null,
+      allowWebKeyLogin: allowWebKeyLogin !== false,
+      publicSignupEnabled: publicSignupEnabled !== false,
+      accessLocked: false,
+      lockReason: '',
+      lockMessage: '',
+    };
     if (secPollTimer) { clearInterval(secPollTimer); secPollTimer = null; }
     core()?.setAuthed(false);
+    applyAccountLockUI(false);
     document.body.classList.remove('auth-loading');
     document.body.classList.add('auth-locked');
     if ($('btnAccountMenu')) $('btnAccountMenu').style.display = 'none';
@@ -89,7 +152,7 @@
     $('claimLoginModal')?.classList.remove('open');
     $('planModal')?.classList.remove('open');
     if ($('welcomeStrip')) $('welcomeStrip').style.display = 'none';
-    syncWebKeyLoginPolicy(authState.allowWebKeyLogin);
+    syncWebKeyLoginPolicy(authState.allowWebKeyLogin, authState.publicSignupEnabled);
   }
 
   function ymdPlusDays(days) {
@@ -189,6 +252,8 @@
   }
 
   async function handleLoggedIn(meData) {
+    const isAdmin = meData.user?.role === 'admin';
+    const accessLocked = Boolean((meData.accessLocked || meData.workspace?.accessLocked) && !isAdmin);
     authState = {
       authenticated: true,
       user: meData.user,
@@ -197,8 +262,11 @@
       sendQuota: meData.sendQuota || null,
       impersonating: meData.impersonating || null,
       allowWebKeyLogin: meData.allowWebKeyLogin !== false,
+      publicSignupEnabled: meData.publicSignupEnabled !== false,
+      accessLocked,
+      lockReason: accessLocked ? (meData.lockReason || meData.workspace?.lockReason || 'pending_payment') : '',
+      lockMessage: accessLocked ? (meData.lockMessage || meData.workspace?.lockMessage || '') : '',
     };
-    const isAdmin = meData.user?.role === 'admin';
     core()?.setThemeOwner(isAdmin && !meData.impersonating?.active);
     core()?.setAuthed(true);
     core()?.setWorkspaceApiKey(meData.workspace?.apiKey || '');
@@ -207,12 +275,12 @@
     if ($('login2faWrap')) $('login2faWrap').style.display = 'none';
     if ($('loginTotpCode')) $('loginTotpCode').value = '';
     syncImpersonationBanner(meData.impersonating);
-    syncWelcomeStrip(meData);
+    syncWelcomeStrip(accessLocked ? null : meData);
 
     if ($('btnAccountMenu')) {
       $('btnAccountMenu').style.display = '';
       $('userChipName').textContent = meData.workspace?.name || meData.user?.name || 'Conta';
-      $('userRoleTag').textContent = meData.impersonating?.active ? 'SUPORTE' : isAdmin ? 'ADMIN' : 'CONTA';
+      $('userRoleTag').textContent = meData.impersonating?.active ? 'SUPORTE' : isAdmin ? 'ADMIN' : accessLocked ? 'PENDENTE' : 'CONTA';
       $('userRoleTag').className = 'user-role-tag' + (isAdmin && !meData.impersonating?.active ? '' : ' is-client');
     }
     syncTopbarGrowthDock(meData.workspace, meData.sendQuota, isAdmin && !meData.impersonating?.active);
@@ -227,6 +295,14 @@
 
     fillAccountModal();
     await core()?.loadServerThemeIfNeeded();
+
+    if (accessLocked) {
+      applyAccountLockUI(true, authState.lockReason, authState.lockMessage);
+      await loadClientBillingCatalog();
+      return;
+    }
+
+    applyAccountLockUI(false);
     await core()?.refreshAll();
     await Promise.all([
       loadOverview(),
@@ -271,12 +347,21 @@
         await handleLoggedIn(data);
         return;
       }
-      handleLoggedOut(data?.allowWebKeyLogin !== false);
+      handleLoggedOut(data?.allowWebKeyLogin !== false, data?.publicSignupEnabled !== false);
+      try {
+        const params = new URLSearchParams(location.search);
+        const cad = (params.get('cadastro') || '').trim().toLowerCase();
+        if (cad && data?.publicSignupEnabled !== false) {
+          if (['teste', 'semanal', 'mensal', 'pro'].includes(cad)) signupPlanHint = cad;
+          setRegisterMode(true, false);
+        }
+      } catch {}
       return;
     } catch {}
-    handleLoggedOut(true);
+    handleLoggedOut(true, true);
   }
 
+  $('btnToggleRegisterMode')?.addEventListener('click', () => setRegisterMode(!registerMode));
   $('btnToggleLoginMode')?.addEventListener('click', () => setLoginMode(!loginWithKeyMode));
   $('tabLoginEmail')?.addEventListener('click', () => setLoginMode(false));
   $('tabLoginKey')?.addEventListener('click', () => setLoginMode(true));
@@ -389,6 +474,10 @@
 
   $('loginForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (registerMode) {
+      $('btnRegisterSubmit')?.click();
+      return;
+    }
     if (loginWithKeyMode) {
       $('btnLoginKeySubmit')?.click();
       return;
@@ -433,6 +522,57 @@
     }
   });
 
+  $('btnRegisterSubmit')?.addEventListener('click', async () => {
+    const name = ($('regName')?.value || '').trim();
+    const phone = ($('regPhone')?.value || '').trim();
+    const email = ($('regEmail')?.value || '').trim();
+    const password = $('regPassword')?.value || '';
+    const company_code = ($('loginCompanyCode')?.value || '').trim();
+    if (name.length < 2) {
+      setSt($('loginStatus'), 'Informe seu nome ou empresa.', 'err');
+      $('regName')?.focus();
+      return;
+    }
+    if (phone.replace(/\D/g, '').length < 10) {
+      setSt($('loginStatus'), 'Informe um WhatsApp válido com DDD.', 'err');
+      $('regPhone')?.focus();
+      return;
+    }
+    if (!email || !email.includes('@')) {
+      setSt($('loginStatus'), 'Informe um e-mail válido.', 'err');
+      $('regEmail')?.focus();
+      return;
+    }
+    if (password.length < 6) {
+      setSt($('loginStatus'), 'A senha precisa ter ao menos 6 caracteres.', 'err');
+      $('regPassword')?.focus();
+      return;
+    }
+    const btn = $('btnRegisterSubmit');
+    btn.disabled = true;
+    setBtnLabel(btn, 'Criando...');
+    setSt($('loginStatus'), 'Criando conta...', 'warn');
+    try {
+      const { res, data } = await apiFetch('/v1/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({ name, phone, email, password, company_code, planHint: signupPlanHint }),
+      });
+      if (!res.ok || !data.ok) {
+        setSt($('loginStatus'), data.error || 'Não foi possível criar a conta.', 'err');
+        return;
+      }
+      if ($('regPassword')) $('regPassword').value = '';
+      const me = await apiFetch('/v1/auth/me');
+      if (me.data?.authenticated) await handleLoggedIn(me.data);
+      toast('Conta criada! Escolha seu plano via Pix para liberar o painel.', 'ok');
+    } catch {
+      setSt($('loginStatus'), 'Sem conexão com o servidor.', 'err');
+    } finally {
+      btn.disabled = false;
+      setBtnLabel(btn, 'CRIAR CONTA');
+    }
+  });
+
   $('btnLoginKeySubmit')?.addEventListener('click', async () => {
     const apiKey = ($('loginApiKey')?.value || '').trim();
     const totpCode = ($('loginTotpCode')?.value || '').trim();
@@ -469,6 +609,57 @@
     } finally {
       btn.disabled = false;
       setBtnLabel(btn, 'ENTRAR');
+    }
+  });
+
+  $('btnRegisterSubmit')?.addEventListener('click', async () => {
+    const name = ($('regName')?.value || '').trim();
+    const phone = ($('regPhone')?.value || '').trim();
+    const email = ($('regEmail')?.value || '').trim();
+    const password = $('regPassword')?.value || '';
+    const company_code = ($('loginCompanyCode')?.value || '').trim();
+    if (name.length < 2) {
+      setSt($('loginStatus'), 'Informe seu nome ou empresa.', 'err');
+      $('regName')?.focus();
+      return;
+    }
+    if (phone.replace(/\D/g, '').length < 10) {
+      setSt($('loginStatus'), 'Informe um WhatsApp válido com DDD.', 'err');
+      $('regPhone')?.focus();
+      return;
+    }
+    if (!email || !email.includes('@')) {
+      setSt($('loginStatus'), 'Informe um e-mail válido.', 'err');
+      $('regEmail')?.focus();
+      return;
+    }
+    if (password.length < 6) {
+      setSt($('loginStatus'), 'A senha precisa ter ao menos 6 caracteres.', 'err');
+      $('regPassword')?.focus();
+      return;
+    }
+    const btn = $('btnRegisterSubmit');
+    btn.disabled = true;
+    setBtnLabel(btn, 'Criando...');
+    setSt($('loginStatus'), 'Criando conta...', 'warn');
+    try {
+      const { res, data } = await apiFetch('/v1/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({ name, phone, email, password, company_code, planHint: signupPlanHint }),
+      });
+      if (!res.ok || !data.ok) {
+        setSt($('loginStatus'), data.error || 'Não foi possível criar a conta.', 'err');
+        return;
+      }
+      if ($('regPassword')) $('regPassword').value = '';
+      const me = await apiFetch('/v1/auth/me');
+      if (me.data?.authenticated) await handleLoggedIn(me.data);
+      toast('Conta criada! Escolha seu plano via Pix para liberar o painel.', 'ok');
+    } catch {
+      setSt($('loginStatus'), 'Sem conexão com o servidor.', 'err');
+    } finally {
+      btn.disabled = false;
+      setBtnLabel(btn, 'CRIAR CONTA');
     }
   });
 
@@ -1628,29 +1819,46 @@
     setSt($('masterAiStatus'), 'IA Mestre removida.', '');
   });
 
-  async function loadAdminWorkspaces() {
-    const { res, data } = await apiFetch('/v1/admin/workspaces');
-    if (!res.ok || !data.ok) return;
-    const list = data.workspaces || [];
+  function renderAdminWorkspacesList() {
     const box = $('adminWorkspacesList');
     if (!box) return;
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    const list = adminWorkspacesCache.filter((w) => {
+      if (adminWsFilter === 'pending') return w.status === 'pending_payment';
+      if (adminWsFilter === 'active') return w.status === 'active' && (!w.planExpiresAt || w.planExpiresAt >= today);
+      if (adminWsFilter === 'expired') return Boolean(w.planExpiresAt && w.planExpiresAt < today);
+      return true;
+    });
     if (!list.length) {
-      box.innerHTML = '<div class="stage-feed-empty">Nenhuma conta cadastrada.</div>';
+      box.innerHTML = '<div class="stage-feed-empty">Nenhuma conta neste filtro.</div>';
       return;
     }
     box.innerHTML = list.map((w) => {
       const isAdminWs = w.id === 'ws_admin';
+      const isPending = w.status === 'pending_payment';
+      const isExpired = Boolean(!isAdminWs && w.planExpiresAt && w.planExpiresAt < today);
       const paused = w.status !== 'active';
       const aiTxt = w.aiMode === 'included'
         ? (w.aiMonthlyQuota === 0 ? 'IA inclusa ∞' : `IA ${w.aiUsedCount}/${w.aiMonthlyQuota}`)
         : w.aiMode === 'byok' ? 'BYOK' : 'Sem IA';
       const ciclo = w.planCycle === 'weekly' ? 'Semana' : 'Mês';
-      const sendTxt = w.monthlySendLimit > 0 ? `${ciclo} ${w.sendUsedCount || 0}/${w.monthlySendLimit}` : 'Envios ∞';
+      const sendTxt = isPending
+        ? 'Aguardando Pix'
+        : (w.monthlySendLimit > 0 ? `${ciclo} ${w.sendUsedCount || 0}/${w.monthlySendLimit}` : 'Envios ∞');
       const cred = Number(w.creditBalance || 0);
-      const expTag = w.planExpiresAt ? `<span class="mini-tag warn">Vence ${esc(w.planExpiresAt)}</span>` : '';
+      const expTag = w.planExpiresAt ? `<span class="mini-tag ${isExpired ? 'err' : 'warn'}">${isExpired ? 'Venceu' : 'Vence'} ${esc(w.planExpiresAt)}</span>` : '';
       const planTag = `<span class="mini-tag">${esc(w.planName || 'Plano')}</span>`;
       const credTag = `<span class="mini-tag">crédito ${cred}</span>`;
-      const accessTag = isAdminWs
+      const statusBadge = isAdminWs
+        ? '<span class="mini-tag ok">ADMIN</span>'
+        : isPending
+          ? '<span class="mini-tag warn">AGUARDANDO PIX</span>'
+          : isExpired
+            ? '<span class="mini-tag err">VENCIDA</span>'
+            : paused
+              ? '<span class="mini-tag warn">PAUSADA</span>'
+              : '<span class="mini-tag ok">ATIVA</span>';
+      const accessTag = isAdminWs || isPending
         ? ''
         : w.ownerLoginClaimed
           ? '<span class="mini-tag ok">login próprio</span>'
@@ -1660,7 +1868,7 @@
           <div class="item-row-main">
             <div class="item-row-title">
               <span>${esc(w.name)}</span>
-              ${isAdminWs ? '<span class="mini-tag ok">ADMIN</span>' : paused ? '<span class="mini-tag warn">PAUSADA</span>' : '<span class="mini-tag ok">ATIVA</span>'}
+              ${statusBadge}
               ${accessTag}
               <span class="mini-tag">${w.waReadyCount}/${w.maxChannels} chip(s)</span>
               ${planTag}
@@ -1670,7 +1878,7 @@
               ${expTag}
             </div>
             <div class="item-row-meta">
-              ${esc(w.ownerEmail)} · ${w.totalSent} envio(s) OK · ${w.totalContacts} contato(s)${w.lastLoginAt ? ' · Último acesso ' + esc(fmtT(w.lastLoginAt)) : ''}
+              ${esc(w.ownerEmail)}${w.ownerPhone ? ' · WA ' + esc(w.ownerPhone) : ''} · ${w.totalSent} envio(s) OK · ${w.totalContacts} contato(s)${w.lastLoginAt ? ' · Último acesso ' + esc(fmtT(w.lastLoginAt)) : ''}
             </div>
           </div>
           ${isAdminWs ? '' : `
@@ -1680,13 +1888,30 @@
             <button class="btn btn-secondary btn-sm" type="button" data-ws-toggle="${esc(w.id)}" data-ws-next="${paused ? 'active' : 'paused'}">${paused ? 'Ativar' : 'Pausar'}</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-reset="${esc(w.id)}" data-ws-email="${esc(w.ownerEmail)}">Reset senha</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-reset-link="${esc(w.id)}" data-ws-name="${esc(w.name)}" title="Gerar link temporário (30 min) para o cliente trocar a senha sozinho">Link reset</button>
-            <button class="btn btn-secondary btn-sm" type="button" data-ws-checkout="${esc(w.id)}" data-ws-name="${esc(w.name)}" title="Gerar link de pagamento Stripe para renovar plano ou créditos">Cobrar</button>
+            <button class="btn btn-secondary btn-sm" type="button" data-ws-checkout="${esc(w.id)}" data-ws-name="${esc(w.name)}" title="Gerar QR Code Pix Mercado Pago">Cobrar</button>
             ${w.ownerLoginClaimed ? `<button class="btn btn-secondary btn-sm" type="button" data-ws-reopen-key="${esc(w.id)}" data-ws-name="${esc(w.name)}" title="Permitir que o cliente entre uma vez pela chave para recriar e-mail e senha">Liberar chave</button>` : ''}
             <button class="btn btn-danger btn-sm" type="button" data-ws-del="${esc(w.id)}" data-ws-name="${esc(w.name)}">Excluir</button>
           </div>`}
         </div>
       `;
     }).join('');
+  }
+
+  document.querySelectorAll('[data-ws-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      adminWsFilter = btn.dataset.wsFilter || 'all';
+      document.querySelectorAll('[data-ws-filter]').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b === btn));
+      });
+      renderAdminWorkspacesList();
+    });
+  });
+
+  async function loadAdminWorkspaces() {
+    const { res, data } = await apiFetch('/v1/admin/workspaces');
+    if (!res.ok || !data.ok) return;
+    adminWorkspacesCache = data.workspaces || [];
+    renderAdminWorkspacesList();
   }
 
   $('btnHideWelcome')?.addEventListener('click', () => {
@@ -2102,20 +2327,23 @@
 
   function resolveAccountTier(ws = {}, sq = {}, isAdminOwner = false) {
     if (isAdminOwner || sq?.unlimited) {
-      return { level: 5, key: 'admin', badge: 'NÍVEL MAX · ADMIN', name: ws.planName || 'Master', sub: 'Sem limite', cls: 'lvl-admin' };
+      return { level: 5, key: 'admin', badge: 'Admin · Ilimitado', cls: 'is-active' };
+    }
+    if (ws?.accessLocked || sq?.locked || ws?.status === 'pending_payment') {
+      return { level: 0, key: 'pending', badge: 'Ativar plano', cls: 'is-pending' };
     }
     const raw = String(ws.planName || sq.planName || '').toLowerCase();
     const limit = Number(sq.limit ?? ws.monthlySendLimit ?? 0);
     if (raw.includes('pro') || limit >= 10000) {
-      return { level: 4, key: 'pro', badge: 'NÍVEL 4 · PRO', name: 'Pro', sub: 'VIP · 5 chips', cls: 'lvl-4' };
+      return { level: 4, key: 'pro', badge: 'Nível 4 · Pro', cls: 'is-active' };
     }
     if (raw.includes('mensal') || limit >= 4000) {
-      return { level: 3, key: 'mensal', badge: 'NÍVEL 3 · MENSAL', name: 'Mensal', sub: 'Subir p/ Pro', cls: 'lvl-3' };
+      return { level: 3, key: 'mensal', badge: 'Nível 3 · Mensal', cls: 'is-active' };
     }
     if (raw.includes('seman') || limit >= 800) {
-      return { level: 2, key: 'semanal', badge: 'NÍVEL 2 · SEMANAL', name: 'Semanal', sub: 'Subir p/ Mensal', cls: 'lvl-2' };
+      return { level: 2, key: 'semanal', badge: 'Nível 2 · Semanal', cls: 'is-active' };
     }
-    return { level: 1, key: 'teste', badge: 'NÍVEL 1 · TESTE', name: ws.planName || 'Teste', sub: 'Subir nível', cls: 'lvl-1' };
+    return { level: 1, key: 'teste', badge: 'Nível 1 · Teste', cls: 'is-base' };
   }
 
   function syncTopbarGrowthDock(ws = {}, sq = {}, isAdminOwner = false) {
@@ -2128,7 +2356,6 @@
       lvlBtn.className = `top-tier-pill ${tier.cls}`;
     }
     if ($('topLevelLabel')) $('topLevelLabel').textContent = tier.badge;
-    if ($('topLevelSub')) $('topLevelSub').textContent = tier.sub;
 
     const credBal = Number(sq?.credits ?? ws?.creditBalance ?? 0);
     const planRem = Number(sq?.planRemaining ?? sq?.remaining ?? 0);
@@ -2138,11 +2365,6 @@
       credEl.textContent = totalAvail === null
         ? (credBal > 0 ? `+${credBal.toLocaleString('pt-BR')}` : '∞')
         : totalAvail.toLocaleString('pt-BR');
-    }
-    const addBtn = $('btnTopAddCredits');
-    if (addBtn) {
-      const isLow = totalAvail !== null && totalAvail <= 150;
-      addBtn.classList.toggle('is-pulse', isLow);
     }
   }
 
@@ -2189,9 +2411,16 @@
         $('mpPixStatusPill').className = 'ai-pill ok';
         $('mpPixStatusPill').textContent = '✓ Pagamento aprovado! Liberado na hora.';
       }
-      toast('Pix aprovado! Plano/créditos liberados automaticamente.', 'ok');
+      toast('Pix aprovado! Plano liberado automaticamente.', 'ok');
+      const wasLocked = Boolean(authState.accessLocked);
       const me = await apiFetch('/v1/auth/me');
       if (me.res.ok && me.data?.authenticated) {
+        if (wasLocked && !me.data.accessLocked) {
+          closeMpPixModal();
+          await handleLoggedIn(me.data);
+          core()?.switchTab?.('canal');
+          return;
+        }
         authState.workspace = me.data.workspace;
         authState.sendQuota = me.data.sendQuota;
         authState.aiQuota = me.data.aiQuota;
@@ -2296,20 +2525,25 @@
     const tier = resolveAccountTier(ws, sq, isAdminOwner);
     syncTopbarGrowthDock(ws, sq, isAdminOwner);
 
-    const mpPillClass = 'ai-pill ok';
     const mpPillText = data.mpEnabled
-      ? '⚡ Pix Instantâneo · ~5s'
-      : (data.supportWhatsapp ? '⚡ Pix Direto · Liberação Rápida' : '⚡ Pix QR Code · Automático');
+      ? 'Pix instantâneo · liberação automática'
+      : (data.supportWhatsapp ? 'Pix direto · liberação rápida' : 'Pix QR Code · liberação automática');
 
     if ($('cliPlanName')) $('cliPlanName').textContent = ws.planName || sq.planName || 'Ativo';
     if ($('cliPlanExp')) {
-      $('cliPlanExp').textContent = ws.planExpiresAt ? `Vence em ${ws.planExpiresAt}` : 'Sem vencimento fixo';
+      $('cliPlanExp').textContent = ws.status === 'pending_payment'
+        ? 'Aguardando ativação'
+        : (ws.planExpiresAt ? `Vence em ${ws.planExpiresAt}` : 'Sem vencimento fixo');
     }
     if ($('cliPlanCycleLeft')) {
       $('cliPlanCycleLeft').textContent = sq.unlimited ? 'Ilimitado' : planRem.toLocaleString('pt-BR');
     }
     if ($('cliPlanCycleMeta')) {
-      $('cliPlanCycleMeta').textContent = sq.unlimited ? 'Conta sem trava de cota' : `${cyc} · usado ${Number(sq.used || 0).toLocaleString('pt-BR')} / ${Number(sq.limit || 0).toLocaleString('pt-BR')}`;
+      $('cliPlanCycleMeta').textContent = sq.locked
+        ? 'Ative um plano abaixo'
+        : sq.unlimited
+          ? 'Conta sem trava de cota'
+          : `${cyc} · usado ${Number(sq.used || 0).toLocaleString('pt-BR')} / ${Number(sq.limit || 0).toLocaleString('pt-BR')}`;
     }
     if ($('cliCreditsBal')) $('cliCreditsBal').textContent = credBal.toLocaleString('pt-BR');
     if ($('cliMaxChips')) $('cliMaxChips').textContent = `${channelsCache.length || 1} / ${ws.maxChannels || 1}`;
@@ -2317,7 +2551,6 @@
       $('cliAiQuotaMeta').textContent = aq.unlimited ? 'IA ilimitada' : `IA: ${Number(aq.used || 0)}/${Number(aq.quota || 0)}`;
     }
     if ($('cliMpPill')) {
-      $('cliMpPill').className = mpPillClass;
       $('cliMpPill').textContent = mpPillText;
     }
 
@@ -2331,23 +2564,20 @@
       $('pkgTotalAvail').textContent = sq.unlimited ? 'Ilimitado' : (planRem + credBal).toLocaleString('pt-BR');
     }
     if ($('pkgMpPill')) {
-      $('pkgMpPill').className = mpPillClass;
       $('pkgMpPill').textContent = mpPillText;
     }
 
     const plans = data.catalog?.plans || [];
+    const hintKey = ws.signupPlanHint || signupPlanHint || '';
     const levelsBar = $('planLevelsBar');
     if (levelsBar) {
       levelsBar.innerHTML = plans.map((p) => {
         const isCurrent = tier.key === p.key;
         const isDone = tier.level > Number(p.tierLevel || 0);
         return `
-          <div class="level-step${isCurrent ? ' is-current' : ''}${isDone ? ' is-done' : ''}${p.featured ? ' is-hot' : ''}">
-            <span class="level-step-num">${isDone ? '✓' : `N${p.tierLevel || 1}`}</span>
-            <div class="level-step-info">
-              <strong>${esc(p.name)}${isCurrent ? ' · Atual' : ''}</strong>
-              <span>${Number(p.sendLimit || 0).toLocaleString('pt-BR')} envios · ${p.maxChannels} chip${p.maxChannels > 1 ? 's' : ''}</span>
-            </div>
+          <div class="level-step${isCurrent ? ' is-current' : ''}${isDone ? ' is-done' : ''}">
+            <span class="level-step-num">${isDone ? '✓' : p.tierLevel}</span>
+            <span class="level-step-name">${esc(p.name)}</span>
           </div>
         `;
       }).join('');
@@ -2357,37 +2587,34 @@
     if (plansGrid) {
       plansGrid.innerHTML = plans.map((p) => {
         const isCurrent = tier.key === p.key;
+        const isHighlighted = hintKey ? (p.key === hintKey) : Boolean(p.featured);
         const ctaLabel = isCurrent
-          ? `Renovar ${p.name} (+${p.days}d)`
+          ? `Renovar ${p.name}`
           : (p.ctaLabel || `Ativar ${p.name}`);
         const anchorHtml = p.anchorPriceCents > p.priceCents
           ? `<div class="plan-anchor-row">
-              <span class="plan-anchor-old">De ${esc(fmtBrl(p.anchorPriceCents))}</span>
-              ${p.savingsCents > 0 ? `<span class="plan-save-pill">Economize ${esc(fmtBrl(p.savingsCents))}</span>` : ''}
+              <span class="plan-anchor-old">${esc(fmtBrl(p.anchorPriceCents))}</span>
+              ${p.savingsCents > 0 ? `<span class="plan-save-text">Economize ${esc(fmtBrl(p.savingsCents))}</span>` : ''}
             </div>`
           : '';
         return `
-          <div class="plan-card${p.featured ? ' is-featured' : ''}${isCurrent ? ' is-current-tier' : ''}">
+          <div class="plan-card${isHighlighted ? ' is-featured' : ''}${isCurrent ? ' is-current-tier' : ''}">
             <div class="plan-card-head">
-              <span class="plan-card-title-group">
-                <span class="plan-tier-tag">${esc(p.tierLabel || '')}</span>
-                <span class="plan-card-name">${esc(p.name)}</span>
-              </span>
-              <span class="plan-card-badge">${esc(p.badge || '')}</span>
+              <span class="plan-card-name">${esc(p.name)}</span>
+              ${isHighlighted ? `<span class="plan-card-badge">${esc(hintKey === p.key ? 'Selecionado' : 'Mais escolhido')}</span>` : `<span class="plan-card-level">Nível ${p.tierLevel || 1}</span>`}
             </div>
             ${anchorHtml}
             <div class="plan-card-price">${esc(fmtBrl(p.priceCents))} <span>/ ${p.days} dias</span></div>
-            <div class="plan-unit-line">Sai por <strong>${esc(fmtBrl(p.dailyCents || Math.round(p.priceCents / Math.max(1, p.days))))}/dia</strong></div>
+            <div class="plan-unit-line">${esc(fmtBrl(p.dailyCents || Math.round(p.priceCents / Math.max(1, p.days))))} por dia</div>
             <p class="plan-card-desc">${esc(p.desc || '')}</p>
             <ul class="plan-card-specs">
               <li><strong>${Number(p.sendLimit || 0).toLocaleString('pt-BR')}</strong> disparos no ciclo</li>
-              <li>Até <strong>${p.maxChannels}</strong> chip(s) WhatsApp</li>
-              <li>Validação WA + Modo Chip Novo</li>
+              <li>Até <strong>${p.maxChannels}</strong> chip${p.maxChannels > 1 ? 's' : ''} WhatsApp</li>
+              <li>Validação WA e Modo Chip Novo</li>
               <li>Cota IA: ${Number(p.aiQuota || 0).toLocaleString('pt-BR')}/mês</li>
             </ul>
             <div class="plan-card-cta">
-              <button class="btn ${p.featured ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(p.key)}">${esc(ctaLabel)}</button>
-              <span class="plan-cta-hint">⚡ Cai no saldo em ~5s via Pix</span>
+              <button class="btn ${isHighlighted ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(p.key)}">${esc(ctaLabel)}</button>
             </div>
           </div>
         `;
@@ -2404,33 +2631,26 @@
         const centsPerLead = k.centsPerLead || Number((k.priceCents / Math.max(1, total)).toFixed(1));
         const anchorHtml = k.anchorPriceCents > k.priceCents
           ? `<div class="plan-anchor-row">
-              <span class="plan-anchor-old">De ${esc(fmtBrl(k.anchorPriceCents))}</span>
-              ${k.savingsPct > 0 ? `<span class="plan-save-pill">${k.savingsPct}% OFF</span>` : ''}
+              <span class="plan-anchor-old">${esc(fmtBrl(k.anchorPriceCents))}</span>
+              ${k.savingsPct > 0 ? `<span class="plan-save-text">${k.savingsPct}% OFF</span>` : ''}
             </div>`
-          : `<div class="plan-anchor-row is-empty"><span class="plan-anchor-placeholder">Pacote padrão</span></div>`;
+          : `<div class="plan-anchor-row"></div>`;
         const deliveryHtml = bonus > 0
-          ? `<div class="pack-delivery-box">
-              <span class="pack-delivery-total">${total.toLocaleString('pt-BR')} disparos</span>
-              <span class="pack-bonus-pill">${base.toLocaleString('pt-BR')} + ${bonus.toLocaleString('pt-BR')} BÔNUS</span>
-            </div>`
-          : `<div class="pack-delivery-box">
-              <span class="pack-delivery-total">${total.toLocaleString('pt-BR')} disparos</span>
-              <span class="pack-base-note">Sem bônus · recarga direta</span>
-            </div>`;
+          ? `<div class="pack-delivery-line"><strong>${total.toLocaleString('pt-BR')} disparos</strong> <span>(${base.toLocaleString('pt-BR')} + ${bonus.toLocaleString('pt-BR')} bônus)</span></div>`
+          : `<div class="pack-delivery-line"><strong>${total.toLocaleString('pt-BR')} disparos</strong></div>`;
         return `
           <div class="plan-card pack-card${k.featured ? ' is-featured' : ''}">
             <div class="plan-card-head">
               <span class="plan-card-name">${esc(k.tierName || k.name)}</span>
-              ${k.badge ? `<span class="plan-card-badge">${esc(k.badge)}</span>` : ''}
+              ${k.featured ? '<span class="plan-card-badge">Mais escolhido</span>' : (k.savingsPct >= 40 ? '<span class="plan-card-level">Melhor custo</span>' : '')}
             </div>
             ${deliveryHtml}
             ${anchorHtml}
             <div class="plan-card-price">${esc(fmtBrl(k.priceCents))}</div>
-            <div class="plan-unit-line is-lead"><strong>${esc(fmtCentLead(centsPerLead))}</strong> · não expira</div>
+            <div class="plan-unit-line is-lead">${esc(fmtCentLead(centsPerLead))}</div>
             <p class="plan-card-desc">${esc(k.desc || '')}</p>
             <div class="plan-card-cta">
               <button class="btn ${k.featured ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(k.key)}">${esc(k.ctaLabel || `Garantir ${total.toLocaleString('pt-BR')} disparos`)}</button>
-              <span class="plan-cta-hint">⚡ Cai no saldo em ~5s via Pix</span>
             </div>
           </div>
         `;
@@ -2516,6 +2736,8 @@
         $('billMpToken').placeholder = c.hasMpAccessToken ? `Ativo (${c.mpAccessTokenMasked}) · vazio mantém` : 'APP_USR-...';
       }
       if ($('billSupportWa') && !$('billSupportWa').matches(':focus')) $('billSupportWa').value = c.supportWhatsapp || '';
+      if ($('billPublicSignup')) $('billPublicSignup').checked = c.publicSignupEnabled !== false;
+      if ($('billSignupRecovery')) $('billSignupRecovery').checked = c.signupRecoveryEnabled !== false;
       if ($('billTestPrice') && !$('billTestPrice').matches(':focus')) $('billTestPrice').value = ((c.testPriceCents || 3700) / 100).toFixed(2);
       if ($('billWeeklyPrice') && !$('billWeeklyPrice').matches(':focus')) $('billWeeklyPrice').value = (c.weeklyPriceCents / 100).toFixed(2);
       if ($('billMonthlyPrice') && !$('billMonthlyPrice').matches(':focus')) $('billMonthlyPrice').value = (c.monthlyPriceCents / 100).toFixed(2);
@@ -2582,6 +2804,8 @@
       body: JSON.stringify({
         mpAccessToken: mpTok || '__KEEP__',
         supportWhatsapp: ($('billSupportWa')?.value || '').trim(),
+        publicSignupEnabled: Boolean($('billPublicSignup')?.checked),
+        signupRecoveryEnabled: Boolean($('billSignupRecovery')?.checked),
         testPriceCents: Math.round((Number($('billTestPrice')?.value || 37) || 37) * 100),
         weeklyPriceCents: Math.round((Number($('billWeeklyPrice')?.value || 97) || 97) * 100),
         monthlyPriceCents: Math.round((Number($('billMonthlyPrice')?.value || 297) || 297) * 100),
