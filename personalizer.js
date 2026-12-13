@@ -1356,6 +1356,179 @@ function parseJsonLoose(raw) {
   return JSON.parse(s);
 }
 
+export function buildSmartHeuristicCopy({
+  pageBrief = null,
+  userBrief = '',
+  occasion = 'default',
+  mode = 'single',
+  style = 'direto_conversao',
+  language = 'auto',
+  availableVars = [],
+  sampleLead = null,
+}) {
+  const varsSet = new Set((availableVars || []).map((v) => String(v || '').replace(/[{}]/g, '').trim().toLowerCase()));
+  const sampleText = sampleLead && typeof sampleLead === 'object' ? Object.values(sampleLead).join(' ') : '';
+  let lang = language;
+  if (!lang || lang === 'auto') {
+    lang = detectDominantLang(`${userBrief || ''} ${pageBrief?.title || ''} ${pageBrief?.description || ''} ${(pageBrief?.text || '').slice(0, 800)} ${sampleText}`);
+  }
+
+  const rawTitle = String(pageBrief?.title || pageBrief?.siteName || '').split(/[|\-–—]/)[0].trim();
+  const offerName = rawTitle.length >= 3 && rawTitle.length <= 65
+    ? rawTitle
+    : (varsSet.has('oferta') ? '{{oferta|sua oferta}}' : (lang === 'es' ? 'tu solicitud' : lang === 'en' ? 'your request' : 'sua oferta'));
+
+  const firstHeading = (pageBrief?.headings || []).find((h) => h.length >= 12 && h.length <= 130 && h.toLowerCase() !== rawTitle.toLowerCase()) || '';
+  const desc = String(pageBrief?.description || '').trim();
+  const bestHook = String(userBrief || '').trim().split(/\r?\n/)[0]?.slice(0, 170)
+    || firstHeading
+    || desc.slice(0, 160)
+    || '';
+  const topBullets = (pageBrief?.bullets || []).filter((b) => b.length >= 12 && b.length <= 115).slice(0, 2);
+  const detectedPrice = (pageBrief?.prices || [])[0] || '';
+
+  const valSim = varsSet.has('valor_simulado') ? '{{valor_simulado}}' : (detectedPrice || (lang === 'es' ? 'tu simulación' : 'sua simulação'));
+  const valPed = varsSet.has('valor_pedido')
+    ? '{{valor_pedido|valor_simulado}}'
+    : (varsSet.has('valor_simulado') ? '{{valor_simulado}}' : (detectedPrice || (lang === 'es' ? 'tu pedido' : 'seu pedido')));
+  const stageVar = varsSet.has('onde_parou') ? '{{onde_parou}}' : (varsSet.has('etapa') ? '{{etapa}}' : '');
+  const isAudio = style === 'audio_roteiro';
+  const isShort = style === 'curto_impacto';
+  const isUrgent = style === 'urgencia_escassez';
+
+  const benefitSentence = (() => {
+    if (topBullets.length >= 2) {
+      return lang === 'es'
+        ? `Incluye ${topBullets[0].toLowerCase()} y ${topBullets[1].toLowerCase()}.`
+        : lang === 'en'
+          ? `It includes ${topBullets[0]} and ${topBullets[1]}.`
+          : `Você já garante ${topBullets[0].toLowerCase()} e ${topBullets[1].toLowerCase()}.`;
+    }
+    if (bestHook) return bestHook.endsWith('.') ? bestHook : `${bestHook}.`;
+    return '';
+  })();
+
+  function compose(occ) {
+    if (lang === 'es') {
+      const open = isAudio
+        ? `{Hola|Qué tal} {{primeiro_nome|amigo}}, {{saudacao}}... te hablo rápido por tu registro en ${offerName}.`
+        : `{Hola|Qué tal} {{primeiro_nome|todo bien}}, {{saudacao}}!`;
+      if (occ === 'simulou') {
+        if (isShort) return `${open}\nVi que dejaste tu simulación en ${offerName} (${valSim}) sin terminar${stageVar ? ` en ${stageVar}` : ''}. ${benefitSentence}\n¿Quieres que te ayude a activarlo ahora mismo?`;
+        if (isAudio) return `${open} Vi aquí en el sistema que avanzaste con ${valSim}${stageVar ? ` y te quedaste en ${stageVar}` : ''}... ${benefitSentence} Si te trabaste en algún paso o tienes alguna duda, dime por aquí y lo destrabamos en dos minutos, ¿vale?`;
+        return `${open}\n\nVi que iniciaste tu simulación en *${offerName}* (${valSim})${stageVar ? ` y te detuviste en ${stageVar}` : ''}.\n${benefitSentence ? `\n${benefitSentence}\n` : ''}\n${isUrgent ? 'Tu condición sigue disponible hoy, pero puede cerrar en cualquier momento.' : 'A veces falta solo un detalle para liberar todo sin fricción.'}\n\n¿Te ayudo a terminarlo ahora o te quedó alguna duda puntual?`;
+      }
+      if (occ === 'pendente') {
+        if (isShort) return `${open}\nTu pago de ${valPed} en ${offerName} sigue pendiente. ${isUrgent ? 'Aún está a tiempo de liberarse hoy.' : ''}\n¿Necesitas que te reenvíe los datos ahora?`;
+        if (isAudio) return `${open} Solo para avisarte que tu pago de ${valPed} todavía aparece como pendiente aquí... ${benefitSentence} Si necesitas que te reenvíe los datos o prefieres confirmar cómo concluirlo rápido, solo respóndeme este audio.`;
+        return `${open}\n\nNoté que tu pago de *${valPed}* en *${offerName}* todavía figura como pendiente.\n${benefitSentence ? `\nEn cuanto se confirme, liberas todo de inmediato: ${benefitSentence}\n` : ''}\n${isUrgent ? 'Para no perder tu lugar ni dejar que venza el código, vale concluir hoy.' : 'Si tuviste algún problema al pagar, te ayudo en segundos.'}\n\n¿Quieres que te reenvíe los datos de pago ahora?`;
+      }
+      if (occ === 'expirou') {
+        if (isAudio) return `${open} Tu código anterior de ${valPed} venció antes de confirmarse... pero todavía puedo generarte uno nuevo ahora mismo para que no pierdas lo de ${offerName}. ¿Te lo mando?`;
+        return `${open}\n\nTu pago anterior de *${valPed}* en *${offerName}* expiró antes de completarse.\n${benefitSentence ? `\n${benefitSentence}\n` : ''}\nSi todavía quieres activarlo, te genero un nuevo acceso en segundos.\n\n¿Te lo envío ahora?`;
+      }
+      if (occ === 'pos_venda') {
+        if (isAudio) return `${open} Confirmado aquí tu acceso a ${offerName}... ya quedó todo liberado. Cualquier cosa que necesites en tus primeros pasos, mándame mensaje aquí directo.`;
+        return `${open}\n\n¡Confirmado! Tu acceso en *${offerName}* (${valPed}) ya está activo.\n${benefitSentence ? `\n${benefitSentence}\n` : ''}\n¿Pudiste entrar sin problema o quieres que te guíe en el primer paso?`;
+      }
+      if (isAudio) return `${open} ${benefitSentence} Quería saber si ya pudiste revisar todo o si prefieres que te ayude a avanzar hoy mismo.`;
+      return `${open}\n\nTe escribo sobre *${offerName}*${detectedPrice ? ` (${detectedPrice})` : ''}.\n${benefitSentence ? `\n${benefitSentence}\n` : ''}\n¿Quieres que te muestre cómo avanzar ahora en menos de 2 minutos?`;
+    }
+
+    if (lang === 'en') {
+      const open = `{Hey|Hi} {{primeiro_nome|there}}!`;
+      if (occ === 'pendente') return `${open}\n\nI saw your ${valPed} payment for *${offerName}* is still pending.${benefitSentence ? `\n${benefitSentence}` : ''}\n\nWant me to resend the checkout details so you can unlock access right away?`;
+      if (occ === 'expirou') return `${open}\n\nYour previous ${valPed} link for *${offerName}* expired before completing.${benefitSentence ? `\n${benefitSentence}` : ''}\n\nShould I generate a fresh one for you now?`;
+      if (occ === 'pos_venda') return `${open}\n\nYour access to *${offerName}* is confirmed and live. Need any help with your first step?`;
+      return `${open}\n\nNoticed you checked out *${offerName}* (${valSim}) and stopped right before finishing.${benefitSentence ? `\n${benefitSentence}` : ''}\n\nWas there any quick question holding you back, or should I help you finish now?`;
+    }
+
+    // Português (BR)
+    const open = isAudio
+      ? `{Oi|Fala|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}... tô te mandando esse áudio rapidinho por conta do seu registro em ${offerName}.`
+      : `{Oi|Fala|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}!`;
+    if (occ === 'simulou') {
+      if (isShort) {
+        return `${open}\nVi que você avançou em *${offerName}* (${valSim})${stageVar ? ` e travou em ${stageVar}` : ''}. ${benefitSentence}\nQuer que eu te ajude a finalizar agora em 1 minuto?`;
+      }
+      if (isAudio) {
+        return `${open} Vi aqui que você simulou ${valSim}${stageVar ? ` e parou ali na parte de ${stageVar}` : ''}... ${benefitSentence} Às vezes falta só um detalhe pra destravar tudo na hora. Me responde aqui se ficou alguma dúvida ou se quer que eu já libere pra você hoje.`;
+      }
+      return `${open}\n\nVi que você iniciou em *${offerName}* (${valSim})${stageVar ? ` e parou na etapa ${stageVar}` : ''}.\n${benefitSentence ? `\n${benefitSentence}\n` : ''}\n${isUrgent ? 'Essa condição ainda está ativa agora, mas pode sair do ar a qualquer momento.' : 'Normalmente quando alguém para nesse ponto é só uma dúvida rápida ou detalhe na finalização.'}\n\nQuer que eu destrave seu acesso agora ou ficou alguma dúvida específica?`;
+    }
+    if (occ === 'pendente') {
+      if (isShort) {
+        return `${open}\nSeu pagamento de *${valPed}* em *${offerName}* ainda está em aberto. ${isUrgent ? 'Ainda dá tempo de liberar hoje na hora.' : ''}\nQuer que eu reenvie o Pix/link aqui?`;
+      }
+      if (isAudio) {
+        return `${open} Só te dando um toque porque o seu pagamento de ${valPed} ainda aparece como pendente aqui no sistema... ${benefitSentence} Assim que compensar já libera automático. Se o código tiver dado erro ou quiser que eu reenvie aqui, só me dar um ok.`;
+      }
+      return `${open}\n\nSeu pagamento de *${valPed}* em *${offerName}* ainda aparece em aberto aqui.\n${benefitSentence ? `\nAssim que confirmar, já entra no ar: ${benefitSentence}\n` : ''}\n${isUrgent ? 'Pra não deixar o código vencer e perder a condição, consigo te ajudar a concluir agora.' : 'Se o banco travou ou fechou a tela antes de copiar o código, te mando aqui em segundos.'}\n\nQuer que eu reenvie o código agora?`;
+    }
+    if (occ === 'expirou') {
+      if (isAudio) {
+        return `${open} Vi que o seu código anterior de ${valPed} acabou expirando antes de confirmar... mas ainda consigo gerar um novo agora pra você não perder o que viu em ${offerName}. Quer que eu já mande aqui?`;
+      }
+      return `${open}\n\nSeu pagamento anterior de *${valPed}* em *${offerName}* expirou antes de concluir.\n${benefitSentence ? `\n${benefitSentence}\n` : ''}\nSe ainda fizer sentido pra você ativar hoje, gero um novo código atualizado em segundos.\n\nPosso mandar agora?`;
+    }
+    if (occ === 'pos_venda') {
+      if (isAudio) {
+        return `${open} Passando só pra confirmar que o seu acesso em ${offerName} já está ativo e rodando certinho... qualquer detalhe que precisar nesses primeiros passos, pode me chamar direto aqui.`;
+      }
+      return `${open}\n\nTudo confirmado por aqui — seu acesso em *${offerName}* (${valPed}) já está liberado!\n${benefitSentence ? `\n${benefitSentence}\n` : ''}\nJá conseguiu acessar tranquilo ou quer que eu te passe o atalho pra começar mais rápido?`;
+    }
+    if (isShort) {
+      return `${open}\nSobre *${offerName}*${detectedPrice ? ` (${detectedPrice})` : ''}: ${benefitSentence || 'já está disponível para ativação imediata.'}\nQuer que eu te mostre como ativar agora?`;
+    }
+    if (isAudio) {
+      return `${open} ${benefitSentence} Queria ver com você se já deu uma olhada ou se prefere que eu te ajude a colocar isso pra rodar hoje mesmo.`;
+    }
+    return `${open}\n\nTô te chamando sobre *${offerName}*${detectedPrice ? ` (${detectedPrice})` : ''}.\n${benefitSentence ? `\n${benefitSentence}\n` : ''}\n${isUrgent ? 'A condição atual segue liberada hoje.' : 'Se quiser, te passo tudo mastigado pra você começar ainda hoje.'}\n\nFaz sentido pra você avançar agora?`;
+  }
+
+  const summary = pageBrief?.ok
+    ? `Página lida (${pageBrief.source}): "${pageBrief.title}"${detectedPrice ? ` · valor detectado: ${detectedPrice}` : ''}.`
+    : 'Copy estruturada a partir do seu briefing.';
+
+  if (mode === 'all') {
+    const templates = {
+      default: compose('default'),
+      simulou: compose('simulou'),
+      pendente: compose('pendente'),
+      expirou: compose('expirou'),
+      pos_venda: compose('pos_venda'),
+    };
+    return {
+      ok: true,
+      mode: 'all',
+      occasion,
+      summary,
+      templates,
+      copy: templates[occasion] || templates.default,
+      language: lang,
+      style,
+      provider: 'local-reader',
+      model: 'leitor-inteligente',
+      localEngine: true,
+      latencyMs: pageBrief?.fetchMs || 15,
+    };
+  }
+
+  return {
+    ok: true,
+    mode: 'single',
+    occasion,
+    summary,
+    copy: compose(occasion),
+    language: lang,
+    style,
+    provider: 'local-reader',
+    model: 'leitor-inteligente',
+    localEngine: true,
+    latencyMs: pageBrief?.fetchMs || 15,
+  };
+}
+
 export async function generateCampaignCopyWithAI({
   aiConfig,
   pageBrief = null,

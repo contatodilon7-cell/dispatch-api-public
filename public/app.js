@@ -2083,8 +2083,9 @@
       const infoBits = [];
       if (data.pageBrief?.title) infoBits.push(`Página lida: "${data.pageBrief.title}" (${data.pageBrief.charCount} chars)`);
       if (data.summary) infoBits.push(data.summary);
+      if (data.localNotice) infoBits.push(data.localNotice);
       if (data.urlWarning) infoBits.push(`Aviso URL: ${data.urlWarning}`);
-      setCopyGenStatus(infoBits.join(' · ') || 'Copy aplicada no editor abaixo.', 'ok');
+      setCopyGenStatus(infoBits.join(' · ') || 'Copy aplicada no editor abaixo.', data.localEngine ? 'warn' : 'ok');
 
       if (metaEl) {
         const sec = data.latencyMs ? `${(data.latencyMs / 1000).toFixed(1)}s` : '';

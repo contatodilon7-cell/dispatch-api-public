@@ -16,6 +16,7 @@ import {
   AI_PROVIDERS,
   COPY_STYLES,
   DEFAULT_OCCASION_TEMPLATES,
+  buildSmartHeuristicCopy,
   fetchAndExtractPageBrief,
   generateCampaignCopyWithAI,
   maskSecret,
@@ -3378,14 +3379,6 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
     }
 
     const aiCfg = resolveWorkspaceAi(req.ctx.workspace.id);
-    if (!aiCfg.configured) {
-      return res.status(400).json({
-        ok: false,
-        error: aiCfg.quotaExceeded
-          ? 'Cota mensal de IA inclusa esgotada. Conecte sua própria API em "API própria" ou faça upgrade.'
-          : 'Nenhuma chave de IA configurada ainda. Configure uma chave em "API própria" ou no painel Admin.',
-      });
-    }
 
     let pageBrief = null;
     let urlWarning = '';
@@ -3409,25 +3402,41 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
       }
     }
 
-    const gen = await generateCampaignCopyWithAI({
-      aiConfig: aiCfg,
-      pageBrief,
-      userBrief,
-      occasion,
-      mode,
-      style,
-      language,
-      availableVars,
-      sampleLead,
-      currentCopy,
-    });
-
-    if (!gen.ok) {
-      return res.status(502).json({ ok: false, error: gen.error });
-    }
-
-    if (aiCfg.usesQuota) {
-      store.incrementAiUsage(req.ctx.workspace.id, mode === 'all' ? 3 : 1);
+    let gen;
+    let localNotice = '';
+    if (aiCfg.configured) {
+      gen = await generateCampaignCopyWithAI({
+        aiConfig: aiCfg,
+        pageBrief,
+        userBrief,
+        occasion,
+        mode,
+        style,
+        language,
+        availableVars,
+        sampleLead,
+        currentCopy,
+      });
+      if (!gen.ok) {
+        return res.status(502).json({ ok: false, error: gen.error });
+      }
+      if (aiCfg.usesQuota) {
+        store.incrementAiUsage(req.ctx.workspace.id, mode === 'all' ? 3 : 1);
+      }
+    } else {
+      gen = buildSmartHeuristicCopy({
+        pageBrief,
+        userBrief,
+        occasion,
+        mode,
+        style,
+        language,
+        availableVars,
+        sampleLead,
+      });
+      localNotice = aiCfg.quotaExceeded
+        ? 'Cota IA esgotada — copy montada pelo leitor de página local. Conecte sua API própria para redação LLM.'
+        : 'Modo leitor local (sem chave LLM ainda) — conecte uma chave grátis Groq, Gemini ou OpenAI em "API própria" ou "Contas → IA Mestre" para copy 100% redigida por IA.';
     }
 
     return res.json({
@@ -3442,7 +3451,9 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
       provider: gen.provider,
       model: gen.model,
       latencyMs: gen.latencyMs,
-      source: aiCfg.source,
+      source: gen.localEngine ? 'local_reader' : aiCfg.source,
+      localEngine: Boolean(gen.localEngine),
+      localNotice: localNotice || undefined,
       urlWarning: urlWarning || undefined,
       pageBrief: pageBrief
         ? {
