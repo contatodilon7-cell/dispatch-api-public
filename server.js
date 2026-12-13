@@ -5370,8 +5370,20 @@ app.post('/v1/billing/pix/create', requireAuth, async (req, res) => {
       ? `DispatchBrazil · ${item.name} (${targetWs.name})`
       : `DispatchBrazil · Plano ${item.name} ${item.days}d (${targetWs.name})`;
 
+    const mpToken = String(cfg.mpAccessToken || process.env.MP_ACCESS_TOKEN || '').trim();
+    if (!mpToken) {
+      const isAdminCaller = req.ctx.user?.role === 'admin' && !req.ctx.impersonating;
+      return res.status(isAdminCaller ? 400 : 503).json({
+        ok: false,
+        code: 'PIX_UNAVAILABLE',
+        error: isAdminCaller
+          ? 'Access Token do Mercado Pago não configurado (cole em Contas → Cobrança Automática).'
+          : 'Pagamento Pix automático temporariamente indisponível. Fale com o suporte para ativar seu plano agora.',
+      });
+    }
+
     const mp = await createMercadoPagoPixPayment({
-      accessToken: cfg.mpAccessToken,
+      accessToken: mpToken,
       amountCents: item.priceCents,
       description,
       payerEmail,
@@ -5416,7 +5428,12 @@ app.post('/v1/billing/pix/create', requireAuth, async (req, res) => {
       item,
     });
   } catch (err) {
-    return res.status(400).json({ ok: false, error: err.message || 'Falha ao gerar QR Code Pix no Mercado Pago.' });
+    const isAdminCaller = req.ctx.user?.role === 'admin' && !req.ctx.impersonating;
+    const rawMsg = String(err?.message || '');
+    const safeMsg = !isAdminCaller && /contas|token|mercado pago|cobrança automática/i.test(rawMsg)
+      ? 'Não foi possível gerar o Pix agora. Tente novamente em instantes ou chame o suporte.'
+      : (rawMsg || 'Falha ao gerar QR Code Pix.');
+    return res.status(400).json({ ok: false, error: safeMsg });
   }
 });
 

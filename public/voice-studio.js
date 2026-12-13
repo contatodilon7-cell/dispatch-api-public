@@ -87,8 +87,8 @@
 
     const groups = [];
     if (profs.length) {
-      groups.push(`<optgroup label="Minhas Vozes Clonadas (AES-256)">${profs.map((p) =>
-        `<option value="${esc(p.voiceId)}"${p.voiceId === selectedId ? ' selected' : ''}>[CLONE] ${esc(p.name)} · ${genderLabel(p.gender)} (${esc(p.baseLang)})</option>`
+      groups.push(`<optgroup label="Minhas Vozes Clonadas">${profs.map((p) =>
+        `<option value="${esc(p.voiceId)}"${p.voiceId === selectedId ? ' selected' : ''}>[MINHA VOZ] ${esc(p.name)} · ${genderLabel(p.gender)} (${esc(p.baseLang)})</option>`
       ).join('')}</optgroup>`);
     }
     if (genderFilter !== 'cloned' && genderFilter !== 'female' && malePresets.length) {
@@ -152,23 +152,23 @@
     const badge = $('vsEnginePill');
     if (badge) {
       const modeMap = {
-        auto_opensource: 'OPEN-SOURCE · GRÁTIS',
-        xtts_free: 'XTTS-V2 · SEM COTA',
-        chatterbox_hf: 'CHATTERBOX ZEROGPU',
+        auto_opensource: 'VOZ NATURAL · GRÁTIS',
+        xtts_free: 'CLONE DE VOZ · GRÁTIS',
+        chatterbox_hf: 'CLONE DE VOZ · ATIVO',
         edge_neural: 'CATÁLOGO GRÁTIS',
-        self_hosted: 'COLAB GPU / PRÓPRIO',
+        self_hosted: 'SERVIDOR PRÓPRIO',
         fish_audio: 'FISH AUDIO S1',
         elevenlabs: 'ELEVENLABS',
       };
-      badge.textContent = modeMap[voiceState.engine?.engineMode] || 'OPEN-SOURCE';
+      badge.textContent = modeMap[voiceState.engine?.engineMode] || 'VOZ NATURAL · GRÁTIS';
       badge.className = 'sec-shield-pill ok';
     }
 
     const ffBadge = $('vsFfmpegBadge');
     if (ffBadge) {
       ffBadge.textContent = voiceState.engine?.ffmpegAvailable
-        ? 'FFMPEG DSP LIMPO (OGG/OPUS)'
-        : 'MODO COMPATIBILIDADE (WAV/MP3)';
+        ? 'ÁUDIO WHATSAPP (PTT)'
+        : 'ÁUDIO COMPATÍVEL';
       ffBadge.className = 'mini-tag ' + (voiceState.engine?.ffmpegAvailable ? 'ok' : 'warn');
     }
 
@@ -275,7 +275,7 @@
         <div class="item-row-main">
           <div class="item-row-title">
             <span>${esc(p.name)}</span>
-            <span class="mini-tag ok">AES-256</span>
+            <span class="mini-tag ok">PRIVADA</span>
             <span class="mini-tag">${esc(genderLabel(p.gender))}</span>
             <span class="mini-tag">${esc(p.baseLang)}</span>
             ${qualityBadge(p.quality)}
@@ -751,7 +751,7 @@
     }
     const btn = $('btnVsSaveClone');
     btn.disabled = true;
-    setSt($('vsCloneStatus'), 'Normalizando áudio (24kHz mono) e criptografando AES-256-GCM na VPS...', 'warn');
+    setSt($('vsCloneStatus'), 'Preparando e protegendo sua amostra de voz...', 'warn');
     try {
       const { res, data } = await apiFetch('/v1/voices/clone', {
         method: 'POST',

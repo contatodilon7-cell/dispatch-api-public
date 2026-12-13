@@ -285,6 +285,7 @@
     }
     syncTopbarGrowthDock(meData.workspace, meData.sendQuota, isAdmin && !meData.impersonating?.active);
 
+    const isAdminOwner = isAdmin && !meData.impersonating?.active;
     if ($('tab-acerto')) $('tab-acerto').classList.toggle('is-hidden', !isAdmin);
     if ($('view-acerto')) $('view-acerto').classList.toggle('is-admin-hidden', !isAdmin);
     if (!isAdmin && $('view-acerto')?.classList.contains('active')) core()?.switchTab?.('disparo');
@@ -292,6 +293,11 @@
     if ($('view-contas')) $('view-contas').classList.toggle('is-admin-hidden', !isAdmin);
     if ($('tab-seguranca')) $('tab-seguranca').classList.toggle('is-hidden', !isAdmin);
     if ($('view-seguranca')) $('view-seguranca').classList.toggle('is-admin-hidden', !isAdmin);
+    // Internal / admin-only tools stay hidden from standard client workspaces
+    if ($('visaoSimReplyRow')) $('visaoSimReplyRow').style.display = isAdminOwner ? '' : 'none';
+    if ($('btnToggleTracking')) $('btnToggleTracking').style.display = isAdminOwner ? '' : 'none';
+    if (!isAdminOwner && $('trackingPullBox')) $('trackingPullBox').style.display = 'none';
+    renderPlatformGuides();
 
     fillAccountModal();
     await core()?.loadServerThemeIfNeeded();
@@ -1525,15 +1531,17 @@
     const bar = $('whPlatformBar');
     const note = $('whPlatformGuide');
     if (!bar || !note) return;
+    const isAdminOwner = authState.user?.role === 'admin' && !authState.impersonating?.active;
     const platforms = [
       { id: 'kiwify', label: 'Kiwify' },
       { id: 'hotmart', label: 'Hotmart' },
       { id: 'kirvano', label: 'Kirvano' },
       { id: 'shopify', label: 'Shopify' },
       { id: 'yampi', label: 'Yampi' },
-      { id: 'noctra', label: 'Noctra' },
+      ...(isAdminOwner ? [{ id: 'noctra', label: 'Noctra' }] : []),
       { id: 'generic', label: 'n8n / API' },
     ];
+    if (!isAdminOwner && activePlatformGuide === 'noctra') activePlatformGuide = '';
     bar.innerHTML = platforms.map((p) =>
       `<button class="occ-chip" type="button" data-wh-plat="${p.id}" aria-selected="${String(p.id === activePlatformGuide)}">${p.label}</button>`
     ).join('');
@@ -2494,7 +2502,11 @@
         toast('Abrindo WhatsApp comercial para concluir o Pix.', 'warn');
         return;
       }
-      toast(data?.error || 'Configure o Access Token do Mercado Pago em Contas → Cobrança.', 'err');
+      const isAdminOwner = authState.user?.role === 'admin' && !authState.impersonating?.active;
+      const fallbackMsg = isAdminOwner
+        ? 'Configure o Access Token do Mercado Pago em Contas → Cobrança.'
+        : 'Pagamento Pix automático indisponível no momento. Fale com o suporte para ativar agora.';
+      toast(data?.error || fallbackMsg, 'err');
       return;
     }
     activeMpPaymentId = data.paymentId;
@@ -2539,6 +2551,7 @@
       b.setAttribute('aria-selected', String(b.dataset.planoSub === sub));
     });
     if ($('planoPanePlanos')) $('planoPanePlanos').style.display = sub === 'planos' ? '' : 'none';
+    if ($('planoPanePacotes')) $('planoPanePacotes').style.display = sub === 'pacotes' ? '' : 'none';
     if ($('planoPaneGuia')) $('planoPaneGuia').style.display = sub === 'guia' ? '' : 'none';
   }
 
@@ -2549,7 +2562,15 @@
     btn.addEventListener('click', () => switchPlanoSub(btn.dataset.planoJump || 'planos'));
   });
   document.querySelectorAll('[data-jump-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => core()?.switchTab?.(btn.dataset.jumpTab));
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.jumpTab;
+      if (target === 'pacotes') {
+        core()?.switchTab?.('plano');
+        switchPlanoSub('pacotes');
+      } else {
+        core()?.switchTab?.(target);
+      }
+    });
   });
 
   function renderClientBillingCatalog(data) {
@@ -2588,7 +2609,7 @@
     if ($('cliCreditsBal')) $('cliCreditsBal').textContent = credBal.toLocaleString('pt-BR');
     if ($('cliMaxChips')) $('cliMaxChips').textContent = `${channelsCache.length || 1} / ${ws.maxChannels || 1}`;
     if ($('cliAiQuotaMeta')) {
-      $('cliAiQuotaMeta').textContent = aq.unlimited ? 'IA ilimitada' : `IA: ${Number(aq.used || 0)}/${Number(aq.quota || 0)}`;
+      $('cliAiQuotaMeta').textContent = 'IA Copywriter Grátis inclusa';
     }
     if ($('cliMpPill')) {
       $('cliMpPill').textContent = mpPillText;
@@ -2651,7 +2672,7 @@
               <li><strong>${Number(p.sendLimit || 0).toLocaleString('pt-BR')}</strong> disparos no ciclo</li>
               <li>Até <strong>${p.maxChannels}</strong> chip${p.maxChannels > 1 ? 's' : ''} WhatsApp</li>
               <li>Validação WA e Modo Chip Novo</li>
-              <li>Cota IA: ${Number(p.aiQuota || 0).toLocaleString('pt-BR')}/mês</li>
+              <li><strong>IA Copywriter Grátis</strong> inclusa (leitor de oferta)</li>
             </ul>
             <div class="plan-card-cta">
               <button class="btn ${isHighlighted ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(p.key)}">${esc(ctaLabel)}</button>

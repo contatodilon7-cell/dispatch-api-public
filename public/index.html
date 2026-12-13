@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=18" />
-  <link rel="stylesheet" href="/hybrid.css?v=29" />
+  <link rel="stylesheet" href="/hybrid.css?v=30" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -553,9 +553,6 @@
         <button class="tab-btn" role="tab" id="tab-plano" aria-controls="view-plano" aria-selected="false" data-tab="plano" type="button">
           <span>Planos</span>
         </button>
-        <button class="tab-btn" role="tab" id="tab-pacotes" aria-controls="view-pacotes" aria-selected="false" data-tab="pacotes" type="button">
-          <span>Pacotes</span>
-        </button>
         <button class="tab-btn is-hidden" role="tab" id="tab-contas" aria-controls="view-contas" aria-selected="false" data-tab="contas" type="button">
           <span>Contas</span>
         </button>
@@ -647,7 +644,7 @@
               <strong>Respostas recebidas &amp; Auto-Opt-Out</strong>
               <span class="field-meta">escuta ao vivo no WhatsApp</span>
             </div>
-            <div class="wh-sim-row" style="margin-bottom:10px">
+            <div id="visaoSimReplyRow" class="wh-sim-row" style="display:none;margin-bottom:10px">
               <input id="simReplyPhone" class="mono" type="tel" value="5511999991111" placeholder="Número" />
               <input id="simReplyText" type="text" value="SAIR" placeholder="Ex.: SAIR ou Quero fechar!" />
               <button id="btnSimReply" class="btn btn-secondary btn-sm" type="button">Simular resposta</button>
@@ -1100,6 +1097,25 @@
             <span class="section-meta" id="etaLabel">Intervalo mínimo 60s</span>
           </div>
 
+          <div id="filaFlowStrip" class="fila-flow-strip" aria-label="Etapas do disparo">
+            <button id="flowStepCanal" class="fila-flow-step" type="button" data-jump-tab="canal">
+              <span class="fila-flow-num">1</span>
+              <span>Conectar WhatsApp</span>
+            </button>
+            <button id="flowStepLista" class="fila-flow-step" type="button">
+              <span class="fila-flow-num">2</span>
+              <span id="flowStepListaLabel">Subir lista</span>
+            </button>
+            <button id="flowStepCopy" class="fila-flow-step" type="button">
+              <span class="fila-flow-num">3</span>
+              <span>Gerar Copy IA</span>
+            </button>
+            <button id="flowStepGo" class="fila-flow-step" type="button">
+              <span class="fila-flow-num">4</span>
+              <span>Prévia &amp; Disparar</span>
+            </button>
+          </div>
+
           <div id="campChannelRow" class="chip-select-row" style="display:none">
             <label for="campChannelSelect">Chip da fila</label>
             <select id="campChannelSelect"></select>
@@ -1107,13 +1123,13 @@
 
           <div class="panel-box" id="filaStartCard">
             <div class="panel-box-head">
-              <strong>Passo 1 · Manda a lista já</strong>
-              <span class="field-meta">6 colunas, nesta ordem</span>
+              <strong>Comece rápido · Suba sua lista ou teste com modelo</strong>
+              <span class="field-meta">CSV, TXT ou colar direto</span>
             </div>
-            <p class="helper" style="margin-top:0">Nome completo, número com DDI, e-mail, documento (CPF, RFC, DNI ou o que o país usar), valor simulado e a etapa onde a pessoa parou (<code class="inline-code">simulou</code>, <code class="inline-code">pendente</code> ou <code class="inline-code">expirou</code>).</p>
+            <p class="helper" style="margin-top:0">Formato aceito: <code class="inline-code">nome;numero;email;documento;valor;etapa</code> (ou apenas 1 número com DDI por linha).</p>
             <div class="btn-row">
               <button id="btnLoadStarterList" class="btn btn-primary btn-sm" type="button">Carregar lista modelo</button>
-              <button id="btnDownloadStarterCsv" class="btn btn-secondary btn-sm" type="button">Baixar .csv</button>
+              <button id="btnDownloadStarterCsv" class="btn btn-secondary btn-sm" type="button">Baixar .csv exemplo</button>
             </div>
           </div>
 
@@ -1125,24 +1141,23 @@
             <textarea id="phones" class="mono" style="min-height:112px" placeholder="5511999999999;João;simulou;R$ 4.500&#10;5521988887777;Maria;pendente;R$ 2.800"></textarea>
             <div class="list-toolbar">
               <div class="list-toolbar-left">
-                <button id="btnToggleTracking" class="link-btn is-accent" type="button" aria-expanded="false" aria-controls="trackingPullBox" title="Puxar leads direto do painel de tracking">
+                <button id="btnToggleTracking" class="link-btn is-accent" type="button" style="display:none" aria-expanded="false" aria-controls="trackingPullBox" title="Puxar leads direto do painel de tracking">
                   <span id="trkDot" class="trk-dot" aria-hidden="true"></span>Tracking
                 </button>
                 <button id="btnPickBaseQuick" class="link-btn is-accent" type="button" title="Puxar contatos de uma base salva">
-                  Bases
+                  Bases salvas
                 </button>
                 <label class="link-btn file-link-btn" title="Importar lista .csv ou .txt">
                   <input id="csvFileUpload" type="file" accept=".csv,.txt,text/csv,text/plain" />
-                  .CSV/.TXT
+                  Subir .CSV/.TXT
                 </label>
-                <button id="btnLoadSample" class="link-btn" type="button" title="Preencher modelo multi-ocasião">Exemplo</button>
               </div>
               <div class="occ-label-actions">
                 <button id="btnValidateWa" class="link-btn is-accent" type="button" title="Verificar quais números têm WhatsApp ativo e filtrar inválidos">Validar WA</button>
-                <button id="btnDedup" class="link-btn" type="button">Deduplicar</button>
+                <button id="btnDedup" class="link-btn" type="button">Remover duplicados</button>
               </div>
             </div>
-            <p class="helper">Modelo: <code class="inline-code">nome_completo;numero;email;documento;valor_simulado;etapa</code>. Também aceita o formato antigo <code class="inline-code">número;nome;ocasião;obs</code>.</p>
+            <p class="helper">Aceita colunas <code class="inline-code">nome;numero;email;documento;valor_simulado;etapa</code> ou <code class="inline-code">número;nome;ocasião;obs</code>.</p>
 
             <div id="trackingPullBox" class="tracking-pull-box" style="display:none">
               <div class="tracking-pull-head">
@@ -1229,12 +1244,12 @@
 
           <div class="field">
             <div class="field-row">
-              <label id="campMsgLabel" for="campMessage">Texto-base (variáveis + spintax)</label>
+              <label id="campMsgLabel" for="campMessage">Mensagem do disparo (personalizada por cliente)</label>
               <div class="occ-label-actions">
                 <button id="btnCopyGenToggle" class="link-btn is-ai-spark" type="button" aria-expanded="false" aria-controls="copyGenDock" title="Ler uma URL de página/oferta ou briefing e gerar copy de alta conversão com IA">✦ Gerar Copy IA</button>
-                <button id="btnCampMediaToggle" class="link-btn is-accent" type="button" title="Anexar áudio gravado PTT, imagem ou PDF na fila">+ Mídia / PTT</button>
+                <button id="btnCampMediaToggle" class="link-btn is-accent" type="button" title="Anexar áudio gravado PTT, imagem ou PDF na fila">+ Mídia / Áudio</button>
                 <button id="btnToggleOccLibrary" class="link-btn" type="button" title="Abrir modelos por ocasião">Modelos ▾</button>
-                <button id="btnSaveTemplates" class="link-btn is-accent" type="button" style="display:none" title="Salvar modelos de ocasião na VPS">Salvar modelos</button>
+                <button id="btnSaveTemplates" class="link-btn is-accent" type="button" style="display:none" title="Salvar modelos de ocasião na conta">Salvar modelos</button>
               </div>
             </div>
             <div id="copyGenDock" class="copy-gen-dock" style="display:none">
@@ -1340,8 +1355,8 @@
                 <span class="toggle-label">Reescrever com IA</span>
               </label>
               <div class="hybrid-ai-right">
-                <span id="aiStatusBadge" class="ai-pill warn">sem chave</span>
-                <button id="btnToggleAiConfig" class="link-btn" type="button" aria-expanded="false" aria-controls="aiConfigPanel">API própria</button>
+                <span id="aiStatusBadge" class="ai-pill ok">IA grátis ativa</span>
+                <button id="btnToggleAiConfig" class="link-btn" type="button" aria-expanded="false" aria-controls="aiConfigPanel">Configurar IA</button>
               </div>
             </div>
 
@@ -1493,55 +1508,63 @@
             </div>
           </div>
 
-          <div class="grid-3">
-            <div class="field">
-              <label for="interval">Pausa mín.</label>
-              <input id="interval" class="mono" type="number" min="60" value="60" />
-            </div>
-            <div class="field">
-              <label for="intervalMax">Pausa máx.</label>
-              <input id="intervalMax" class="mono" type="number" min="60" value="85" placeholder="Opcional" />
-            </div>
-            <div class="field">
-              <label for="unit">Unidade</label>
-              <select id="unit">
-                <option value="seconds" selected>Segundos</option>
-                <option value="minutes">Minutos</option>
-              </select>
-            </div>
-          </div>
+          <details id="filaAdvancedDetails" class="fila-advanced-box">
+            <summary class="fila-advanced-summary">
+              <span>⚙ Opções avançadas (ritmo, proteção e agendamento)</span>
+              <span id="filaAdvSummaryMeta" class="field-meta">60–85s · Anti-repetição 24h · Validar WA</span>
+            </summary>
+            <div class="fila-advanced-body">
+              <div class="grid-3">
+                <div class="field">
+                  <label for="interval">Pausa mín.</label>
+                  <input id="interval" class="mono" type="number" min="60" value="60" />
+                </div>
+                <div class="field">
+                  <label for="intervalMax">Pausa máx.</label>
+                  <input id="intervalMax" class="mono" type="number" min="60" value="85" placeholder="Opcional" />
+                </div>
+                <div class="field">
+                  <label for="unit">Unidade</label>
+                  <select id="unit">
+                    <option value="seconds" selected>Segundos</option>
+                    <option value="minutes">Minutos</option>
+                  </select>
+                </div>
+              </div>
 
-          <div class="cooldown-strip">
-            <label class="toggle-wrap" for="cooldownToggle">
-              <input id="cooldownToggle" type="checkbox" checked />
-              <span class="toggle-track" aria-hidden="true"><i></i></span>
-              <span class="toggle-label">Evitar reenvio recente</span>
-            </label>
-            <div class="cooldown-hours-wrap">
-              <span>últimas</span>
-              <input id="cooldownHours" class="mono cooldown-hours-input" type="number" min="1" max="720" value="24" aria-label="Horas de bloqueio anti-repetição" />
-              <span>h</span>
+              <div class="cooldown-strip">
+                <label class="toggle-wrap" for="cooldownToggle">
+                  <input id="cooldownToggle" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Evitar reenvio recente</span>
+                </label>
+                <div class="cooldown-hours-wrap">
+                  <span>últimas</span>
+                  <input id="cooldownHours" class="mono cooldown-hours-input" type="number" min="1" max="720" value="24" aria-label="Horas de bloqueio anti-repetição" />
+                  <span>h</span>
+                </div>
+              </div>
+
+              <div class="cooldown-strip" style="margin-top:0">
+                <label class="toggle-wrap" for="campPreCheckWa">
+                  <input id="campPreCheckWa" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Validar WhatsApp antes de enviar</span>
+                </label>
+                <span style="font-size:0.72rem;color:var(--ink-3)">pula inexistentes sem gastar saldo</span>
+              </div>
+
+              <div class="cooldown-strip" style="margin-top:0">
+                <span style="font-size:0.75rem;color:var(--ink-2)">Agendar início (opcional)</span>
+                <div class="occ-label-actions">
+                  <input id="campScheduleAt" class="mono schedule-dt-input" type="datetime-local" aria-label="Agendar data e hora de início da fila" />
+                  <button id="btnClearSchedule" class="link-btn" type="button" style="display:none">Agora</button>
+                </div>
+              </div>
+
+              <p class="helper" style="margin-bottom:0">Fila protegida automaticamente: números bloqueados ou já enviados nas últimas 24h são pulados sem gastar seus créditos.</p>
             </div>
-          </div>
-
-          <div class="cooldown-strip" style="margin-top:0">
-            <label class="toggle-wrap" for="campPreCheckWa">
-              <input id="campPreCheckWa" type="checkbox" checked />
-              <span class="toggle-track" aria-hidden="true"><i></i></span>
-              <span class="toggle-label">Validar WhatsApp antes de enviar</span>
-            </label>
-            <span style="font-size:0.72rem;color:var(--ink-3)">pula inexistentes sem gastar cota</span>
-          </div>
-
-          <div class="cooldown-strip" style="margin-top:0">
-            <span style="font-size:0.75rem;color:var(--ink-2)">Agendar início (opcional)</span>
-            <div class="occ-label-actions">
-              <input id="campScheduleAt" class="mono schedule-dt-input" type="datetime-local" aria-label="Agendar data e hora de início da fila" />
-              <button id="btnClearSchedule" class="link-btn" type="button" style="display:none">Agora</button>
-            </div>
-          </div>
-
-          <p class="helper">Fila persistente em banco (retoma se reiniciar). Números na Blacklist e no cooldown são bloqueados automaticamente.</p>
+          </details>
 
           <div class="btn-row">
             <button id="btnPreview" class="btn btn-secondary" type="button">Gerar prévia</button>
@@ -1582,15 +1605,15 @@
           <div class="section-head">
             <div class="section-title-wrap">
               <h2>Estúdio de Voz</h2>
-              <span id="vsEnginePill" class="sec-shield-pill ok">OPEN-SOURCE · GRÁTIS</span>
+              <span id="vsEnginePill" class="sec-shield-pill ok">VOZ NATURAL · GRÁTIS</span>
             </div>
-            <span id="vsFfmpegBadge" class="mini-tag ok">FFMPEG DSP</span>
+            <span id="vsFfmpegBadge" class="mini-tag ok">ÁUDIO WHATSAPP (PTT)</span>
           </div>
 
           <div class="sub-tabs sec-sub-tabs" role="tablist" aria-label="Módulos do estúdio de voz">
             <button class="sub-tab-btn" type="button" role="tab" data-vs-sub="synth" aria-selected="true">Gerar &amp; Testar</button>
             <button class="sub-tab-btn" type="button" role="tab" data-vs-sub="voices" aria-selected="false">Clonar &amp; Vozes (<span id="vsClonedCount">0</span>)</button>
-            <button class="sub-tab-btn" type="button" role="tab" data-vs-sub="engine" aria-selected="false">Motor Open-Source</button>
+            <button class="sub-tab-btn" type="button" role="tab" data-vs-sub="engine" aria-selected="false">Configurações</button>
           </div>
 
           <!-- VOICE SUB 1: SYNTHESIZE & TEST -->
@@ -1608,7 +1631,7 @@
 
               <div class="grid-2">
                 <div class="field" style="margin-bottom:8px">
-                  <label for="vsVoiceSelect">Voz (Clonada AES-256 ou Pronta)</label>
+                  <label for="vsVoiceSelect">Voz do áudio (Sua voz ou Pronta)</label>
                   <select id="vsVoiceSelect"></select>
                 </div>
                 <div class="field" style="margin-bottom:8px">
@@ -1758,10 +1781,10 @@
           <div id="vsPaneVoices" style="display:none">
             <div class="panel-box">
               <div class="panel-box-head">
-                <strong>Clonar Nova Voz (Criptografada AES-256-GCM)</strong>
-                <span class="mini-tag ok">ZERO CUSTO</span>
+                <strong>Clonar Nova Voz (Privada e Protegida)</strong>
+                <span class="mini-tag ok">GRÁTIS</span>
               </div>
-              <p class="helper" style="margin-top:0">Suba 1 áudio de <strong>10s a 30s</strong> da voz falando normal (pode baixar direto do WhatsApp em <code class="inline-code">.ogg/.mp3/.m4a/.wav</code>). A amostra é condicionada pra 24kHz mono e salva <strong>criptografada</strong> na VPS — e consegue falar em PT-BR, Espanhol Mexicano, Inglês e mais 20 idiomas.</p>
+              <p class="helper" style="margin-top:0">Suba 1 áudio de <strong>10s a 30s</strong> falando normalmente (pode baixar direto do WhatsApp em <code class="inline-code">.ogg/.mp3/.m4a/.wav</code>). Sua voz fica salva de forma privada só na sua conta e pode falar em Português, Espanhol, Inglês e mais 20 idiomas.</p>
 
               <div class="grid-2">
                 <div class="field" style="margin-bottom:8px">
@@ -1832,14 +1855,14 @@
               <audio id="vsClonePreviewAudio" controls style="display:none;width:100%;height:30px;margin-bottom:8px"></audio>
 
               <div class="btn-row">
-                <button id="btnVsSaveClone" class="btn btn-primary btn-sm" type="button">Salvar &amp; Criptografar Voz</button>
+                <button id="btnVsSaveClone" class="btn btn-primary btn-sm" type="button">Salvar Minha Voz</button>
                 <span id="vsCloneStatus" class="inline-status"></span>
               </div>
             </div>
 
             <div class="section-head" style="margin-top:8px">
               <h2>Minhas Vozes Clonadas</h2>
-              <span class="section-meta">AES-256-GCM na VPS</span>
+              <span class="section-meta">Privadas na sua conta</span>
             </div>
             <div id="vsProfilesList" class="item-list" style="margin-bottom:14px">
               <div class="stage-feed-empty">Nenhuma voz clonada salva ainda.</div>
@@ -1876,10 +1899,10 @@
           <div id="vsPaneEngine" style="display:none">
             <div class="panel-box">
               <div class="panel-box-head">
-                <strong>Motor Open-Source de Clonagem &amp; Síntese</strong>
+                <strong>Configurações do Motor de Voz (Grátis por padrão)</strong>
                 <span class="mini-tag ok">R$ 0 PADRÃO</span>
               </div>
-              <p class="helper" style="margin-top:0">Por padrão, o Dispatch roda <strong>100% open-source e grátis</strong>: para <strong>Vozes Clonadas</strong> usa <strong>Coqui XTTS-v2 (sem cota ZeroGPU · 17 idiomas)</strong> e <strong>Chatterbox Multilingual</strong> (com Token HF gratuito ou Google Colab T4 GPU grátis para qualidade máxima ~1,5s). O filtro DSP usa EBU R128 limpo sem distorção.</p>
+              <p class="helper" style="margin-top:0">Por padrão, a síntese e clonagem de voz já funcionam <strong>100% grátis</strong> em formato natural de áudio de WhatsApp (PTT). Você só precisa mexer abaixo se quiser conectar um servidor próprio ou API externa opcional.</p>
 
               <div class="field" style="margin-bottom:8px">
                 <label for="vsCfgMode">Modo do motor</label>
@@ -2431,21 +2454,21 @@
           </details>
         </div>
 
-        <!-- VIEW: PLANOS & INSTRUÇÕES (CLIENTES E ADMIN) -->
+        <!-- VIEW: PLANOS, PACOTES & INSTRUÇÕES (UNIFICADO) -->
         <div id="view-plano" class="view" role="tabpanel" aria-labelledby="tab-plano">
           <div class="section-head">
             <div class="section-title-wrap">
-              <h2>Planos &amp; Instruções</h2>
+              <h2>Planos &amp; Créditos</h2>
             </div>
             <div class="occ-label-actions">
-              <button class="link-btn is-accent" type="button" data-jump-tab="pacotes">+ Pacotes de créditos</button>
               <button id="btnReloadPlano" class="link-btn" type="button">Atualizar</button>
             </div>
           </div>
 
-          <div class="sec-sub-tabs" role="tablist" aria-label="Subseções de planos e guia" style="margin-bottom:12px">
-            <button class="sub-tab-btn" type="button" data-plano-sub="planos" aria-selected="true">Assinaturas (Planos)</button>
-            <button class="sub-tab-btn" type="button" data-plano-sub="guia" aria-selected="false">Instruções (Guia Rápido)</button>
+          <div class="sec-sub-tabs" role="tablist" aria-label="Subseções de planos, pacotes e guia" style="margin-bottom:12px">
+            <button class="sub-tab-btn" type="button" data-plano-sub="planos" aria-selected="true">Planos</button>
+            <button class="sub-tab-btn" type="button" data-plano-sub="pacotes" aria-selected="false">Pacotes de Créditos</button>
+            <button class="sub-tab-btn" type="button" data-plano-sub="guia" aria-selected="false">Guia Rápido</button>
           </div>
 
           <!-- SUB-PANE 1: PLANOS -->
@@ -2491,7 +2514,7 @@
               </div>
               <div class="btn-row" style="margin-top:10px;justify-content:space-between;align-items:center">
                 <span class="helper" style="margin:0">Precisa só de disparos avulsos sem trocar de plano?</span>
-                <button class="link-btn is-accent" type="button" data-jump-tab="pacotes">Ver Pacotes →</button>
+                <button class="link-btn is-accent" type="button" data-plano-jump="pacotes">Ver Pacotes de Créditos →</button>
               </div>
             </div>
 
@@ -2530,8 +2553,8 @@
                 <div class="guide-step">
                   <span class="guide-step-num">3</span>
                   <div class="guide-step-body">
-                    <strong>Suba sua lista ou puxe direto do Tracking (aba Fila)</strong>
-                    <p>Cole no formato <code class="inline-code">nome;numero;email;documento;valor;etapa</code>, suba um <code class="inline-code">.CSV</code> ou clique em <strong>Tracking</strong>. Mantenha <strong>Validar WhatsApp antes de enviar</strong> ativado: números sem WhatsApp são pulados sem gastar sua cota.</p>
+                    <strong>Suba sua lista na aba Fila</strong>
+                    <p>Cole no formato <code class="inline-code">nome;numero;email;documento;valor;etapa</code> ou suba um arquivo <code class="inline-code">.CSV/.TXT</code>. Mantenha <strong>Validar WhatsApp antes de enviar</strong> ativado: números sem WhatsApp são pulados sem gastar sua cota.</p>
                   </div>
                 </div>
                 <div class="guide-step">
@@ -2553,7 +2576,7 @@
                 <button class="btn btn-primary btn-sm" type="button" data-jump-tab="canal">Ir para Canal (QR)</button>
                 <button class="btn btn-secondary btn-sm" type="button" data-jump-tab="fila">Ir para Fila</button>
                 <button class="btn btn-secondary btn-sm" type="button" data-plano-jump="planos">Ver Planos</button>
-                <button class="btn btn-secondary btn-sm" type="button" data-jump-tab="pacotes">Ver Pacotes</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-plano-jump="pacotes">Ver Pacotes</button>
               </div>
             </div>
 
@@ -2581,70 +2604,59 @@
               </div>
             </div>
           </div>
-        </div>
+          <!-- SUB-PANE 3: PACOTES DE CRÉDITOS -->
+          <div id="planoPanePacotes" style="display:none">
+            <div class="sec-kpi-grid" style="margin-bottom:12px">
+              <div class="sec-kpi-card">
+                <span class="sec-kpi-label">Saldo de créditos</span>
+                <strong id="pkgCreditsBal" class="sec-kpi-val">0</strong>
+                <span class="sec-kpi-sub">Nunca expiram</span>
+              </div>
+              <div class="sec-kpi-card">
+                <span class="sec-kpi-label">Restante do plano</span>
+                <strong id="pkgCycleLeft" class="sec-kpi-val">—</strong>
+                <span id="pkgCycleMeta" class="sec-kpi-sub">Cota do ciclo atual</span>
+              </div>
+              <div class="sec-kpi-card">
+                <span class="sec-kpi-label">Total disponível</span>
+                <strong id="pkgTotalAvail" class="sec-kpi-val">—</strong>
+                <span class="sec-kpi-sub">Plano + créditos extras</span>
+              </div>
+              <div class="sec-kpi-card">
+                <span class="sec-kpi-label">Ordem de uso</span>
+                <strong class="sec-kpi-val" style="font-size:0.86rem">1º Plano</strong>
+                <span class="sec-kpi-sub">2º Créditos extras</span>
+              </div>
+            </div>
 
-        <!-- VIEW: PACOTES DE CRÉDITOS DE DISPARO (SEPARADO) -->
-        <div id="view-pacotes" class="view" role="tabpanel" aria-labelledby="tab-pacotes">
-          <div class="section-head">
-            <div class="section-title-wrap">
-              <h2>Pacotes de Créditos</h2>
+            <div class="panel-box" style="margin-bottom:12px">
+              <div class="panel-box-head">
+                <strong>Pacotes de Créditos Avulsos</strong>
+                <span id="pkgMpPill" class="field-meta">Pix instantâneo · nunca expiram</span>
+              </div>
+              <div class="conv-lead">
+                <h3>Não pare sua campanha no meio da conversão.</h3>
+                <p>A partir de <strong>24,2 centavos por lead</strong>, uma única venda já paga o pacote inteiro — créditos avulsos não vencem.</p>
+              </div>
+              <div id="clientCreditsGrid" class="credit-cards-grid">
+                <div class="stage-feed-empty">Carregando pacotes...</div>
+              </div>
+              <div class="conv-footnote">
+                Liberação automática via Pix · Números sem WhatsApp não gastam saldo · Créditos extras não expiram · Sem fidelidade
+              </div>
+              <div class="btn-row" style="margin-top:10px;justify-content:space-between;align-items:center">
+                <span class="helper" style="margin:0">Quer liberar mais chips simultâneos e subir de nível?</span>
+                <button class="link-btn is-accent" type="button" data-plano-jump="planos">Ver Níveis &amp; Planos →</button>
+              </div>
             </div>
-            <div class="occ-label-actions">
-              <button class="link-btn is-accent" type="button" data-jump-tab="plano">Ver Planos</button>
-              <button id="btnReloadPacotes" class="link-btn" type="button">Atualizar</button>
-            </div>
-          </div>
 
-          <div class="sec-kpi-grid" style="margin-bottom:12px">
-            <div class="sec-kpi-card">
-              <span class="sec-kpi-label">Saldo de créditos</span>
-              <strong id="pkgCreditsBal" class="sec-kpi-val">0</strong>
-              <span class="sec-kpi-sub">Nunca expiram</span>
-            </div>
-            <div class="sec-kpi-card">
-              <span class="sec-kpi-label">Restante do plano</span>
-              <strong id="pkgCycleLeft" class="sec-kpi-val">—</strong>
-              <span id="pkgCycleMeta" class="sec-kpi-sub">Cota do ciclo atual</span>
-            </div>
-            <div class="sec-kpi-card">
-              <span class="sec-kpi-label">Total disponível</span>
-              <strong id="pkgTotalAvail" class="sec-kpi-val">—</strong>
-              <span class="sec-kpi-sub">Plano + créditos extras</span>
-            </div>
-            <div class="sec-kpi-card">
-              <span class="sec-kpi-label">Ordem de uso</span>
-              <strong class="sec-kpi-val" style="font-size:0.86rem">1º Plano</strong>
-              <span class="sec-kpi-sub">2º Créditos extras</span>
-            </div>
-          </div>
-
-          <div class="panel-box" style="margin-bottom:12px">
-            <div class="panel-box-head">
-              <strong>Pacotes de Créditos</strong>
-              <span id="pkgMpPill" class="field-meta">Pix instantâneo · nunca expiram</span>
-            </div>
-            <div class="conv-lead">
-              <h3>Não pare sua campanha no meio da conversão.</h3>
-              <p>A partir de <strong>24,2 centavos por lead</strong>, uma única venda já paga o pacote inteiro — créditos avulsos não vencem.</p>
-            </div>
-            <div id="clientCreditsGrid" class="credit-cards-grid">
-              <div class="stage-feed-empty">Carregando pacotes...</div>
-            </div>
-            <div class="conv-footnote">
-              Liberação automática via Pix · Números sem WhatsApp não gastam saldo · Créditos extras não expiram · Sem fidelidade
-            </div>
-            <div class="btn-row" style="margin-top:10px;justify-content:space-between;align-items:center">
-              <span class="helper" style="margin:0">Quer liberar mais chips simultâneos e subir de nível?</span>
-              <button class="link-btn is-accent" type="button" data-jump-tab="plano">Ver Níveis &amp; Planos →</button>
-            </div>
-          </div>
-
-          <div class="panel-box">
-            <div class="panel-box-head">
-              <strong>Histórico de recargas de pacotes (Pix)</strong>
-            </div>
-            <div id="clientPkgOrdersList" class="item-list">
-              <div class="stage-feed-empty">Nenhuma recarga de pacote gerada ainda.</div>
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Histórico de recargas de pacotes (Pix)</strong>
+              </div>
+              <div id="clientPkgOrdersList" class="item-list">
+                <div class="stage-feed-empty">Nenhuma recarga de pacote gerada ainda.</div>
+              </div>
             </div>
           </div>
         </div>
@@ -3744,8 +3756,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=37" defer></script>
-  <script src="/workspace.js?v=18" defer></script>
-  <script src="/voice-studio.js?v=4" defer></script>
+  <script src="/app.js?v=38" defer></script>
+  <script src="/workspace.js?v=19" defer></script>
+  <script src="/voice-studio.js?v=5" defer></script>
 </body>
 </html>

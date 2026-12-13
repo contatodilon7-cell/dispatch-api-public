@@ -3222,3 +3222,91 @@ html[data-layout="wide"] .view.active {
   box-shadow: 0 0 0 2px rgba(0, 194, 71, 0.18);
   transition: border-color 220ms ease, box-shadow 220ms ease;
 }
+
+/* ===== Fluxo 1-2-3-4 & Gaveta Avançada da Fila (v3.8) ===== */
+.fila-flow-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.fila-flow-step {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+.fila-flow-step:hover {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.08);
+  color: var(--ink);
+}
+.fila-flow-step.is-done {
+  border-color: rgba(0, 194, 71, 0.36);
+  background: rgba(0, 194, 71, 0.07);
+  color: #bbf7d0;
+}
+.fila-flow-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+  flex-shrink: 0;
+}
+.fila-flow-step.is-done .fila-flow-num {
+  background: rgba(0, 194, 71, 0.24);
+  color: #86efac;
+}
+@media (max-width: 720px) {
+  .fila-flow-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.fila-advanced-box {
+  margin: 8px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.24);
+}
+.fila-advanced-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+}
+.fila-advanced-summary::-webkit-details-marker { display: none; }
+.fila-advanced-summary:hover { color: var(--ink); }
+.fila-advanced-box[open] .fila-advanced-summary {
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+.fila-advanced-body {
+  padding: 12px;
+}

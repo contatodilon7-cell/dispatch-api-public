@@ -814,6 +814,11 @@
   }
 
   function switchTab(name) {
+    let targetSub = '';
+    if (name === 'pacotes') {
+      name = 'plano';
+      targetSub = 'pacotes';
+    }
     if (document.body.classList.contains('account-locked') && name !== 'plano') {
       showToast('Ative um plano via Pix para liberar esta aba.', 'warn');
       name = 'plano';
@@ -824,6 +829,9 @@
     document.querySelectorAll('.view').forEach((v) => {
       v.classList.toggle('active', v.id === 'view-' + name);
     });
+    if (targetSub === 'pacotes') {
+      document.querySelector('[data-plano-sub="pacotes"]')?.click();
+    }
     const bodyEl = document.querySelector('.console-body');
     if (bodyEl) bodyEl.scrollTop = 0;
   }
@@ -1668,7 +1676,15 @@
     }
   });
 
-  const BUILTIN_VAR_CHIPS = new Set(['primeiro_nome', 'nome', 'ocasiao', 'obs', 'saudacao', 'phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel']);
+  const BUILTIN_VAR_CHIPS = new Set([
+    'primeiro_nome', 'nome', 'nome_completo', 'full_name', 'nombre', 'cliente',
+    'email', 'e_mail', 'correo', 'mail',
+    'documento', 'cpf', 'rfc', 'curp', 'dni', 'cedula', 'doc',
+    'valor_simulado', 'valor', 'monto', 'amount',
+    'etapa', 'onde_parou', 'estagio', 'stage', 'status',
+    'ocasiao', 'obs', 'saudacao',
+    'phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel', 'chat_id',
+  ]);
   const PHONE_HEADERS_C = new Set(['phone', 'telefone', 'numero', 'num', 'celular', 'whatsapp', 'zap', 'wpp', 'fone', 'contato', 'destino', 'tel', 'chat_id']);
   const OCC_HEADERS_C = new Set(['ocasiao', 'assunto', 'motivo', 'campanha', 'tema', 'evento', 'produto', 'servico', 'contexto', 'occasion', 'tipo', 'etapa', 'onde_parou', 'estagio', 'stage']);
   const KNOWN_COL_HEADERS_C = new Set(['nome', 'name', 'cliente', 'nome_completo', 'nombre', 'full_name', 'ocasiao', 'assunto', 'motivo', 'obs', 'observacao', 'detalhes', 'email', 'e_mail', 'correo', 'mail', 'valor_simulado', 'valor', 'monto', 'valor_pedido', 'status_pagamento', 'onde_parou', 'etapa', 'estagio', 'stage', 'documento', 'cpf', 'rfc', 'curp', 'dni', 'cedula', 'doc', ...PHONE_HEADERS_C]);
@@ -1848,8 +1864,8 @@
     if (labelEl) {
       if (activeOccKey === 'default') {
         labelEl.textContent = lastDetectedOccs.length
-          ? 'Texto padrão (ocasiões sem modelo)'
-          : 'Texto-base (variáveis + spintax)';
+          ? 'Mensagem padrão (ocasiões sem modelo)'
+          : 'Mensagem do disparo (personalizada por cliente)';
       } else {
         const cnt = detectedMap.get(activeOccKey);
         labelEl.textContent = `Modelo · ${activeOccKey}${cnt ? ` (${cnt})` : ''}`;
@@ -2376,7 +2392,17 @@
     const bar = $('varChipsBar');
     if (!bar) return;
     bar.querySelectorAll('.var-chip.is-custom').forEach((el) => el.remove());
-    customCols.slice(0, 10).forEach((col) => {
+    const existingKeys = new Set();
+    bar.querySelectorAll('.var-chip[data-insert-var]').forEach((el) => {
+      const m = String(el.dataset.insertVar || '').match(/^\{\{([^|}]+)/);
+      if (m) existingKeys.add(normKeyClient(m[1]));
+    });
+    const added = new Set();
+    customCols.forEach((col) => {
+      const nk = normKeyClient(col);
+      if (!nk || BUILTIN_VAR_CHIPS.has(nk) || existingKeys.has(nk) || added.has(nk)) return;
+      if (added.size >= 10) return;
+      added.add(nk);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'var-chip is-custom';
@@ -2444,12 +2470,57 @@
     } else {
       $('etaLabel').textContent = maxSec > minSec ? `Ritmo ${fmtInterval(minSec)}–${fmtInterval(maxSec)}` : 'Intervalo mínimo 60s';
     }
+
+    // Auto-collapse starter box once user has contacts, and update 4-step flow strip + advanced summary
+    if ($('filaStartCard')) {
+      $('filaStartCard').style.display = info.count > 0 ? 'none' : '';
+    }
+    if ($('flowStepLista')) {
+      $('flowStepLista').classList.toggle('is-done', info.count > 0);
+    }
+    if ($('flowStepListaLabel')) {
+      $('flowStepListaLabel').textContent = info.count > 0
+        ? `Lista (${info.count})`
+        : 'Subir lista';
+    }
+    if ($('flowStepCopy')) {
+      const hasMsg = Boolean(String($('campMessage')?.value || '').trim());
+      $('flowStepCopy').classList.toggle('is-done', hasMsg);
+    }
+    if ($('filaAdvSummaryMeta')) {
+      const parts = [maxSec > minSec ? `${fmtInterval(minSec)}–${fmtInterval(maxSec)}` : `${fmtInterval(minSec)}`];
+      if ($('cooldownToggle')?.checked) parts.push(`Anti-repetição ${getCooldownHours()}h`);
+      if ($('campPreCheckWa')?.checked) parts.push('Validar WA');
+      if ($('campScheduleAt')?.value) parts.push('Agendado');
+      $('filaAdvSummaryMeta').textContent = parts.join(' · ');
+    }
   }
   $('phones').addEventListener('input', () => { updateQueuePreview(); markPreviewStaleIfNeeded(); });
   $('campMessage').addEventListener('input', () => {
     syncActiveOccasionText();
+    if ($('flowStepCopy')) $('flowStepCopy').classList.toggle('is-done', Boolean($('campMessage').value.trim()));
     renderOccasionBar();
     markPreviewStaleIfNeeded();
+  });
+  $('cooldownToggle')?.addEventListener('change', updateQueuePreview);
+  $('cooldownHours')?.addEventListener('input', updateQueuePreview);
+  $('campPreCheckWa')?.addEventListener('change', updateQueuePreview);
+  $('campScheduleAt')?.addEventListener('change', updateQueuePreview);
+  $('flowStepLista')?.addEventListener('click', () => {
+    $('phones')?.focus();
+    $('phones')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+  $('flowStepCopy')?.addEventListener('click', () => {
+    const dock = $('copyGenDock');
+    if (dock && dock.style.display === 'none') {
+      $('btnCopyGenToggle')?.click();
+    }
+    $('copyGenUrl')?.focus();
+    dock?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+  $('flowStepGo')?.addEventListener('click', () => {
+    $('btnPreview')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('btnPreview')?.focus();
   });
   $('cooldownToggle')?.addEventListener('change', () => {
     if ($('cooldownHours')) $('cooldownHours').disabled = !$('cooldownToggle').checked;
@@ -3053,6 +3124,15 @@
         trackingState.baseUrl = data.tracking.baseUrl || '';
         if (data.tracking.source) trackingState.source = data.tracking.source;
         renderTrackingStatusUI();
+        if (trackingState.configured && $('btnToggleTracking')) {
+          $('btnToggleTracking').style.display = '';
+        }
+      }
+
+      if ($('flowStepCanal')) {
+        $('flowStepCanal').classList.toggle('is-done', Boolean(wa.ready));
+        const span = $('flowStepCanal').querySelector('span:last-child');
+        if (span) span.textContent = wa.ready ? 'WhatsApp ativo' : 'Conectar WhatsApp';
       }
 
       const chipsInfo = wa.totalChannels > 1 ? ` (${wa.readyCount}/${wa.totalChannels} chips)` : '';

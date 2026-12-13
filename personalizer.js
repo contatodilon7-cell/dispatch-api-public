@@ -218,11 +218,11 @@ const CREATIVITY_TEMPS = {
 };
 
 export const DEFAULT_OCCASION_TEMPLATES = {
-  default: '{Oi|Olá|Salve} {{primeiro_nome|tudo bem}}, {{saudacao}}! Passando rapidinho sobre {{ocasiao|seu atendimento}}.',
-  simulou: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Vi que você fez uma simulação de {{valor_simulado|seu atendimento}} e parou antes de finalizar. Ficou alguma dúvida que eu possa te ajudar?',
-  pendente: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Notei que seu pagamento de {{valor_pedido|valor_simulado|seu pedido}} ainda consta como pendente. Precisa de ajuda ou quer que eu reenvie os dados?',
-  expirou: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Seu pagamento anterior de {{valor_pedido|valor_simulado|seu pedido}} expirou antes de concluir. Se quiser finalizar, consigo gerar um novo agora pra você.',
-  pos_venda: '{Oi|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}! Passando pra confirmar que está tudo certo com seu pedido. Qualquer dúvida, pode chamar aqui.',
+  default: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! Vi seu interesse em {{ocasiao|nosso atendimento}} e quis te chamar por aqui — como posso te ajudar agora?',
+  simulou: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! Vi aqui que você simulou {{valor_simulado|sua condição}} e parou antes de finalizar. Travou em alguma parte ou ficou alguma dúvida rápida?',
+  pendente: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! Seu pagamento de {{valor_pedido|valor_simulado|seu pedido}} ainda aparece em aberto aqui. Quer que eu te reenvie o código agora pra já liberar?',
+  expirou: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! O código anterior de {{valor_pedido|valor_simulado|seu pedido}} venceu antes de confirmar. Ainda consegue ativar hoje — quer que eu gere um novo agora?',
+  pos_venda: '{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}! Tudo confirmado por aqui com seu pedido. Já conseguiu acessar certinho ou precisa de ajuda no primeiro passo?',
 };
 
 const OCCASION_ALIASES = {
@@ -795,7 +795,17 @@ export function cleanRenderedText(text) {
         .replace(/\[\s*\]/g, '')
         .replace(/[ \t]{2,}/g, ' ')
         .replace(/\s+([,.;!?])/g, '$1')
+        .replace(/,\s*,+/g, ',')
         .replace(/([(\[])\s+/g, '$1')
+        .replace(/^(Oi|Olá|Ola|Fala|Opa|Salve),?\s+([A-ZÀ-Ú][a-zà-úçãõéêíóôú]{1,22})\?(?=\s|$)/g, (m, g, n) => (
+          /^(Tudo|Como|Beleza|Bora|Você|Voce|Quem|Qual|Onde)$/i.test(n) ? m : `${g} ${n}, tudo bem?`
+        ))
+        .replace(/^(Hola),?\s+([A-ZÀ-Ú][a-zà-úñáéíóú]{1,22})\?(?=\s|$)/g, (m, g, n) => (
+          /^(Todo|Como|Cómo|Qué|Que)$/i.test(n) ? m : `${g} ${n}, ¿todo bien?`
+        ))
+        .replace(/^(Hey|Hi),?\s+([A-Z][a-z]{1,22})\?(?=\s|$)/g, (m, g, n) => (
+          /^(There|All|How|What)$/i.test(n) ? m : `${g} ${n}!`
+        ))
         .trim()
     )
     .join('\n')
@@ -1537,6 +1547,19 @@ function normalizeMustacheVars(text, knownVars = []) {
     }
     return match;
   });
+  // Fix awkward greeting punctuation like "{Oi|Olá}, {{primeiro_nome|tudo bem}}?" -> "{Oi|Olá} {{primeiro_nome}}! {Tudo bem|Tudo certo}?"
+  out = out.replace(
+    /(^|\n)(\s*(?:\{[^{}\n]*\|[^{}\n]*\}|Oi|Olá|Ola|Fala|Opa|Salve))[,\s]+\{\{\s*primeiro_nome\s*\|\s*tudo\s+(?:bem|certo)\s*\}\}\s*\?/gim,
+    '$1$2 {{primeiro_nome}}! {Tudo bem|Tudo certo}?'
+  );
+  out = out.replace(
+    /(^|\n)(\s*(?:\{[^{}\n]*\|[^{}\n]*\}|Hola|Qué tal|Que tal))[,\s]+\{\{\s*primeiro_nome\s*\|\s*todo\s+bien\s*\}\}\s*\?/gim,
+    '$1$2 {{primeiro_nome}}! {¿Todo bien|¿Cómo estás}?'
+  );
+  out = out.replace(
+    /(^|\n)(\s*(?:\{[^{}\n]*\|[^{}\n]*\}|Oi|Olá|Ola|Fala|Opa|Salve|Hola|Hey|Hi))[,\s]+\{\{\s*primeiro_nome\s*\}\}\s*\?/gim,
+    '$1$2 {{primeiro_nome}}!'
+  );
   // Remove stray trailing closing braces occasionally appended by open models (e.g. "ajudar?}}")
   out = out.replace(/([.!?…])\s*\}{1,2}\s*$/g, '$1');
   return out;
@@ -1817,8 +1840,8 @@ export function buildSmartHeuristicCopy({
 
     // Português (BR)
     const open = isAudio
-      ? `{Oi|Fala|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}... tô te mandando esse áudio rapidinho por conta do seu registro em ${offerName}.`
-      : `{Oi|Fala|Olá} {{primeiro_nome|tudo bem}}, {{saudacao}}!`;
+      ? `{Oi|Fala|Opa} {{primeiro_nome}}, {{saudacao}}... tô te mandando esse áudio rapidinho por conta do seu registro em ${offerName}.`
+      : `{Oi|Fala|Opa} {{primeiro_nome}}, {{saudacao}}!`;
     if (occ === 'simulou') {
       if (isShort) {
         return `${open}\nVi que você avançou em *${offerName}* (${valSim})${stageVar ? ` e travou em ${stageVar}` : ''}. ${benefitSentence}\nQuer que eu te ajude a finalizar agora em 1 minuto?`;
@@ -1981,26 +2004,31 @@ export async function generateCampaignCopyWithAI({
   const currentOccDesc = occGuides[occKey] || `Lead na ocasião "${occKey}". Crie copy sob medida para esse momento exato do funil.`;
 
   const systemPrompt = [
-    'Você é um copywriter sênior especialista em resposta direta, psicologia de persuasão e fechamento X1 no WhatsApp.',
-    'Sua missão é transformar o conteúdo real de uma página/oferta (ou briefing) em mensagens de WhatsApp de ALTÍSSIMA CONVERSÃO — humanas, específicas ao nicho, persuasivas e prontas para disparo.',
+    'Você é um copywriter sênior de resposta direta (Direct Response) especialista em fechamento X1 no WhatsApp.',
+    'Sua missão é transformar o conteúdo real de uma página/oferta (ou briefing) em mensagens de WhatsApp que realmente geram RESPOSTA e VENDA — com ritmo de conversa humana de 1-para-1, zero cara de robô, zero tom de SAC ou panfleto.',
     '',
     `Idioma obrigatório das copys: ${langInstruction}`,
     `Nicho / Mercado (${nicheObj.label}): ${nicheObj.strategy}`,
     `Estilo escolhido (${styleObj.label}): ${styleObj.guide}`,
     '',
-    'ARQUITETURA DE PERSUASÃO (aplique naturalmente sem parecer texto engessado):',
-    '- Gancho (Pattern Interrupt): abra mencionando algo específico da oferta/contexto do cliente, nunca com frases genéricas.',
-    '- Conexão / Benefício / Mecanismo: traduza o que a oferta entrega de valor concreto para a vida/bolso/necessidade do cliente (use detalhes reais lidos da página ou do briefing).',
-    '- Quebra sutil de objeção ou prova de segurança adequada ao nicho.',
-    '- Micro-CTA de baixo atrito: feche com 1 pergunta simples e direta que gera resposta rápida no WhatsApp.',
+    'ARQUITETURA DE PERSUASÃO X1 (aplique com naturalidade, sem rótulos):',
+    '- Abertura limpa e real: NUNCA use ponto de interrogação logo após {{primeiro_nome}} (ex.: NUNCA escreva "Oi, {{primeiro_nome|tudo bem}}?" porque quando entra o nome vira "Oi, Ana?"). Use sempre "{Oi|Fala|Opa} {{primeiro_nome}}, {{saudacao}}!" ou "{Oi|Olá} {{primeiro_nome}}! {Tudo certo|Tudo bem}?".',
+    '- Gancho (Pattern Interrupt): vá direto ao ponto conectando a dor, desejo ou etapa real do lead com um detalhe concreto da oferta (não recite ficha técnica como um catálogo).',
+    '- Benefício tangível + Quebra de objeção: mostre em 1 ou 2 linhas curtas o resultado prático ou o alívio real que a oferta entrega e tire o principal atrito (tempo, complexidade, segurança ou código vencido).',
+    '- Micro-CTA irresistível: feche com 1 pergunta curta, fechada ou binária, fácil de responder com 1 palavra no celular.',
+    '',
+    'EXEMPLO DE CONTRASTE (APRENDA A DIFERENÇA):',
+    '✗ RUIM (tom de SAC / panfleto — NUNCA ESCREVA ASSIM): "Olá, Ana? O treinamento custa R$ 297 e traz scripts prontos e mentoria. Estamos à disposição. Quer que eu te envie o link para conhecer?"',
+    '✓ BOM (X1 WhatsApp que converte): "{Oi|Fala} {{primeiro_nome}}, {{saudacao}}!\n\nVi que você olhou o *Método X* e parou antes de finalizar. A maioria trava achando que não vai ter tempo pra aplicar, mas os scripts já vêm prontos pra copiar e colar em 10 minutos.\n\nAinda consigo segurar a condição com bônus hoje — quer que eu te mande o link direto ou ficou alguma dúvida pontual?"',
     '',
     'REGRAS INEGOCIÁVEIS DE QUALIDADE:',
-    '1. PROIBIDO gerar mensagens genéricas ou preguiçosas do tipo "Passando rapidinho", "Espero que esteja bem", "Ficou alguma dúvida?", "Estamos à disposição". Traga elementos REAIS da oferta/página lida (nome da oferta/produto/causa, promessa concreta, benefício tangível, diferencial, garantia ou link se fornecido).',
-    '2. USE as variáveis dinâmicas da lista do operador SEMPRE com CHAVES DUPLAS {{...}} de forma ORGÂNICA dentro da frase (ex.: {{primeiro_nome|tudo bem}}, {{valor_simulado|seu valor}}, {{valor_pedido|seu pedido}}). NUNCA use chave simples em variáveis e NUNCA empilhe variáveis soltas no final da mensagem.',
-    '3. INCLUA spintax leve e natural com chave simples (ex.: {Oi|Olá|Fala} ou {tudo bem|tudo certo}) em 2 ou 3 pontos da mensagem para variar cada disparo sem quebrar a leitura.',
-    '4. NÃO invente preços, porcentagens, prazos ou bônus que não estejam na página/briefing ou nas variáveis da lista.',
-    '5. Formate com quebras de linha curtas de WhatsApp real (1 a 3 frases curtas por parágrafo), exceto se o estilo for Roteiro p/ Áudio PTT (texto corrido falado, sem emojis e sem asteriscos).',
-    '6. Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown em volta, sem comentários).',
+    '1. BANIDO usar frases de SAC/robô: "Passando rapidinho", "Espero que esteja bem", "Estamos à disposição", "Obrigado pela atenção", "Gostaria de apresentar", "Quer que eu te envie o link para conhecer?", "Caso tenha interesse".',
+    '2. Traga elementos REAIS da oferta/página lida (nome da oferta/produto/causa, benefício específico, mecanismo, diferencial, garantia ou valor).',
+    '3. USE as variáveis dinâmicas da lista SEMPRE com CHAVES DUPLAS {{...}} de forma ORGÂNICA dentro da frase (ex.: {{primeiro_nome}}, {{saudacao}}, {{valor_simulado|seu valor}}, {{valor_pedido|seu pedido}}). NUNCA use chave simples em variáveis e NUNCA empilhe variáveis soltas no final.',
+    '4. INCLUA spintax leve e natural com chave simples (ex.: {Oi|Olá|Fala} ou {agora|hoje}) em 2 ou 3 pontos da mensagem para variar cada disparo sem quebrar a leitura.',
+    '5. NÃO invente preços, descontos, porcentagens, prazos ou bônus que não estejam na página/briefing ou nas variáveis da lista.',
+    '6. Formate em 2 a 4 blocos curtos de WhatsApp real (1 a 2 frases por bloco, fáceis de ler no celular), exceto se o estilo for Roteiro p/ Áudio PTT (texto corrido falado, sem emojis e sem asteriscos).',
+    '7. Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown em volta, sem comentários).',
   ].join('\n');
 
   const varsInfo = cleanVars.length
@@ -2155,10 +2183,11 @@ export async function rewriteWithAI({
     'Regras obrigatórias:',
     '1. Retorne SOMENTE o texto final da mensagem pronta para enviar no WhatsApp, sem explicações, sem títulos, sem aspas em volta e sem markdown de código.',
     '2. PRESERVE exatamente qualquer valor monetário, data, horário, código, chave PIX/CLABE, telefone ou link presente na mensagem-base ou nos dados do cliente.',
-    '3. PRESERVE a força persuasiva, os benefícios concretos da oferta e o gancho/CTA do texto-base — NÃO dilua em frases genéricas tipo "Passando rapidinho" ou "Espero que esteja bem".',
-    '4. NUNCA invente valores, descontos, datas, prazos ou links que não foram informados.',
-    '5. Integre os dados do cliente (nome, etapa, oferta, valor, observação) com naturalidade; não jogue rótulos crus como "Ocasião:" nem empilhe dados soltos.',
-    '6. Mantenha no idioma da mensagem-base (padrão português do Brasil) e com estrutura limpa de WhatsApp.',
+    '3. PRESERVE a força persuasiva, os benefícios concretos da oferta e o gancho/CTA do texto-base — NÃO dilua em frases de SAC tipo "Passando rapidinho", "Espero que esteja bem", "Estamos à disposição" ou "Quer que eu te envie o link para conhecer?".',
+    '4. NUNCA coloque interrogação logo após o nome do cliente (ex.: nunca "Oi, Ana?"; use "Oi Ana, tudo bem?" ou "Fala Ana!").',
+    '5. NUNCA invente valores, descontos, datas, prazos ou links que não foram informados.',
+    '6. Integre os dados do cliente (nome, etapa, oferta, valor, observação) com naturalidade; não jogue rótulos crus como "Ocasião:" nem empilhe dados soltos.',
+    '7. Mantenha no idioma da mensagem-base (padrão português do Brasil) e com estrutura limpa de WhatsApp.',
     instruction ? `Instrução extra do operador: ${String(instruction).trim()}` : '',
   ]
     .filter(Boolean)
@@ -2183,7 +2212,7 @@ export async function rewriteWithAI({
   if (!res.ok) {
     return { ok: false, error: res.error, fallbackMessage: baseMessage };
   }
-  const cleaned = stripWrappingQuotes(res.text);
+  const cleaned = cleanRenderedText(stripWrappingQuotes(res.text));
   if (!cleaned) {
     return { ok: false, error: 'IA retornou resposta vazia', fallbackMessage: baseMessage };
   }
