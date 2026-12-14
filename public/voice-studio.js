@@ -737,7 +737,40 @@
     updateVoiceSummaryBadges();
   }
 
-  // ---- Clone New Voice Sample (Upload file OR Record in HTTPS) ----
+  async function processStudioDictationDataUrl(dataBase64, mimetype, filename, browserHint = '') {
+    setSt($('vsSynthStatus'), 'Capturando sua fala e preparando na Voz Criptografada...', 'warn');
+    const { res, data } = await apiFetch('/v1/voices/live-record', {
+      method: 'POST',
+      body: JSON.stringify({
+        dataBase64,
+        mimetype: String(mimetype || 'audio/webm').split(';')[0].trim(),
+        filename: filename || 'studio-speech.ogg',
+        browserTranscriptHint: browserHint,
+        addFirstName: true,
+        isCampaign: true,
+      }),
+    });
+    if (!res.ok || !data.ok) {
+      setSt($('vsSynthStatus'), data.error || 'Não foi possível transcrever a fala.', 'err');
+      return;
+    }
+    if ($('vsScriptInput')) $('vsScriptInput').value = data.spokenTemplate || data.transcript;
+    setSt($('vsSynthStatus'), 'Fala capturada! Gerando áudio na voz selecionada (você pode usar em Áudio ou em Texto na Fila)...', 'warn');
+    await runStudioSynthesize({ forcePreset: !String($('vsVoiceSelect')?.value || '').startsWith('clone:') });
+  }
+
+  $('vsDictateFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 18 * 1024 * 1024) {
+      setSt($('vsSynthStatus'), 'Áudio acima de 18 MB.', 'err');
+      e.target.value = '';
+      return;
+    }
+    const dataBase64 = await fileToDataUrl(file);
+    e.target.value = '';
+    await processStudioDictationDataUrl(dataBase64, file.type || 'audio/ogg', file.name || 'fala.ogg', '');
+  });
   function fileToDataUrl(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();

@@ -4352,6 +4352,8 @@ app.post('/v1/campaign/preview', requireAuth, async (req, res) => {
   const ws = req.ctx.workspace;
   const cfg = readConfig();
   const message = String(req.body?.message || '').trim();
+  const mediaId = String(req.body?.mediaId || '').trim();
+  const hasMedia = Boolean(mediaId && store.getMediaAsset(ws.id, mediaId));
   const occasionTemplates =
     req.body?.occasionTemplates && typeof req.body.occasionTemplates === 'object' && !Array.isArray(req.body.occasionTemplates)
       ? req.body.occasionTemplates
@@ -4373,8 +4375,8 @@ app.post('/v1/campaign/preview', requireAuth, async (req, res) => {
 
   const hasAnyOccasionTpl =
     occasionTemplates && Object.values(occasionTemplates).some((v) => String(v || '').trim().length > 0);
-  if (!message && !hasAnyOccasionTpl && parsed.some((p) => !p.message && !p.customCopy && !p.vars?.copy && !p.vars?.mensagem && !p.vars?.roteiro)) {
-    return res.status(400).json({ ok: false, error: 'escreva o texto base da fila primeiro' });
+  if (!message && !hasMedia && !hasAnyOccasionTpl && parsed.some((p) => !p.message && !p.customCopy && !p.vars?.copy && !p.vars?.mensagem && !p.vars?.roteiro)) {
+    return res.status(400).json({ ok: false, error: 'escreva o texto base da fila ou anexe uma mídia/áudio primeiro' });
   }
 
   const aiReq = req.body?.ai && typeof req.body.ai === 'object' ? req.body.ai : {};

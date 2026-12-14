@@ -627,7 +627,7 @@
 
   let clientThemeSaveTimer = null;
   async function saveClientThemeNow(okMsg) {
-    if (!sessionAuthed || themeOwner) return false;
+    if (!sessionAuthed && !getRawKey()) return false;
     clearTimeout(clientThemeSaveTimer);
     themeCfg.updatedAt = Date.now();
     try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
@@ -635,6 +635,7 @@
       const r = await fetch('/v1/panel-config', {
         method: 'POST',
         headers: tokenHeaders(),
+        credentials: 'same-origin',
         body: JSON.stringify({ config: themeCfg }),
       });
       const data = await r.json().catch(() => ({}));
@@ -642,17 +643,17 @@
         if (okMsg) showToast(okMsg, 'ok');
         return true;
       }
-      showToast(data.error || 'Não salvou nesta conta.', 'err');
+      if (okMsg) showToast(data.error || 'Não salvou nesta conta.', 'err');
       return false;
     } catch {
-      showToast('Sem conexão com o servidor.', 'err');
+      if (okMsg) showToast('Sem conexão com o servidor.', 'err');
       return false;
     }
   }
   function scheduleClientThemeSave() {
-    if (!sessionAuthed || themeOwner) return;
+    if (!sessionAuthed && !getRawKey()) return;
     clearTimeout(clientThemeSaveTimer);
-    clientThemeSaveTimer = setTimeout(() => { saveClientThemeNow(''); }, 450);
+    clientThemeSaveTimer = setTimeout(() => { saveClientThemeNow(''); }, 420);
   }
 
   function applyTheme(cfg, persistLocal = true) {
@@ -679,12 +680,23 @@
     root.style.setProperty('--accent-rgb', hexToRgb(accentHex));
     root.style.setProperty('--accent-ink', accentInk);
     root.style.setProperty('--logo-size', themeCfg.logoSize + 'px');
+    const posXNum = Number.isFinite(Number(themeCfg.posX)) ? Number(themeCfg.posX) : 50;
+    const posYNum = Number.isFinite(Number(themeCfg.posY)) ? Number(themeCfg.posY) : 50;
+    const zoomRatio = Math.max(0.5, (Number(themeCfg.zoom) || 100) / 100);
+    const coverScale = zoomRatio >= 1 ? Math.max(1.26, zoomRatio) : zoomRatio;
+    const maxCoverShiftPct = coverScale > 1 ? ((coverScale - 1) / (2 * coverScale)) * 100 : 0;
+    const coverTxPct = ((50 - posXNum) / 50) * maxCoverShiftPct;
+    const coverTyPct = ((50 - posYNum) / 50) * maxCoverShiftPct;
+
     root.style.setProperty('--art-fit', themeCfg.fit);
-    root.style.setProperty('--art-x', themeCfg.posX + '%');
-    root.style.setProperty('--art-y', themeCfg.posY + '%');
-    root.style.setProperty('--art-x-num', String(Number.isFinite(Number(themeCfg.posX)) ? Number(themeCfg.posX) : 50));
-    root.style.setProperty('--art-y-num', String(Number.isFinite(Number(themeCfg.posY)) ? Number(themeCfg.posY) : 50));
-    root.style.setProperty('--art-zoom', (themeCfg.zoom / 100).toFixed(2));
+    root.style.setProperty('--art-x', posXNum + '%');
+    root.style.setProperty('--art-y', posYNum + '%');
+    root.style.setProperty('--art-x-num', String(posXNum));
+    root.style.setProperty('--art-y-num', String(posYNum));
+    root.style.setProperty('--art-zoom', zoomRatio.toFixed(2));
+    root.style.setProperty('--art-cover-scale', coverScale.toFixed(3));
+    root.style.setProperty('--art-cover-tx', coverTxPct.toFixed(3) + '%');
+    root.style.setProperty('--art-cover-ty', coverTyPct.toFixed(3) + '%');
     root.style.setProperty('--art-bright', (themeCfg.bright / 100).toFixed(2));
     root.style.setProperty('--art-scrim', (themeCfg.scrim / 100).toFixed(2));
     root.style.setProperty('--panel-alpha', (themeCfg.panelAlpha / 100).toFixed(2));
@@ -715,14 +727,14 @@
         livePrev.dataset.empty = '0';
         if (livePrev.getAttribute('src') !== themeCfg.bgSrc) livePrev.src = themeCfg.bgSrc;
       }
-      const z = (Number(themeCfg.zoom) || 100);
-      livePrev.style.setProperty('left', themeCfg.posX + '%', 'important');
-      livePrev.style.setProperty('top', themeCfg.posY + '%', 'important');
-      livePrev.style.setProperty('width', z + '%', 'important');
-      livePrev.style.setProperty('height', z + '%', 'important');
-      livePrev.style.setProperty('transform', 'translate(-50%, -50%)', 'important');
-      livePrev.style.setProperty('object-fit', themeCfg.fit || 'contain', 'important');
-      livePrev.style.setProperty('filter', 'brightness(' + (Number(themeCfg.bright) / 100).toFixed(2) + ')', 'important');
+      livePrev.style.removeProperty('left');
+      livePrev.style.removeProperty('top');
+      livePrev.style.removeProperty('width');
+      livePrev.style.removeProperty('height');
+      livePrev.style.removeProperty('transform');
+      livePrev.style.removeProperty('object-fit');
+      livePrev.style.removeProperty('object-position');
+      livePrev.style.setProperty('filter', 'brightness(' + (Number(themeCfg.bright) / 100).toFixed(2) + ')');
     }
     const liveGlass = document.querySelector('.art-live-glass');
     if (liveGlass) {
@@ -845,6 +857,7 @@
     if (persistLocal) {
       themeCfg.updatedAt = Date.now();
       try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+      scheduleClientThemeSave();
     }
   }
 
@@ -905,6 +918,16 @@
     }
     const bodyEl = document.querySelector('.console-body');
     if (bodyEl) bodyEl.scrollTop = 0;
+    if (window.innerWidth <= 960) {
+      const consoleEl = $('consoleMain');
+      if (consoleEl) {
+        const topbarH = document.querySelector('.topbar')?.getBoundingClientRect().height || 54;
+        const targetY = Math.max(0, Math.round(consoleEl.getBoundingClientRect().top + window.scrollY - topbarH));
+        if (window.scrollY > targetY + 24) {
+          window.scrollTo({ top: targetY, behavior: 'smooth' });
+        }
+      }
+    }
   }
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -1878,8 +1901,18 @@
     }
 
     function activeDestUrl() {
-      if (isDirect) return '';
+      if (isDirect) {
+        const curMsg = String($('message')?.value || '');
+        const m = curMsg.match(/https?:\/\/[^\s]+/i);
+        return m ? normalizeClientUrl(m[0]) : '';
+      }
       return normalizeClientUrl($('quickLinkInput')?.value || $('copyGenDestUrl')?.value || $('copyGenUrl')?.value || '');
+    }
+
+    function extractLinksOnlyFromText(str) {
+      const matches = String(str || '').match(/https?:\/\/[^\s]+|\{\{\s*(?:link|checkout|url|checkout_url|link_pagamento|carrinho)(?:\|[^}]*)?\s*\}\}/gi);
+      if (matches && matches.length) return [...new Set(matches)].join('\n');
+      return activeDestUrl();
     }
 
     function clearRawAudioMediaIfAttached() {
@@ -1949,7 +1982,13 @@
     }
 
     async function applyLiveOutputMode(mode, { autoPlay = true } = {}) {
-      const editedText = String(transcriptTa?.value || '').trim();
+      let editedText = String(transcriptTa?.value || '').trim();
+      if (!editedText && mode !== 'voice_direct') {
+        editedText = mode === 'text_only'
+          ? (state.textTemplate || state.spokenTemplate || state.rawTranscript || '')
+          : (state.spokenTemplate || state.rawTranscript || state.textTemplate || '');
+        if (editedText && transcriptTa) transcriptTa.value = editedText;
+      }
       if (!editedText && mode !== 'voice_direct') {
         setStatus(stEl, 'Grave sua fala ou digite o roteiro acima primeiro.', 'warn');
         return;
@@ -1982,9 +2021,9 @@
         if (isDirect) directMediaId = state.directBlindadaMedia.id;
         else campMediaId = state.directBlindadaMedia.id;
         renderMediaAttachmentUI(target);
-        // Keep only destination URL in companion text if present so PTT doesn't duplicate full spoken text
-        const dUrl = activeDestUrl();
-        if (dUrl) setTargetCopyText(target, dUrl);
+        // Keep ONLY destination URLs/variables in companion text so PTT never sends duplicate spoken transcript below
+        const linksOnly = extractLinksOnlyFromText(editedText || state.spokenTemplate || '');
+        setTargetCopyText(target, linksOnly || '');
         if (audioWrap && audioPlayer) {
           audioWrap.style.display = 'flex';
           if (audioMeta) audioMeta.textContent = `🔒 Minha Voz Direta (${state.directBlindadaMedia.seconds || 0}s · OGG AES-256)`;
@@ -3837,9 +3876,18 @@
     });
   }
 
-  $('btnExpandPreview')?.addEventListener('click', () => {
+  $('btnExpandPreview')?.addEventListener('click', async () => {
     const isFs = $('previewPanel')?.classList.contains('is-fullscreen');
-    setPreviewFullscreen(!isFs);
+    if (isFs) {
+      setPreviewFullscreen(false);
+      return;
+    }
+    if (!previewState.items.length) {
+      await generatePreview();
+    }
+    if (previewState.items.length) {
+      setPreviewFullscreen(true);
+    }
   });
   $('previewSearchInput')?.addEventListener('input', (e) => filterPreviewCards(e.target.value));
   $('btnStartFromPreview')?.addEventListener('click', () => {
@@ -3906,6 +3954,18 @@
     updatePreviewHeaderUI();
 
     const srcLabels = { ai: 'IA', spintax: 'SPINTAX', template: 'VARS', edited: 'EDITADO', fallback: 'FALLBACK', base: 'BASE', blacklist: 'BLACKLIST' };
+    const attachedCampAsset = campMediaId ? mediaLibrary.find((m) => m.id === campMediaId) : null;
+    const isCampVoiceOn = Boolean($('campVoiceToggle')?.checked);
+    const campVoiceLabel = isCampVoiceOn ? (window.DispatchVoice?.getSelectedVoiceLabel?.('camp') || 'Voz Gerada') : '';
+    let deliveryFormatPill = '';
+    if (attachedCampAsset && attachedCampAsset.kind !== 'audio' && isCampVoiceOn) {
+      deliveryFormatPill = `<div class="preview-media-pill">🔥 Combo ${mediaLabelForKind(attachedCampAsset.kind)} + 🎤 PTT (${escapeHtml(campVoiceLabel)})</div>`;
+    } else if (isCampVoiceOn) {
+      deliveryFormatPill = `<div class="preview-media-pill">🎤 Saída em Áudio PTT (${escapeHtml(campVoiceLabel)} · Cofre AES-256)</div>`;
+    } else if (attachedCampAsset) {
+      deliveryFormatPill = `<div class="preview-media-pill">${mediaLabelForKind(attachedCampAsset.kind)}: ${escapeHtml(attachedCampAsset.filename)} (AES-256 · Anti-Hash)</div>`;
+    }
+
     list.innerHTML = previewState.items.map((it, idx) => {
       const occClass = it.matchedOccasion ? ` occ-${escapeHtml(it.matchedOccasion)}` : '';
       const skipped = !!it.skippedRecent || !!it.blacklisted;
@@ -3937,7 +3997,8 @@
             <button class="preview-mini-btn is-del" type="button" data-prev-del="${idx}" title="Remover da prévia">✕</button>
           </div>
         </div>
-        <textarea class="preview-edit" data-prev-edit="${idx}" rows="${approxRows}">${escapeHtml(msgText)}</textarea>
+        ${deliveryFormatPill}
+        <textarea class="preview-edit" data-prev-edit="${idx}" rows="${approxRows}" placeholder="${attachedCampAsset ? 'Sem legenda adicional (envia mídia/áudio direto)' : ''}">${escapeHtml(msgText)}</textarea>
         ${it.aiError ? `<div class="preview-item-err">Aviso: ${escapeHtml(it.aiError)}</div>` : ''}
       </div>`;
     }).join('');
@@ -4041,8 +4102,8 @@
     const message = getDefaultMessage();
     const occasionTemplates = collectOccasionTemplates();
     const cooldownHours = getCooldownHours();
-    if (!phones || (!message && !Object.keys(occasionTemplates).length)) {
-      setStatus(campStatus, 'Informe a lista de clientes e o texto-base para gerar prévia.', 'err');
+    if (!phones || (!message && !campMediaId && !Object.keys(occasionTemplates).length)) {
+      setStatus(campStatus, 'Informe a lista de clientes e o texto-base (ou mídia/áudio anexado) para gerar prévia.', 'err');
       return;
     }
     const aiOpts = getAiOptions();
@@ -4055,7 +4116,7 @@
       const r = await fetch('/v1/campaign/preview', {
         method: 'POST',
         headers: tokenHeaders(),
-        body: JSON.stringify({ phones, message, occasionTemplates, cooldownHours, ai: aiOpts }),
+        body: JSON.stringify({ phones, message, mediaId: campMediaId || undefined, occasionTemplates, cooldownHours, ai: aiOpts }),
       });
       const data = await r.json();
       if (!r.ok || !data.ok) {
@@ -5615,6 +5676,24 @@
     }
   }
 
+  function setFocusMobilePane(pane) {
+    const mode = pane === 'preview' ? 'preview' : 'edit';
+    const split = $('focusEditorSplit') || document.querySelector('.focus-editor-split');
+    if (split) split.setAttribute('data-mob-pane', mode);
+    document.querySelectorAll('[data-focus-mob-pane]').forEach((btn) => {
+      const active = btn.dataset.focusMobPane === mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    if (mode === 'preview') updateFocusLivePreview();
+  }
+
+  $('focusMobilePaneTabs')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-focus-mob-pane]');
+    if (!btn) return;
+    setFocusMobilePane(btn.dataset.focusMobPane);
+  });
+
   function openFocusEditorModal() {
     const modal = $('focusEditorModal');
     const ta = $('focusEditorTa');
@@ -5626,11 +5705,12 @@
     if ($('focusLinkInput') && !$('focusLinkInput').value.trim()) {
       $('focusLinkInput').value = $('quickLinkInput')?.value || $('copyGenDestUrl')?.value || $('copyGenUrl')?.value || '';
     }
+    setFocusMobilePane('edit');
     renderFocusEditorOccTabs();
     renderFocusEditorChips();
     updateFocusLivePreview();
     modal.classList.add('open');
-    setTimeout(() => ta.focus(), 40);
+    if (window.innerWidth > 900) setTimeout(() => ta.focus(), 40);
   }
 
   function closeFocusEditorModal() {
@@ -6091,11 +6171,13 @@
           const raw = JSON.parse(localStorage.getItem(THEME_LS) || 'null');
           if (raw) {
             applyTheme(raw, false);
+            loadServerThemeIfNeeded();
             return;
           }
         } catch {}
       }
       applyTheme(themeCfg, false);
+      if (sessionAuthed) loadServerThemeIfNeeded();
     },
     setWorkspaceApiKey(k) {
       if (tokenInput) tokenInput.value = k || '';
