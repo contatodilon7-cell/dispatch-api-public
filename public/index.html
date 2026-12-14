@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20" />
-  <link rel="stylesheet" href="/hybrid.css?v=49" />
+  <link rel="stylesheet" href="/styles.css?v=21" />
+  <link rel="stylesheet" href="/hybrid.css?v=50" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -244,7 +244,7 @@
     <div class="modal-box">
       <div class="modal-head">
         <h3 id="accountModalTitle">Minha Conta</h3>
-        <button id="btnCloseAccountModal" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+        <button id="btnCloseAccountModal" class="icon-btn" type="button" aria-label="Fechar"><span class="x-mark" aria-hidden="true"></span></button>
       </div>
 
       <div class="account-meta-grid">
@@ -404,7 +404,7 @@
             <span id="chkFootMeta" class="chk-foot-meta">pronto · 0 registros</span>
             <div class="chk-foot-actions">
               <button id="btnChkClear" class="link-btn is-danger" type="button" style="display:none">Limpar</button>
-              <button id="btnChkRastro" class="link-btn" type="button">Rastro →</button>
+              <button id="btnChkRastro" class="link-btn" type="button">Rastro</button>
             </div>
           </div>
         </aside>
@@ -634,7 +634,7 @@
           <div class="panel-box">
             <div class="panel-box-head">
               <strong>Saúde &amp; Teto dos Chips</strong>
-              <button id="btnOvOpenCanal" class="link-btn" type="button">Gerenciar chips →</button>
+              <button id="btnOvOpenCanal" class="link-btn" type="button">Gerenciar chips</button>
             </div>
             <div id="ovChipsHealth" class="item-list"></div>
           </div>
@@ -816,7 +816,7 @@
                 <strong>Ratoeira Financeira · Comprovantes &amp; Divergências</strong>
                 <button id="btnSpCheckClaims" class="btn btn-secondary btn-sm" type="button">Auditar pendências agora</button>
               </div>
-              <p class="helper" style="margin-top:0">Quando um lead responde no seu WhatsApp dizendo <em>"paguei / fiz o pix / comprovante"</em> ou envia foto/PDF, o Dispatch espera a janela configurada e cruza com Noctra/gateway. Se não cair pago → acende <strong>ALERTA VERMELHO</strong>.</p>
+              <p class="helper" style="margin-top:0">Quando um lead responde no seu WhatsApp dizendo <em>"paguei / fiz o pix / comprovante"</em> ou envia foto/PDF, o Dispatch espera a janela configurada e cruza com Noctra/gateway. Se não cair pago / acende <strong>ALERTA VERMELHO</strong>.</p>
               <div class="grid-3" style="margin-bottom:8px">
                 <input id="spSimClaimPhone" class="mono" type="tel" value="5511988880001" placeholder="Telefone" />
                 <input id="spSimClaimText" type="text" value="Já paguei o Pix, segue o comprovante!" placeholder="Mensagem do lead" />
@@ -992,7 +992,7 @@
             <div class="field-row">
               <label for="message">Mensagem</label>
               <div class="occ-label-actions">
-                <button id="btnDirectLiveVoiceToggle" class="link-btn is-ai-spark" type="button" title="Fale no microfone agora e escolha se sai na Voz Gerada Criptografada ou em Texto"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Gravar → Áudio ou Texto</button>
+                <button id="btnDirectLiveVoiceToggle" class="link-btn is-ai-spark" type="button" title="Fale no microfone agora e escolha se sai na Voz Gerada Criptografada ou em Texto"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Gravar / Áudio ou Texto</button>
                 <button id="btnDirectMediaToggle" class="link-btn is-accent" type="button"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>Imagem / Vídeo / PDF</button>
                 <span class="field-meta" id="msgChars">0 caracteres</span>
               </div>
@@ -1006,7 +1006,7 @@
                 <button id="btnDirectLiveVoiceClose" class="link-btn" type="button">Fechar</button>
               </div>
               <div class="live-voice-controls">
-                <button id="btnDirectLiveRec" class="btn btn-primary btn-sm live-rec-btn" type="button">● Gravar minha fala</button>
+                <button id="btnDirectLiveRec" class="btn btn-primary btn-sm live-rec-btn" type="button">Gravar minha fala</button>
                 <span id="directLiveRecTimer" class="mono live-rec-timer" style="display:none">00:00</span>
                 <label class="btn btn-secondary btn-sm file-link-btn" title="Subir áudio já gravado (.ogg, .mp3, .wav, .m4a) para converter em Voz Gerada ou Texto">
                   <input id="directLiveAudioFile" type="file" accept="audio/*" />
@@ -1044,7 +1044,7 @@
                 </div>
               </div>
             </div>
-            <textarea id="message" placeholder="Escreva a mensagem, ou use 'Gravar → Áudio ou Texto' / 'Imagem / Vídeo / PDF' acima..."></textarea>
+            <textarea id="message" placeholder="Escreva a mensagem, ou use 'Gravar / Áudio ou Texto' / 'Imagem / Vídeo / PDF' acima..."></textarea>
             <div id="directMediaChip" class="media-attached-pill" style="display:none"></div>
             <div id="directComboBanner" class="combo-funnel-banner" style="display:none"></div>
             <div id="directMediaDock" class="media-dock" style="display:none">
@@ -1054,7 +1054,7 @@
                     <input id="directMediaFile" type="file" accept="image/*,video/mp4,video/webm,video/quicktime,audio/*,application/pdf" />
                     <svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>Subir Imagem / Vídeo MP4 / PDF
                   </label>
-                  <button id="btnDirectRecPtt" class="btn btn-secondary btn-sm" type="button">● Gravar PTT direto</button>
+                  <button id="btnDirectRecPtt" class="btn btn-secondary btn-sm" type="button">Gravar PTT direto</button>
                   <span id="directRecTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
                   <select id="directMediaLibSelect" class="media-lib-select" aria-label="Mídias recentes">
                     <option value="">Cofre de mídias salvas...</option>
@@ -1136,7 +1136,7 @@
                   <input id="directVoiceTranslate" type="checkbox" />
                   <span>Traduzir texto pro idioma escolhido</span>
                 </label>
-                <button id="btnDirectVoicePreview" class="btn btn-secondary btn-sm" type="button">▶ Ouvir antes de enviar</button>
+                <button id="btnDirectVoicePreview" class="btn btn-secondary btn-sm" type="button">Ouvir antes de enviar</button>
               </div>
               <audio id="directVoicePreviewAudio" controls style="display:none;width:100%;height:30px;margin-top:8px"></audio>
             </div>
@@ -1241,7 +1241,7 @@
                 </div>
                 <div class="tracking-pull-actions">
                   <button id="btnToggleTrkCfg" class="link-btn" type="button" aria-expanded="false" aria-controls="trkCfgPanel">Configurar</button>
-                  <button id="btnCloseTracking" class="link-btn" type="button" title="Fechar">✕</button>
+                  <button id="btnCloseTracking" class="link-btn" type="button" title="Fechar"><span class="x-mark" aria-hidden="true"></span></button>
                 </div>
               </div>
 
@@ -1320,7 +1320,7 @@
             <div class="field-row">
               <label id="campMsgLabel" for="campMessage">Mensagem do disparo (personalizada por cliente)</label>
               <div class="occ-label-actions">
-                <button id="btnCampLiveVoiceToggle" class="link-btn is-ai-spark" type="button" aria-expanded="false" aria-controls="campLiveVoiceDock" title="Grave sua fala na hora e escolha se vai sair em Áudio (Voz Gerada Criptografada) ou em Texto"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Gravar → Áudio ou Texto</button>
+                <button id="btnCampLiveVoiceToggle" class="link-btn is-ai-spark" type="button" aria-expanded="false" aria-controls="campLiveVoiceDock" title="Grave sua fala na hora e escolha se vai sair em Áudio (Voz Gerada Criptografada) ou em Texto"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Gravar / Áudio ou Texto</button>
                 <button id="btnCampMediaToggle" class="link-btn is-accent" type="button" title="Adicionar Imagem, Vídeo MP4, PDF ou Áudio com Anti-Hash"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>Imagem / Vídeo</button>
                 <button id="btnCopyGenToggle" class="link-btn is-ai-spark" type="button" aria-expanded="false" aria-controls="copyGenDock" title="Ler uma URL de página/oferta ou briefing e montar copy de conversão"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>Gerar Copy</button>
                 <button id="btnQuickLinkToggle" class="link-btn is-accent" type="button" aria-expanded="false" aria-controls="quickLinkDock" title="Informar ou inserir link de checkout / página na mensagem"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>+ Link</button>
@@ -1339,7 +1339,7 @@
               </div>
               <span class="live-voice-sub">Fale normalmente no microfone: o Dispatch captura sua fala e você escolhe em 1 clique se ela sai na sua <strong>Voz Gerada/Clonada Criptografada</strong>, em <strong>Texto Escrito X1</strong>, nos <strong>Dois Juntos</strong> ou na sua <strong>Voz Direta Blindada</strong>.</span>
               <div class="live-voice-controls">
-                <button id="btnCampLiveRec" class="btn btn-primary btn-sm live-rec-btn" type="button">● Gravar minha fala agora</button>
+                <button id="btnCampLiveRec" class="btn btn-primary btn-sm live-rec-btn" type="button">Gravar minha fala agora</button>
                 <span id="campLiveRecTimer" class="mono live-rec-timer" style="display:none">00:00</span>
                 <label class="btn btn-secondary btn-sm file-link-btn" title="Subir um áudio já gravado (.ogg, .mp3, .wav, .m4a) para transformar em Voz Gerada ou Texto">
                   <input id="campLiveAudioFile" type="file" accept="audio/*" />
@@ -1387,7 +1387,7 @@
                 <button id="btnQuickLinkInsert" class="btn btn-primary btn-sm" type="button">Inserir na copy</button>
                 <button id="btnQuickLinkApplyAll" class="btn btn-secondary btn-sm" type="button" title="Aplica esse link em todas as ocasiões (Padrão, simulou, pendente e expirou)">Em todas</button>
                 <button id="btnQuickLinkVar" class="btn btn-secondary btn-sm" type="button" title="Usa a coluna link/checkout da sua lista CSV (1 link por cliente)">Usar {{link}}</button>
-                <button id="btnQuickLinkClose" class="link-btn" type="button" aria-label="Fechar">✕</button>
+                <button id="btnQuickLinkClose" class="link-btn" type="button" aria-label="Fechar"><span class="x-mark" aria-hidden="true"></span></button>
               </div>
             </div>
             <div id="copyGenDock" class="copy-gen-dock" style="display:none">
@@ -1502,7 +1502,7 @@
                     <input id="campMediaFile" type="file" accept="image/*,video/mp4,video/webm,video/quicktime,audio/*,application/pdf" />
                     <svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>Subir Imagem / Vídeo MP4 / PDF
                   </label>
-                  <button id="btnCampRecPtt" class="btn btn-secondary btn-sm" type="button">● Gravar PTT direto</button>
+                  <button id="btnCampRecPtt" class="btn btn-secondary btn-sm" type="button">Gravar PTT direto</button>
                   <span id="campRecTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
                   <select id="campMediaLibSelect" class="media-lib-select" aria-label="Mídias salvas">
                     <option value="">Cofre de mídias salvas...</option>
@@ -1774,7 +1774,7 @@
             <div class="quick-link-row">
               <input id="testSendPhone" class="mono" type="tel" placeholder="Seu WhatsApp c/ DDD (vazio = manda pro próprio chip conectado)" autocomplete="off" />
               <button id="btnRunTestSend" class="btn btn-primary btn-sm" type="button">Disparar teste real</button>
-              <button id="btnCloseTestSend" class="link-btn" type="button" aria-label="Fechar">✕</button>
+              <button id="btnCloseTestSend" class="link-btn" type="button" aria-label="Fechar"><span class="x-mark" aria-hidden="true"></span></button>
             </div>
             <div id="testSendStatus" class="inline-status" style="margin-top:6px"></div>
           </div>
@@ -1865,7 +1865,7 @@
                   <span id="vsActiveVoicePill" class="mini-tag ok">VOZ CLONADA</span>
                   <span id="vsActiveVoiceText"></span>
                 </div>
-                <button id="btnVsQuickGoClone" class="link-btn is-accent" type="button">Clonar / gerenciar →</button>
+                <button id="btnVsQuickGoClone" class="link-btn is-accent" type="button">Clonar / gerenciar</button>
               </div>
 
               <div class="grid-3">
@@ -1903,7 +1903,7 @@
                 <label class="toggle-wrap" for="vsAutoTranslate">
                   <input id="vsAutoTranslate" type="checkbox" />
                   <span class="toggle-track" aria-hidden="true"><i></i></span>
-                  <span class="toggle-label">Traduzir automaticamente pro idioma acima (escreva em PT-BR → fala no idioma escolhido)</span>
+                  <span class="toggle-label">Traduzir automaticamente pro idioma acima (escreva em PT-BR / fala no idioma escolhido)</span>
                 </label>
                 <div id="vsLangTranslateHint" class="field-meta" style="margin-top:4px;display:none"></div>
               </div>
@@ -1930,7 +1930,7 @@
                 <div class="field-row">
                   <label for="vsScriptInput">Roteiro do áudio (aceita variáveis por cliente)</label>
                   <div class="occ-label-actions">
-                    <button id="btnVsDictateMic" class="link-btn is-ai-spark" type="button" title="Grave sua fala agora e já gere o áudio na voz clonada/escolhida ou texto"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Falar no microfone → Gerar Voz</button>
+                    <button id="btnVsDictateMic" class="link-btn is-ai-spark" type="button" title="Grave sua fala agora e já gere o áudio na voz clonada/escolhida ou texto"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Falar no microfone / Gerar Voz</button>
                     <label class="link-btn is-accent file-link-btn" title="Subir áudio já gravado (.ogg, .mp3, .wav, .m4a) para transcrever e converter na sua Voz Gerada ou Texto">
                       <input id="vsDictateFile" type="file" accept="audio/*" />
                       <svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Subir fala
@@ -1963,10 +1963,10 @@
               </div>
 
               <div class="btn-row" style="flex-wrap:wrap;gap:6px">
-                <button id="btnVsGenerate" class="btn btn-primary btn-sm" type="button">▶ Gerar &amp; Ouvir PTT</button>
+                <button id="btnVsGenerate" class="btn btn-primary btn-sm" type="button">Gerar &amp; Ouvir PTT</button>
                 <button id="btnVsSaveLib" class="btn btn-secondary btn-sm" type="button">+ Salvar Criptografado</button>
-                <button id="btnVsApplyToQueue" class="btn btn-secondary btn-sm" type="button">Levar p/ Fila (em Áudio) →</button>
-                <button id="btnVsApplyTextToQueue" class="btn btn-secondary btn-sm" type="button" title="Leva este roteiro para a Fila como mensagem escrita X1">Levar p/ Fila (em Texto) →</button>
+                <button id="btnVsApplyToQueue" class="btn btn-secondary btn-sm" type="button">Levar p/ Fila (em Áudio)</button>
+                <button id="btnVsApplyTextToQueue" class="btn btn-secondary btn-sm" type="button" title="Leva este roteiro para a Fila como mensagem escrita X1">Levar p/ Fila (em Texto)</button>
               </div>
 
               <div class="voice-inline-row" style="margin-top:8px">
@@ -2061,7 +2061,7 @@
                   <input id="vsCloneFile" type="file" accept="audio/*,.ogg,.opus,.mp3,.wav,.m4a,.webm" />
                   Subir áudio de voz (.ogg/.mp3/.wav)
                 </label>
-                <button id="btnVsRecSample" class="btn btn-secondary btn-sm" type="button">● Gravar amostra</button>
+                <button id="btnVsRecSample" class="btn btn-secondary btn-sm" type="button">Gravar amostra</button>
                 <span id="vsCloneRecTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
                 <select id="vsCloneMicDevice" class="mic-device-select" aria-label="Escolher microfone" style="display:none" title="Microfone de entrada">
                   <option value="">Microfone padrão do sistema</option>
@@ -2125,7 +2125,7 @@
               <div class="field" style="margin-bottom:8px">
                 <label for="vsCfgMode">Modo do motor</label>
                 <select id="vsCfgMode">
-                  <option value="auto_opensource" selected>Auto Open-Source (Colab/Self-Hosted → Chatterbox HF → XTTS-v2 Grátis)</option>
+                  <option value="auto_opensource" selected>Auto Open-Source (Colab/Self-Hosted / Chatterbox HF / XTTS-v2 Grátis)</option>
                   <option value="xtts_free">Coqui XTTS-v2 Grátis (Sem Token · Sem Cota ZeroGPU · 17 idiomas)</option>
                   <option value="chatterbox_hf">Chatterbox ZeroGPU (Requer Token HF gratuito · PT/ES/EN)</option>
                   <option value="self_hosted">Servidor Próprio / Google Colab GPU Grátis (Qualidade Máxima ~1,5s)</option>
@@ -2365,7 +2365,7 @@
                 <label class="toggle-wrap" for="whCadenceToggle">
                   <input id="whCadenceToggle" type="checkbox" />
                   <span class="toggle-track" aria-hidden="true"><i></i></span>
-                  <span class="toggle-label">Cadência Multi-Etapas (D0 → D+1 → D+3)</span>
+                  <span class="toggle-label">Cadência Multi-Etapas (D0 / D+1 / D+3)</span>
                 </label>
                 <span class="field-meta">Auto-stop se pagar ou responder</span>
               </div>
@@ -2566,7 +2566,7 @@
             </div>
 
             <div id="qrBox" class="qr-well">
-              <p>No celular: WhatsApp → Aparelhos conectados → Conectar aparelho</p>
+              <p>No celular: WhatsApp / Aparelhos conectados / Conectar aparelho</p>
               <div class="qr-frame">
                 <img id="qrImg" alt="Código QR para pareamento do WhatsApp" />
               </div>
@@ -2590,7 +2590,7 @@
                 <label class="toggle-wrap" for="chipWarmupToggle">
                   <input id="chipWarmupToggle" type="checkbox" />
                   <span class="toggle-track" aria-hidden="true"><i></i></span>
-                  <span class="toggle-label">Modo Chip Novo (rampa: 20 → 35 → 60 → 90 → 130 → 180 → 250/dia)</span>
+                  <span class="toggle-label">Modo Chip Novo (rampa: 20 / 35 / 60 / 90 / 130 / 180 / 250/dia)</span>
                 </label>
                 <span id="chipWarmupPill" class="mini-tag" style="display:none">Dia 1</span>
               </div>
@@ -2732,7 +2732,7 @@
               </div>
               <div class="btn-row" style="margin-top:10px;justify-content:space-between;align-items:center">
                 <span class="helper" style="margin:0">Precisa só de disparos avulsos sem trocar de plano?</span>
-                <button class="link-btn is-accent" type="button" data-plano-jump="pacotes">Ver Pacotes de Créditos →</button>
+                <button class="link-btn is-accent" type="button" data-plano-jump="pacotes">Ver Pacotes de Créditos</button>
               </div>
             </div>
 
@@ -2758,7 +2758,7 @@
                   <span class="guide-step-num">1</span>
                   <div class="guide-step-body">
                     <strong>Conecte seu chip na aba Canal</strong>
-                    <p>Abra <strong>Canal</strong>, escaneie o QR Code no WhatsApp do celular e aguarde o selo verde <em>Conectado</em>. Se o chip tiver menos de 15 dias de uso, ligue o <strong>Modo Chip Novo</strong> (rampa automática de 20 → 250 envios/dia).</p>
+                    <p>Abra <strong>Canal</strong>, escaneie o QR Code no WhatsApp do celular e aguarde o selo verde <em>Conectado</em>. Se o chip tiver menos de 15 dias de uso, ligue o <strong>Modo Chip Novo</strong> (rampa automática de 20 / 250 envios/dia).</p>
                   </div>
                 </div>
                 <div class="guide-step">
@@ -2864,7 +2864,7 @@
               </div>
               <div class="btn-row" style="margin-top:10px;justify-content:space-between;align-items:center">
                 <span class="helper" style="margin:0">Quer liberar mais chips simultâneos e subir de nível?</span>
-                <button class="link-btn is-accent" type="button" data-plano-jump="planos">Ver Níveis &amp; Planos →</button>
+                <button class="link-btn is-accent" type="button" data-plano-jump="planos">Ver Níveis &amp; Planos</button>
               </div>
             </div>
 
@@ -3848,7 +3848,7 @@
     <div class="modal-box">
       <div class="modal-head">
         <h3 id="planModalTitle">Plano da conta</h3>
-        <button id="btnClosePlanModal" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+        <button id="btnClosePlanModal" class="icon-btn" type="button" aria-label="Fechar"><span class="x-mark" aria-hidden="true"></span></button>
       </div>
       <p id="planModalAccount" class="helper" style="margin-top:0"></p>
       <div class="grid-2">
@@ -3913,7 +3913,7 @@
     <div class="modal-box" style="max-width:430px">
       <div class="modal-head">
         <h3 id="mpPixTitle">Pagar com Pix · Mercado Pago</h3>
-        <button id="btnCloseMpPix" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+        <button id="btnCloseMpPix" class="icon-btn" type="button" aria-label="Fechar"><span class="x-mark" aria-hidden="true"></span></button>
       </div>
       <div class="pix-qr-box">
         <div style="display:flex;flex-direction:column;gap:2px;align-items:center">
@@ -3942,7 +3942,7 @@
     <div class="modal-box" style="max-width:420px">
       <div class="modal-head">
         <h3 id="forgotPwTitle">Recuperar senha</h3>
-        <button id="btnCloseForgotPw" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+        <button id="btnCloseForgotPw" class="icon-btn" type="button" aria-label="Fechar"><span class="x-mark" aria-hidden="true"></span></button>
       </div>
       <div id="forgotStepRequest">
         <p class="helper" style="margin:0 0 10px 0">Digite seu e-mail. Enviaremos um código de 6 dígitos no WhatsApp conectado da conta (ou peça o link direto ao suporte).</p>
@@ -3991,7 +3991,7 @@
           <button id="btnFocusTestWa" class="btn btn-secondary btn-sm" type="button" title="Dispara esta copy exata pro seu WhatsApp com digitando... / gravando áudio..."><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>Testar no WhatsApp</button>
           <button id="btnFocusSaveTpls" class="btn btn-secondary btn-sm" type="button">Salvar modelos</button>
           <button id="btnFocusDone" class="btn btn-primary btn-sm" type="button">Concluir</button>
-          <button id="btnCloseFocusEditor" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+          <button id="btnCloseFocusEditor" class="icon-btn" type="button" aria-label="Fechar"><span class="x-mark" aria-hidden="true"></span></button>
         </div>
       </div>
 
@@ -4018,11 +4018,11 @@
         <div class="focus-pane-right">
           <div class="focus-preview-bar">
             <div class="focus-preview-nav">
-              <button id="btnFocusPrevLead" class="btn btn-secondary btn-sm" type="button" title="Cliente anterior">◀</button>
+              <button id="btnFocusPrevLead" class="btn btn-secondary btn-sm" type="button" title="Cliente anterior" aria-label="Cliente anterior"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
               <span id="focusLeadCounter" class="mono">Exemplo</span>
-              <button id="btnFocusNextLead" class="btn btn-secondary btn-sm" type="button" title="Próximo cliente">▶</button>
+              <button id="btnFocusNextLead" class="btn btn-secondary btn-sm" type="button" title="Próximo cliente" aria-label="Próximo cliente"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button>
             </div>
-            <button id="btnFocusReroll" class="btn btn-secondary btn-sm" type="button">↻ Sortear spintax</button>
+            <button id="btnFocusReroll" class="btn btn-secondary btn-sm" type="button">Sortear spintax</button>
           </div>
           <div class="focus-wa-stage">
             <div class="focus-wa-phone-head">
@@ -4031,7 +4031,7 @@
                 <strong id="focusWaContactName">Cliente Exemplo</strong>
                 <div class="focus-wa-sub-row">
                   <span id="focusWaContactMeta" class="mono">5511999999999</span>
-                  <span id="focusWaPresenceState" class="focus-wa-presence">● digitando...</span>
+                  <span id="focusWaPresenceState" class="focus-wa-presence">digitando...</span>
                 </div>
               </div>
               <span id="focusWaOccTag" class="mini-tag">padrão</span>
@@ -4039,7 +4039,7 @@
             <div id="focusWaChatBg" class="focus-wa-chat-bg">
               <div class="focus-wa-bubble">
                 <div id="focusWaBubbleText" class="focus-wa-bubble-text"></div>
-                <div class="focus-wa-bubble-meta"><span id="focusWaTime">19:15</span> <span class="focus-wa-checks">✓✓</span></div>
+                <div class="focus-wa-bubble-meta"><span id="focusWaTime">19:15</span> <span class="focus-wa-checks"></span></div>
               </div>
             </div>
             <div id="focusVarsAudit" class="focus-vars-audit"></div>
@@ -4060,7 +4060,7 @@
         <div class="focus-modal-actions">
           <button id="btnFocusPhonesDedup" class="btn btn-secondary btn-sm" type="button">Remover duplicados</button>
           <button id="btnFocusPhonesDone" class="btn btn-primary btn-sm" type="button">Concluir</button>
-          <button id="btnCloseFocusPhones" class="icon-btn" type="button" aria-label="Fechar">✕</button>
+          <button id="btnCloseFocusPhones" class="icon-btn" type="button" aria-label="Fechar"><span class="x-mark" aria-hidden="true"></span></button>
         </div>
       </div>
       <div id="focusPhonesMetaBar" class="focus-phones-meta"></div>
@@ -4070,8 +4070,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=48" defer></script>
-  <script src="/workspace.js?v=22" defer></script>
-  <script src="/voice-studio.js?v=10" defer></script>
+  <script src="/app.js?v=49" defer></script>
+  <script src="/workspace.js?v=23" defer></script>
+  <script src="/voice-studio.js?v=11" defer></script>
 </body>
 </html>

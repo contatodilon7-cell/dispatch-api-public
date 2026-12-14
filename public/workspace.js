@@ -23,11 +23,11 @@
   let splitCache = null;
 
   const PLATFORM_GUIDES = {
-    kiwify: 'Na <strong>Kiwify</strong>: Apps → Webhooks → Criar Webhook → cole a URL acima e marque <code>pix_created</code>, <code>billet_created</code>, <code>cart_abandoned</code>, <code>order_approved</code> e <code>order_rejected</code>.',
-    hotmart: 'Na <strong>Hotmart</strong>: Ferramentas → Webhook (API e Notificações) → cole a URL acima e selecione Abandono de carrinho, Boleto/Pix gerado, Compra aprovada e Expirada.',
-    kirvano: 'Na <strong>Kirvano</strong>: Integrações → Webhooks → Nova URL → cole acima e ative <code>ABANDONED_CART</code>, <code>PIX_GENERATED</code>, <code>SALE_APPROVED</code> e <code>SALE_EXPIRED</code>.',
-    shopify: 'Na <strong>Shopify</strong>: Configurações → Notificações → Webhooks → adicione <code>checkouts/create</code> e <code>orders/paid</code> apontando para a URL acima.',
-    yampi: 'Na <strong>Yampi</strong>: Configurações → Webhooks → adicione a URL acima para <code>cart.reminder</code>, <code>order.created</code>, <code>order.paid</code> e <code>transaction.payment.refused</code>.',
+    kiwify: 'Na <strong>Kiwify</strong>: Apps / Webhooks / Criar Webhook / cole a URL acima e marque <code>pix_created</code>, <code>billet_created</code>, <code>cart_abandoned</code>, <code>order_approved</code> e <code>order_rejected</code>.',
+    hotmart: 'Na <strong>Hotmart</strong>: Ferramentas / Webhook (API e Notificações) / cole a URL acima e selecione Abandono de carrinho, Boleto/Pix gerado, Compra aprovada e Expirada.',
+    kirvano: 'Na <strong>Kirvano</strong>: Integrações / Webhooks / Nova URL / cole acima e ative <code>ABANDONED_CART</code>, <code>PIX_GENERATED</code>, <code>SALE_APPROVED</code> e <code>SALE_EXPIRED</code>.',
+    shopify: 'Na <strong>Shopify</strong>: Configurações / Notificações / Webhooks / adicione <code>checkouts/create</code> e <code>orders/paid</code> apontando para a URL acima.',
+    yampi: 'Na <strong>Yampi</strong>: Configurações / Webhooks / adicione a URL acima para <code>cart.reminder</code>, <code>order.created</code>, <code>order.paid</code> e <code>transaction.payment.refused</code>.',
     noctra: 'No <strong>Noctra / Tracking</strong>: envie POST JSON com <code>phone</code>, <code>name</code>, <code>ocasiao</code> (<code>simulou</code>, <code>pendente</code>, <code>expirou</code>, <code>pos_venda</code>), <code>valor_simulado</code> e <code>valor_pedido</code>.',
     generic: '<strong>n8n / Make / API própria</strong>: POST JSON para a URL acima com <code>{"phone":"5511999991111","name":"João","ocasiao":"pendente","valor":"R$ 197","link":"https://..."}</code> (qualquer campo extra vira variável).',
   };
@@ -954,7 +954,7 @@
       const num = c.me?.id ? String(c.me.id).split(':')[0].split('@')[0] : '';
       return `<button class="wa-chip-btn" type="button" role="tab" data-wa-chip="${esc(c.id)}" aria-selected="${String(c.id === activeId)}">
         <span class="wa-chip-dot ${dotCls}"></span>
-        <span>${esc(c.label)}${c.isDefault ? ' ★' : ''}${num ? ' · ' + esc(num.slice(-4)) : ''}</span>
+        <span>${esc(c.label)}${c.isDefault ? ' ' : ''}${num ? ' · ' + esc(num.slice(-4)) : ''}</span>
       </button>`;
     }).join('');
 
@@ -1717,7 +1717,7 @@
     });
     if (res.ok && data.ok) {
       const canc = data.canceledPreviousRecoveries ? ` (${data.canceledPreviousRecoveries} recuperação pendente cancelada!)` : '';
-      toast(`Evento simulado: ${data.event?.source} → ${data.event?.occasion}${canc}`, 'ok');
+      toast(`Evento simulado: ${data.event?.source} / ${data.event?.occasion}${canc}`, 'ok');
       await Promise.all([loadWebhookEvents(), loadSplitSummary(), loadOverview()]);
     } else {
       toast(data.error || 'Erro ao simular evento.', 'err');
@@ -2457,7 +2457,7 @@
       stopMpPixPolling();
       if ($('mpPixStatusPill')) {
         $('mpPixStatusPill').className = 'ai-pill ok';
-        $('mpPixStatusPill').textContent = '✓ Pagamento aprovado! Liberado na hora.';
+        $('mpPixStatusPill').textContent = 'Pagamento aprovado! Liberado na hora.';
       }
       toast('Pix aprovado! Plano liberado automaticamente.', 'ok');
       const wasLocked = Boolean(authState.accessLocked);
@@ -2504,7 +2504,7 @@
       }
       const isAdminOwner = authState.user?.role === 'admin' && !authState.impersonating?.active;
       const fallbackMsg = isAdminOwner
-        ? 'Configure o Access Token do Mercado Pago em Contas → Cobrança.'
+        ? 'Configure o Access Token do Mercado Pago em Contas / Cobrança.'
         : 'Pagamento Pix automático indisponível no momento. Fale com o suporte para ativar agora.';
       toast(data?.error || fallbackMsg, 'err');
       return;
@@ -2637,7 +2637,7 @@
         const isDone = tier.level > Number(p.tierLevel || 0);
         return `
           <div class="level-step${isCurrent ? ' is-current' : ''}${isDone ? ' is-done' : ''}">
-            <span class="level-step-num">${isDone ? '✓' : p.tierLevel}</span>
+            <span class="level-step-num">${p.tierLevel}</span>
             <span class="level-step-name">${esc(p.name)}</span>
           </div>
         `;
@@ -3665,7 +3665,7 @@
                   ${ln.phone ? `<span class="mono" style="font-size:0.72rem;color:var(--ink-2)">+${esc(ln.phone)}</span>` : ''}
                 </div>
                 <div class="item-row-meta">
-                  → ${esc(ln.targetUrl.slice(0, 80))}${ln.lastClickedAt ? ' · Último clique ' + esc(fmtT(ln.lastClickedAt)) + (ln.lastClickIp ? ' (' + esc(ln.lastClickIp) + ')' : '') : ''}
+                  / ${esc(ln.targetUrl.slice(0, 80))}${ln.lastClickedAt ? ' · Último clique ' + esc(fmtT(ln.lastClickedAt)) + (ln.lastClickIp ? ' (' + esc(ln.lastClickIp) + ')' : '') : ''}
                 </div>
               </div>
               <div class="item-row-actions">

@@ -2505,10 +2505,19 @@ html[data-font="brutal"] .panel-box-head strong {
   font-size: 0.75rem;
   color: var(--ink);
 }
+.plan-card-specs li {
+  position: relative;
+  padding-left: 12px;
+}
 .plan-card-specs li::before {
-  content: "✓ ";
-  color: var(--ok, #4ade80);
-  font-weight: 700;
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.45em;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--ok, #4ade80);
 }
 .plan-card-cta {
   margin-top: auto;
@@ -3671,7 +3680,19 @@ html[data-layout="wide"] .preview-list {
   font-size: 0.67rem;
   color: rgba(233, 237, 239, 0.68);
 }
-.focus-wa-checks { color: #53bdeb; font-weight: 700; }
+.focus-wa-checks {
+  display: inline-block;
+  width: 15px;
+  height: 10px;
+  margin-left: 3px;
+  vertical-align: -1px;
+  font-size: 0;
+  line-height: 0;
+  color: #53bdeb;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 10'><path d='M1 5.2 3.2 7.4 7 2.6M7.2 5.4 9.2 7.4 16.2 1.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / contain no-repeat;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 10'><path d='M1 5.2 3.2 7.4 7 2.6M7.2 5.4 9.2 7.4 16.2 1.4' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / contain no-repeat;
+}
 .focus-vars-audit {
   padding: 10px 12px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
@@ -3903,6 +3924,30 @@ html[data-layout="wide"] .preview-list {
   font-weight: 600;
   color: #4ade80;
   letter-spacing: 0.01em;
+}
+.focus-wa-presence::before,
+#btnDirectLiveRec::before,
+#btnCampLiveRec::before,
+#btnDirectRecPtt::before,
+#btnCampRecPtt::before,
+#btnVsRecSample::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: 1px;
+}
+#btnDirectLiveRec.is-recording::before,
+#btnCampLiveRec.is-recording::before,
+#btnDirectRecPtt.is-recording::before,
+#btnCampRecPtt.is-recording::before,
+#btnVsRecSample.is-recording::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
 }
 .focus-wa-chat-bg .focus-wa-bubble + .focus-wa-bubble {
   margin-top: 7px;
@@ -4161,8 +4206,17 @@ html[data-layout="wide"] .preview-list {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.8rem;
+  font-size: 0;
   flex: 0 0 30px;
+}
+.focus-wa-ptt-play::after {
+  content: "";
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  border-style: solid;
+  border-width: 5px 0 5px 8px;
+  border-color: transparent transparent transparent currentColor;
 }
 .focus-wa-ptt-bars {
   display: flex;
@@ -4905,3 +4959,25 @@ html:not([data-symbols="limpo"]) .tab-btn .tab-ico svg {
 html[data-symbols="limpo"] .ui-ico {
   display: none;
 }
+.btn > .ui-ico:only-child {
+  margin-right: 0;
+}
+.x-mark {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  position: relative;
+  vertical-align: -1px;
+}
+.x-mark::before,
+.x-mark::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 0;
+  width: 1.5px;
+  height: 12px;
+  background: currentColor;
+}
+.x-mark::before { transform: rotate(45deg); }
+.x-mark::after { transform: rotate(-45deg); }

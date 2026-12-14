@@ -192,7 +192,7 @@
     }
     if (e.engineMode === 'edge_neural') return 'Desligado (modo Catálogo)';
     if (e.engineMode === 'xtts_free') return 'Coqui XTTS-v2 Grátis (17 idiomas)';
-    return 'Chatterbox Multilingual → XTTS-v2 (clone real)';
+    return 'Chatterbox Multilingual / XTTS-v2 (clone real)';
   }
 
   function updateActiveVoiceBanner() {
@@ -212,7 +212,7 @@
         if (pill) { pill.className = 'mini-tag ok'; pill.textContent = 'VOZ CLONADA ATIVA'; }
         if (txt) {
           const langTxt = (langSel?.value && langSel.value !== 'auto') ? langSel.options[langSel.selectedIndex]?.text : 'Mesmo idioma do texto';
-          txt.textContent = `"${prof.name}" (${prof.baseLang} · ${prof.durationSec}s) → saída: ${langTxt} · Motor: ${activeCloneMotorLabel()}`;
+          txt.textContent = `"${prof.name}" (${prof.baseLang} · ${prof.durationSec}s) / saída: ${langTxt} · Motor: ${activeCloneMotorLabel()}`;
         }
       } else {
         if (pill) { pill.className = 'mini-tag'; pill.textContent = 'VOZ PRONTA (CATÁLOGO)'; }
@@ -322,7 +322,7 @@
           <div class="item-row-meta">${esc(v.tag)} · Grátis · ~1,5s</div>
         </div>
         <div class="item-row-actions">
-          <button class="btn btn-secondary btn-sm" type="button" data-vs-test-preset="${esc(v.id)}" data-vs-test-lang="${esc(v.lang)}">▶ Ouvir</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-vs-test-preset="${esc(v.id)}" data-vs-test-lang="${esc(v.lang)}">Ouvir</button>
           <button class="btn btn-primary btn-sm" type="button" data-vs-pick="${esc(v.id)}">Usar</button>
         </div>
       </div>
@@ -535,7 +535,7 @@
     setSt(
       $('vsSynthStatus'),
       isClone
-        ? 'Clonando SUA voz real (Chatterbox Multilingual → XTTS-v2 · 5–25s). Não usa voz do catálogo...'
+        ? 'Clonando SUA voz real (Chatterbox Multilingual / XTTS-v2 · 5–25s). Não usa voz do catálogo...'
         : statusMsg,
       'warn',
     );
@@ -677,7 +677,7 @@
         vsDictateStream?.getTracks().forEach((t) => t.stop());
         if (timerEl) timerEl.style.display = 'none';
         btn.classList.remove('is-recording');
-        btn.innerHTML = '<svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Falar no microfone → Gerar Voz';
+        btn.innerHTML = '<svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Falar no microfone / Gerar Voz';
 
         const finalMime = chosen || vsDictateRec.mimeType || 'audio/webm';
         const blob = new Blob(vsDictateChunks, { type: finalMime });
@@ -709,7 +709,7 @@
 
       vsDictateRec.start(250);
       btn.classList.add('is-recording');
-      btn.textContent = '■ Parar e converter voz';
+      btn.textContent = 'Parar e converter voz';
       if (timerEl) { timerEl.style.display = ''; timerEl.textContent = '00:00'; }
       setSt($('vsSynthStatus'), 'Fale seu recado agora... ao parar, ele já vira texto e áudio na voz escolhida.', 'warn');
       vsDictateTimerInt = setInterval(() => {
@@ -839,7 +839,7 @@
         if (timerEl) timerEl.style.display = 'none';
         if (btn) {
           btn.classList.remove('is-recording');
-          btn.textContent = '● Gravar amostra';
+          btn.textContent = 'Gravar amostra';
         }
         try { cloneRecStream?.getTracks()?.forEach((t) => t.stop()); } catch {}
         const effectiveMime = (mime || cloneRecInstance?.mimeType || 'audio/webm').split(';')[0].trim();
@@ -870,7 +870,7 @@
       cloneRecSec = 0;
       if (btn) {
         btn.classList.add('is-recording');
-        btn.textContent = '■ Parar gravação';
+        btn.textContent = 'Parar gravação';
       }
       if (timerEl) { timerEl.style.display = ''; timerEl.textContent = '00:00'; }
       cloneRecMonitor = core()?.createMicMonitor ? core().createMicMonitor(monitorEl, cloneRecStream) : null;
@@ -893,7 +893,7 @@
       return;
     }
     if (cloneRecInstance && cloneRecInstance.state === 'recording') {
-      setSt($('vsCloneStatus'), 'Clique em "■ Parar gravação" primeiro para finalizar o áudio.', 'warn');
+      setSt($('vsCloneStatus'), 'Clique em "Parar gravação" primeiro para finalizar o áudio.', 'warn');
       return;
     }
     if (!pendingCloneData?.dataBase64) {
@@ -1029,7 +1029,7 @@
         }
       } finally {
         tst.disabled = false;
-        tst.textContent = '▶ Ouvir';
+        tst.textContent = 'Ouvir';
       }
     }
   });
@@ -1133,7 +1133,7 @@
       }
     } finally {
       btn.disabled = false;
-      btn.textContent = '▶ Ouvir antes de enviar';
+      btn.textContent = 'Ouvir antes de enviar';
     }
   });
 
@@ -1238,7 +1238,7 @@
         toast(data.error || 'Erro ao sintetizar prévia.', 'err');
       }
     } finally {
-      if (btnEl) { btnEl.disabled = false; btnEl.textContent = prevTxt || '▶'; }
+      if (btnEl) { btnEl.disabled = false; btnEl.textContent = prevTxt || 'Ouvir'; }
     }
   }
 

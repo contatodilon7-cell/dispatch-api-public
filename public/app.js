@@ -1664,7 +1664,7 @@
       if (target === 'direct') directMediaId = data.media.id;
       else campMediaId = data.media.id;
       renderMediaAttachmentUI(target);
-      setStatus(stEl, `✓ Blindado em AES-256: ${data.media.filename}`, 'ok');
+      setStatus(stEl, `Blindado em AES-256: ${data.media.filename}`, 'ok');
       showToast(`Mídia anexada e criptografada (${data.media.kind}).`, 'ok');
       return data.media;
     } catch {
@@ -1792,7 +1792,7 @@
           recMonitor = null;
           if (recTimer) recTimer.style.display = 'none';
           recBtn.classList.remove('is-recording');
-          recBtn.textContent = '● Gravar PTT direto';
+          recBtn.textContent = 'Gravar PTT direto';
           recStream?.getTracks().forEach((t) => t.stop());
           const finalMime = chosenMime || recorder.mimeType || 'audio/ogg; codecs=opus';
           const ext = finalMime.includes('ogg') ? '.ogg' : '.webm';
@@ -1819,7 +1819,7 @@
         };
         recorder.start(250);
         recBtn.classList.add('is-recording');
-        recBtn.textContent = '■ Parar gravação';
+        recBtn.textContent = 'Parar gravação';
         if (recTimer) { recTimer.style.display = ''; recTimer.textContent = '00:00'; }
         recMonitor = createMicMonitor(recMonitorEl, recStream);
         setStatus(stEl, 'Gravando sua voz direta (será convertida p/ OGG nativo + criptografada em AES-256)...', 'warn');
@@ -1971,7 +1971,7 @@
         if (r.ok && data.ok && data.generatedVoice) {
           state.generatedVoice = data.generatedVoice;
           state.lastSynthesizedKey = cacheKey;
-          setStatus(stEl, `✓ Pronto na voz "${data.generatedVoice.voiceName}" (${data.generatedVoice.seconds}s · Cofre AES-256)`, 'ok');
+          setStatus(stEl, `Pronto na voz "${data.generatedVoice.voiceName}" (${data.generatedVoice.seconds}s · Cofre AES-256)`, 'ok');
           return data.generatedVoice;
         }
         setStatus(stEl, data.error || 'Falha ao gerar prévia na voz selecionada.', 'err');
@@ -2004,7 +2004,7 @@
         toggleTargetGeneratedVoice(false);
         setTargetCopyText(target, writtenCopy);
         if (audioWrap) audioWrap.style.display = 'none';
-        setStatus(stEl, '✓ Modo TEXTO ativado: sua fala vai sair escrita como conversa X1 (com "digitando...").', 'ok');
+        setStatus(stEl, 'Modo TEXTO ativado: sua fala vai sair escrita como conversa X1 (com "digitando...").', 'ok');
         showToast('Saída definida para Texto Escrito X1!', 'ok');
         return;
       }
@@ -2030,7 +2030,7 @@
           audioPlayer.src = `/v1/media/${encodeURIComponent(state.directBlindadaMedia.id)}/file`;
           if (autoPlay) audioPlayer.play().catch(() => {});
         }
-        setStatus(stEl, '✓ Minha Voz Direta Blindada (OGG/Opus AES-256 + Anti-Hash) anexada e pronta!', 'ok');
+        setStatus(stEl, 'Minha Voz Direta Blindada (OGG/Opus AES-256 + Anti-Hash) anexada e pronta!', 'ok');
         showToast('Saída definida: Minha Voz Direta Blindada (AES-256)!', 'ok');
         return;
       }
@@ -2051,8 +2051,8 @@
         if (autoPlay) audioPlayer.play().catch(() => {});
       }
       const modeDesc = mode === 'voice_and_text'
-        ? '✓ Modo ÁUDIO + TEXTO ativado: envia PTT na Voz Gerada Criptografada + mensagem escrita abaixo!'
-        : '✓ Modo ÁUDIO (Voz Gerada Criptografada) ativado: envia PTT c/ "gravando áudio..."!';
+        ? 'Modo ÁUDIO + TEXTO ativado: envia PTT na Voz Gerada Criptografada + mensagem escrita abaixo!'
+        : 'Modo ÁUDIO (Voz Gerada Criptografada) ativado: envia PTT c/ "gravando áudio..."!';
       setStatus(stEl, modeDesc, 'ok');
       showToast(mode === 'voice_and_text' ? 'Saída definida: Voz Gerada + Texto!' : 'Saída definida: Áudio na Voz Gerada Criptografada!', 'ok');
     }
@@ -2241,7 +2241,7 @@
           if (liveMonitor) { liveMonitor.stop(); liveMonitor = null; }
           if (timerEl) timerEl.style.display = 'none';
           recBtn.classList.remove('is-recording');
-          recBtn.textContent = isDirect ? '● Gravar minha fala' : '● Gravar minha fala agora';
+          recBtn.textContent = isDirect ? 'Gravar minha fala' : 'Gravar minha fala agora';
           liveStream?.getTracks().forEach((t) => t.stop());
 
           const finalMime = chosen || liveRec.mimeType || 'audio/webm';
@@ -2265,7 +2265,7 @@
 
         liveRec.start(250);
         recBtn.classList.add('is-recording');
-        recBtn.textContent = '■ Parar e escolher saída';
+        recBtn.textContent = 'Parar e escolher saída';
         if (timerEl) { timerEl.style.display = ''; timerEl.textContent = '00:00'; }
         liveMonitor = createMicMonitor(micMonitorEl, liveStream);
         setStatus(stEl, 'Ouvindo sua fala... fale normalmente e clique em "Parar" para escolher se sai em Áudio ou Texto.', 'warn');
@@ -3406,10 +3406,10 @@
         pillEl.textContent = 'chave { } aberta';
       } else if (hasUrl) {
         pillEl.className = 'msg-meter-pill ok';
-        pillEl.textContent = 'link fixo ✓';
+        pillEl.textContent = 'link fixo ';
       } else if (hasLinkVar) {
         pillEl.className = 'msg-meter-pill ok';
-        pillEl.textContent = '{{link}} por cliente ✓';
+        pillEl.textContent = '{{link}} por cliente ';
       } else {
         pillEl.className = 'msg-meter-pill';
         pillEl.textContent = 'sem link';
@@ -3860,7 +3860,7 @@
     if (fbar) fbar.style.display = open ? '' : 'none';
     if (btn) {
       btn.innerHTML = open
-        ? '✕ Sair tela cheia'
+        ? 'Sair tela cheia'
         : '<svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>Tela cheia';
     }
     if (!open && $('previewSearchInput')) {
@@ -3996,9 +3996,9 @@
             ${recentBadge}
             <span class="src-tag ${escapeHtml(it.source || 'base')}">${srcLabels[it.source] || 'BASE'}</span>
             ${skipBtn}
-            <button class="preview-mini-btn" type="button" data-prev-voice="${idx}" title="Ouvir prévia em áudio PTT para este cliente">▶</button>
-            <button class="preview-mini-btn" type="button" data-prev-reroll="${idx}" title="Gerar nova variação para este cliente">↻</button>
-            <button class="preview-mini-btn is-del" type="button" data-prev-del="${idx}" title="Remover da prévia">✕</button>
+            <button class="preview-mini-btn" type="button" data-prev-voice="${idx}" title="Ouvir prévia em áudio PTT para este cliente">Ouvir</button>
+            <button class="preview-mini-btn" type="button" data-prev-reroll="${idx}" title="Gerar nova variação para este cliente">Nova</button>
+            <button class="preview-mini-btn is-del" type="button" data-prev-del="${idx}" title="Remover da prévia"><span class="x-mark" aria-hidden="true"></span></button>
           </div>
         </div>
         ${deliveryFormatPill}
@@ -4089,7 +4089,7 @@
           showToast('Erro de rede ao re-sortear.', 'err');
         } finally {
           btn.disabled = false;
-          btn.textContent = '↻';
+          btn.textContent = 'Nova';
         }
       });
     });
@@ -4395,7 +4395,7 @@
       return;
     }
 
-    const tagLabel = { ok: '✓ OK', fail: '✕ FAIL', send: '◌ SEND', queue: '… QUEUE' };
+    const tagLabel = { ok: 'OK', fail: 'FAIL', send: 'SEND', queue: '… QUEUE' };
     checkerList.innerHTML = visible.map((r) => `
       <div class="chk-row is-${r.state}">
         <div class="chk-row-top">
@@ -5487,7 +5487,7 @@
     if (statsEl) {
       const pills = [
         `<span>${txt.length} chars · ${lines} ${lines === 1 ? 'linha' : 'linhas'}</span>`,
-        `<span class="msg-meter-pill ${hasUrl || hasLinkVar ? 'ok' : ''}">${hasUrl ? 'link fixo ✓' : hasLinkVar ? '{{link}} dinâmico ✓' : 'sem link'}</span>`,
+        `<span class="msg-meter-pill ${hasUrl || hasLinkVar ? 'ok' : ''}">${hasUrl ? 'link fixo ' : hasLinkVar ? '{{link}} dinâmico ' : 'sem link'}</span>`,
         spinCount ? `<span class="msg-meter-pill ok">${spinCount} spintax</span>` : '',
         openB !== closeB ? `<span class="msg-meter-pill warn">chave { } sem fechar</span>` : '',
       ].filter(Boolean);
@@ -5527,9 +5527,9 @@
     const isSplitOn = Boolean($('campSplitBubbles')?.checked);
     if ($('focusWaPresenceState')) {
       $('focusWaPresenceState').textContent = isVoiceOn
-        ? '● gravando áudio...'
+        ? 'gravando áudio...'
         : isPresenceOn
-          ? '● digitando...'
+          ? 'digitando...'
           : 'online';
       $('focusWaPresenceState').style.opacity = isPresenceOn || isVoiceOn ? '1' : '0.55';
     }
@@ -5564,12 +5564,12 @@
       return `
         <div class="focus-wa-bubble">
           <div class="focus-wa-ptt-row">
-            <span class="focus-wa-ptt-play">▶</span>
+            <span class="focus-wa-ptt-play">Ouvir</span>
             <div class="focus-wa-ptt-bars">${bars}</div>
           </div>
           <div class="focus-wa-ptt-sub">
             <span>0:${String(secs).padStart(2, '0')} · ${escapeHtml(labelTxt)}</span>
-            <span>${timeStr} <span class="focus-wa-checks">✓✓</span></span>
+            <span>${timeStr} <span class="focus-wa-checks"></span></span>
           </div>
         </div>
       `;
@@ -5597,7 +5597,7 @@
           renderedBubblesHtml.push(`
             <div class="focus-wa-bubble">
               <div class="focus-wa-bubble-text">${formatWhatsAppHtml(prev.text)}</div>
-              <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+              <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks"></span></div>
             </div>
           `);
         }
@@ -5612,7 +5612,7 @@
           <div class="focus-wa-bubble">
             ${visualHtml}
             ${capTxt ? `<div class="focus-wa-bubble-text">${formatWhatsAppHtml(capTxt)}</div>` : ''}
-            <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+            <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks"></span></div>
           </div>
         `);
         renderedBubblesHtml.push(buildPttBubbleHtml(voiceLabel, estVoiceSec));
@@ -5628,7 +5628,7 @@
           renderedBubblesHtml.push(`
             <div class="focus-wa-bubble">
               <div class="focus-wa-bubble-text">${formatWhatsAppHtml(afterTxt)}</div>
-              <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+              <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks"></span></div>
             </div>
           `);
         }
@@ -5638,7 +5638,7 @@
           <div class="focus-wa-bubble">
             ${visualHtml}
             ${prev.text.trim() ? `<div class="focus-wa-bubble-text">${formatWhatsAppHtml(prev.text)}</div>` : ''}
-            <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+            <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks"></span></div>
           </div>
         `);
       } else {
@@ -5649,7 +5649,7 @@
             renderedBubblesHtml.push(`
               <div class="focus-wa-bubble">
                 <div class="focus-wa-bubble-text">${formatWhatsAppHtml(bText)}</div>
-                <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+                <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks"></span></div>
               </div>
             `);
           });
@@ -5657,7 +5657,7 @@
           renderedBubblesHtml.push(`
             <div class="focus-wa-bubble">
               <div id="focusWaBubbleText" class="focus-wa-bubble-text">${formatWhatsAppHtml(prev.text)}</div>
-              <div class="focus-wa-bubble-meta"><span id="focusWaTime">${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+              <div class="focus-wa-bubble-meta"><span id="focusWaTime">${timeStr}</span> <span class="focus-wa-checks"></span></div>
             </div>
           `);
         }
@@ -5936,22 +5936,22 @@
     const hasVisualAsset = Boolean(attachedAsset && attachedAsset.kind !== 'audio');
 
     if (isPres) {
-      checks.push({ ok: true, text: (isVoice || hasAudioAsset) ? '✓ Gravando áudio... ativo' : '✓ Digitando... ativo' });
+      checks.push({ ok: true, text: (isVoice || hasAudioAsset) ? 'Gravando áudio... ativo' : 'Digitando... ativo' });
     } else {
       score -= 20;
       checks.push({ ok: false, text: 'Presença humana desligada' });
     }
 
     if (hasVisualAsset && isVoice) {
-      checks.push({ ok: true, text: `✓ Combo ${attachedAsset.kind === 'video' ? 'Vídeo' : 'Imagem'} + Voz PTT` });
+      checks.push({ ok: true, text: `Combo ${attachedAsset.kind === 'video' ? 'Vídeo' : 'Imagem'} + Voz PTT` });
     } else if (hasVisualAsset) {
-      checks.push({ ok: true, text: `✓ ${attachedAsset.kind === 'video' ? 'Vídeo MP4' : 'Mídia'} + Anti-Hash` });
+      checks.push({ ok: true, text: `${attachedAsset.kind === 'video' ? 'Vídeo MP4' : 'Mídia'} + Anti-Hash` });
     } else if (isVoice || hasAudioAsset) {
-      checks.push({ ok: true, text: '✓ Voz AES-256 + Anti-Hash' });
+      checks.push({ ok: true, text: 'Voz AES-256 + Anti-Hash' });
     }
 
     if (isSplit && !isVoice && !hasVisualAsset && !hasAudioAsset) {
-      checks.push({ ok: true, text: '✓ Conversa X1 (multi-bolhas)' });
+      checks.push({ ok: true, text: 'Conversa X1 (multi-bolhas)' });
     }
 
     if (txt.trim()) {
@@ -5974,7 +5974,7 @@
             : `{{${firstMissing}}} vazia nesta lista`;
           checks.push({ ok: false, text: hint });
         } else if (prev0.audit.length) {
-          checks.push({ ok: true, text: `✓ ${prev0.audit.length} variável(is) preenchida(s)` });
+          checks.push({ ok: true, text: `${prev0.audit.length} variável(is) preenchida(s)` });
         }
       }
 
@@ -5984,7 +5984,7 @@
         score -= 20;
         checks.push({ ok: false, text: 'Texto 100% igual (adicione {Oi|Olá} ou {{primeiro_nome}})' });
       } else {
-        checks.push({ ok: true, text: isAi ? '✓ Reescrita IA única' : '✓ Variação anti-spam' });
+        checks.push({ ok: true, text: isAi ? 'Reescrita IA única' : 'Variação anti-spam' });
       }
     } else {
       checks.push({ ok: true, text: 'Escreva ou gere a copy c/ IA' });
@@ -6110,7 +6110,7 @@
       });
       const data = await r.json();
       if (r.ok && data.ok) {
-        const okTxt = `✓ Teste entregue em ${data.phone}${data.voice ? ` (PTT ${data.voice.seconds}s)` : ''} — confira no WhatsApp!`;
+        const okTxt = `Teste entregue em ${data.phone}${data.voice ? ` (PTT ${data.voice.seconds}s)` : ''} — confira no WhatsApp!`;
         if (stEl) setStatus(stEl, okTxt, 'ok');
         showToast(okTxt, 'ok');
         await loadLogs();

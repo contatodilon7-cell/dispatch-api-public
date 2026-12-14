@@ -107,6 +107,7 @@ html {
   background: #000;
   height: 100%;
   overflow: hidden;
+  font-variant-emoji: text;
 }
 body {
   margin: 0;
