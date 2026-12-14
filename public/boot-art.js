@@ -6,8 +6,18 @@
     '/assets/anon-hood.jpg': 1,
     '/assets/mask-br.jpg': 1,
   };
+  var LEGACY_MAP = {
+    '01': '05', '02': '06', '03': '07', '04': '08',
+    '05': '09', '06': '10', '07': '01', '08': '02',
+    '09': '03', '10': '04', '11': '11', '12': '12',
+    '13': '13', '14': '14', '15': '15', '16': '16',
+    '17': '17', '18': '18',
+  };
   function pick(bg) {
-    bg = String(bg || '').trim().replace(/\/assets\/dispatch-art-(?:[pqr])?(\d{2})\.webp(?:\?[^#]*)?$/, (_, n) => `/assets/dispatch-art-${n === '05' || n === '06' || n === '07' || n === '08' || n === '09' || n === '10' ? 'r' : 'q'}${n}.webp`);
+    bg = String(bg || '').trim().replace(/\/assets\/dispatch-art-([pqrs])?(\d{2})\.webp(?:\?[^#]*)?$/, function (_, pfx, n) {
+      var num = pfx === 's' ? n : (LEGACY_MAP[n] || n);
+      return '/assets/dispatch-art-s' + num + '.webp';
+    });
     if (!bg || bg === 'none' || dead[bg]) return '';
     return bg;
   }

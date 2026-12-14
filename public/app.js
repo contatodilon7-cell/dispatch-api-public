@@ -180,15 +180,26 @@
     'aco-br': { hex: '#E8ECEF', ink: '#07080A' },
   };
 
+  const LEGACY_ART_MAP = {
+    '01': '05', '02': '06', '03': '07', '04': '08',
+    '05': '09', '06': '10', '07': '01', '08': '02',
+    '09': '03', '10': '04', '11': '11', '12': '12',
+    '13': '13', '14': '14', '15': '15', '16': '16',
+    '17': '17', '18': '18',
+  };
+
+  function normalizeDispatchArtUrl(raw) {
+    return String(raw || '').replace(/\/assets\/dispatch-art-([pqrs])?(\d{2})\.webp(?:\?[^#]*)?$/, (_, pfx, n) => {
+      const num = pfx === 's' ? n : (LEGACY_ART_MAP[n] || n);
+      return `/assets/dispatch-art-s${num}.webp`;
+    });
+  }
+
   const CLIENT_ARTS = new Set([
     '/assets/dispatch-art-duo.webp',
     '/assets/dispatch-art-par.webp',
     '/assets/dispatch-art-oficial.webp',
-    ...Array.from({ length: 18 }, (_, i) => {
-      const n = String(i + 1).padStart(2, '0');
-      const prefix = (n === '05' || n === '06' || n === '07' || n === '08' || n === '09' || n === '10') ? 'r' : 'q';
-      return `/assets/dispatch-art-${prefix}${n}.webp`;
-    }),
+    ...Array.from({ length: 18 }, (_, i) => `/assets/dispatch-art-s${String(i + 1).padStart(2, '0')}.webp`),
   ]);
 
   const OFFICIAL_ART = {
@@ -453,7 +464,7 @@
 
   function sanitizeTheme(cfg) {
     const merged = { ...DEFAULT_THEME, ...(cfg || {}) };
-    merged.bgSrc = String(merged.bgSrc || '').replace(/\/assets\/dispatch-art-(?:[pqr])?(\d{2})\.webp(?:\?[^#]*)?$/, (_, n) => `/assets/dispatch-art-${n === '05' || n === '06' || n === '07' || n === '08' || n === '09' || n === '10' ? 'r' : 'q'}${n}.webp`);
+    merged.bgSrc = normalizeDispatchArtUrl(merged.bgSrc);
     if (REMOVED_BGS.has(merged.bgSrc)) merged.bgSrc = DEFAULT_THEME.bgSrc;
     if (!LOGO_PRESETS.some((p) => p.id === merged.logoPreset)) merged.logoPreset = DEFAULT_THEME.logoPreset;
     merged.customLogo = '';
@@ -1285,11 +1296,7 @@
     btn.append(img, cap);
     return btn;
   }
-  const extraArts = Array.from({ length: 18 }, (_, i) => {
-    const n = String(i + 1).padStart(2, '0');
-    const prefix = (n === '05' || n === '06' || n === '07' || n === '08' || n === '09' || n === '10') ? 'r' : 'q';
-    return `/assets/dispatch-art-${prefix}${n}.webp`;
-  });
+  const extraArts = Array.from({ length: 18 }, (_, i) => `/assets/dispatch-art-s${String(i + 1).padStart(2, '0')}.webp`);
   const clientArtGrid = document.querySelector('[aria-label="Artes do cliente"]');
   const adminArtGrid = document.querySelector('[aria-label="Fundo oficial"]');
   extraArts.forEach((src, i) => {

@@ -941,15 +941,26 @@ function sendQuotaBlockMessage(sendQuota) {
   return `Limite ${ciclo} de disparos atingido (${sendQuota?.used || 0}/${sendQuota?.limit || 0}) e sem crédito extra.`;
 }
 
+const LEGACY_ART_MAP = {
+  '01': '05', '02': '06', '03': '07', '04': '08',
+  '05': '09', '06': '10', '07': '01', '08': '02',
+  '09': '03', '10': '04', '11': '11', '12': '12',
+  '13': '13', '14': '14', '15': '15', '16': '16',
+  '17': '17', '18': '18',
+};
+
+function normalizeDispatchArtUrl(raw) {
+  return String(raw || '').replace(/\/assets\/dispatch-art-([pqrs])?(\d{2})\.webp(?:\?[^#]*)?$/, (_, pfx, n) => {
+    const num = pfx === 's' ? n : (LEGACY_ART_MAP[n] || n);
+    return `/assets/dispatch-art-s${num}.webp`;
+  });
+}
+
 const CLIENT_ARTS = [
   '/assets/dispatch-art-duo.webp',
   '/assets/dispatch-art-par.webp',
   '/assets/dispatch-art-oficial.webp',
-  ...Array.from({ length: 18 }, (_, i) => {
-    const n = String(i + 1).padStart(2, '0');
-    const prefix = (n === '05' || n === '06' || n === '07' || n === '08' || n === '09' || n === '10') ? 'r' : 'q';
-    return `/assets/dispatch-art-${prefix}${n}.webp`;
-  }),
+  ...Array.from({ length: 18 }, (_, i) => `/assets/dispatch-art-s${String(i + 1).padStart(2, '0')}.webp`),
 ];
 
 const OFFICIAL_ART = {
@@ -968,7 +979,7 @@ const OFFICIAL_ART = {
 
 function lockClientPanelTheme(cfg) {
   const base = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
-  const savedBg = String(base.bgSrc || '').replace(/\/assets\/dispatch-art-(?:[pqr])?(\d{2})\.webp(?:\?[^#]*)?$/, (_, n) => `/assets/dispatch-art-${n === '05' || n === '06' || n === '07' || n === '08' || n === '09' || n === '10' ? 'r' : 'q'}${n}.webp`);
+  const savedBg = normalizeDispatchArtUrl(base.bgSrc);
   const bg = CLIENT_ARTS.includes(savedBg) ? savedBg : OFFICIAL_ART.bgSrc;
   const layout = base.layout === 'full' || base.layout === 'wide' || base.layout === 'split' ? base.layout : 'split';
   let consoleWidth = Number(base.consoleWidth);
@@ -2108,7 +2119,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.1.14',
+    version: '4.1.15',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2756,7 +2767,10 @@ app.get('/v1/panel-config', (req, res) => {
   const wsId = ctx.workspace.id;
   const ownsArt = ctx.user.role === 'admin' && !ctx.impersonating?.active;
   const saved = store.kvGet(wsId, 'panel_theme') || (wsId !== ADMIN_WORKSPACE_ID ? store.kvGet(ADMIN_WORKSPACE_ID, 'panel_theme') : null);
-  const config = saved?.value || null;
+  const rawCfg = saved?.value || null;
+  const config = rawCfg && typeof rawCfg === 'object' && !Array.isArray(rawCfg)
+    ? { ...rawCfg, bgSrc: normalizeDispatchArtUrl(rawCfg.bgSrc) }
+    : rawCfg;
   return res.json({ ok: true, config: ownsArt ? config : lockClientPanelTheme(config), artLocked: !ownsArt });
 });
 
@@ -2767,7 +2781,7 @@ app.post('/v1/panel-config', requireAuth, (req, res) => {
       return res.status(400).json({ ok: false, error: 'config invalida' });
     }
     const ownsArt = req.ctx.user.role === 'admin' && !req.ctx.impersonating?.active;
-    const stored = ownsArt ? incoming : lockClientPanelTheme(incoming);
+    const stored = ownsArt ? { ...incoming, bgSrc: normalizeDispatchArtUrl(incoming.bgSrc) } : lockClientPanelTheme(incoming);
     if (JSON.stringify(stored).length > 3_500_000) {
       return res.status(413).json({ ok: false, error: 'imagem ou config grande demais (max 3MB)' });
     }
