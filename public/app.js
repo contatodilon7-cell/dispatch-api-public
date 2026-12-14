@@ -186,7 +186,7 @@
     '/assets/dispatch-art-oficial.webp',
     ...Array.from({ length: 18 }, (_, i) => {
       const n = String(i + 1).padStart(2, '0');
-      const prefix = (n === '07' || n === '08' || n === '09' || n === '10') ? 'r' : 'q';
+      const prefix = (n === '05' || n === '06' || n === '07' || n === '08' || n === '09' || n === '10') ? 'r' : 'q';
       return `/assets/dispatch-art-${prefix}${n}.webp`;
     }),
   ]);
@@ -453,7 +453,7 @@
 
   function sanitizeTheme(cfg) {
     const merged = { ...DEFAULT_THEME, ...(cfg || {}) };
-    merged.bgSrc = String(merged.bgSrc || '').replace(/\/assets\/dispatch-art-(?:[pqr])?(\d{2})\.webp(?:\?[^#]*)?$/, (_, n) => `/assets/dispatch-art-${n === '07' || n === '08' || n === '09' || n === '10' ? 'r' : 'q'}${n}.webp`);
+    merged.bgSrc = String(merged.bgSrc || '').replace(/\/assets\/dispatch-art-(?:[pqr])?(\d{2})\.webp(?:\?[^#]*)?$/, (_, n) => `/assets/dispatch-art-${n === '05' || n === '06' || n === '07' || n === '08' || n === '09' || n === '10' ? 'r' : 'q'}${n}.webp`);
     if (REMOVED_BGS.has(merged.bgSrc)) merged.bgSrc = DEFAULT_THEME.bgSrc;
     if (!LOGO_PRESETS.some((p) => p.id === merged.logoPreset)) merged.logoPreset = DEFAULT_THEME.logoPreset;
     merged.customLogo = '';
@@ -1287,7 +1287,7 @@
   }
   const extraArts = Array.from({ length: 18 }, (_, i) => {
     const n = String(i + 1).padStart(2, '0');
-    const prefix = (n === '07' || n === '08' || n === '09' || n === '10') ? 'r' : 'q';
+    const prefix = (n === '05' || n === '06' || n === '07' || n === '08' || n === '09' || n === '10') ? 'r' : 'q';
     return `/assets/dispatch-art-${prefix}${n}.webp`;
   });
   const clientArtGrid = document.querySelector('[aria-label="Artes do cliente"]');
