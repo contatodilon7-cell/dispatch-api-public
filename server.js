@@ -2102,7 +2102,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.1.8',
+    version: '4.1.9',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),

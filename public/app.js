@@ -2,7 +2,12 @@
   const KEY_LS = 'dispatch_api_key';
   const THEME_LS = 'dispatch_panel_theme_v6';
   const THEME_LS_PREV = 'dispatch_panel_theme_v5';
-  const REMOVED_BGS = new Set(['/assets/anon-hood.jpg', '/assets/mask-br.jpg']);
+  const REMOVED_BGS = new Set([
+    '/assets/anon-hood.jpg',
+    '/assets/mask-br.jpg',
+    '/assets/yuba-dispatch.webp',
+    '/assets/yuba-dispatch.jpg',
+  ]);
 
   let svgUidCounter = 0;
   function makeLogoSvg(id) {
@@ -138,7 +143,7 @@
   };
 
   const DEFAULT_THEME = {
-    bgSrc: '/assets/yuba-dispatch.webp',
+    bgSrc: '/assets/dispatch-art-oficial.webp',
     fit: 'contain',
     zoom: 100,
     posX: 50,
@@ -1414,7 +1419,8 @@
 
   function setStatus(el, text, kind) {
     el.textContent = text || '';
-    el.className = 'inline-status ' + (kind || '');
+    const base = el.dataset.statusBase || 'inline-status';
+    el.className = base + (kind ? ' ' + kind : '');
   }
 
   function cleanJid(jid) { return String(jid || '').split(':')[0].split('@')[0]; }

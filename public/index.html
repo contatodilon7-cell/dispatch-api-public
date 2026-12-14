@@ -10,14 +10,16 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp" />
   <link rel="stylesheet" href="/styles.css?v=21" />
-  <link rel="stylesheet" href="/hybrid.css?v=50" />
+  <link rel="stylesheet" href="/hybrid.css?v=51" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
 
   <div class="global-bg" aria-hidden="true">
-    <img id="globalBgImg" class="global-bg-img" src="/assets/yuba-dispatch.webp" alt="" />
+    <img id="globalBgImg" class="global-bg-img" alt="" />
+    <script src="/boot-art.js?v=1"></script>
     <div class="global-bg-scrim"></div>
   </div>
 
@@ -97,7 +99,7 @@
     <div class="auth-art-stage">
       <img class="auth-art-img" src="/assets/dispatch-login-bg.webp?v=2" alt="Dispatch 01 Internacional" draggable="false" />
 
-      <div id="loginStatus" class="auth-status-msg" role="status" aria-live="polite"></div>
+      <div id="loginStatus" class="auth-status-msg" data-status-base="auth-status-msg" role="alert" aria-live="assertive"></div>
 
       <form id="loginForm" class="auth-art-slot" autocomplete="on" novalidate>
         <!-- Invisible bot trap field (never seen by humans) -->
@@ -347,7 +349,8 @@
     <section class="stage-pane" aria-label="Palco visual, checker ao vivo e telemetria">
       <div class="stage-visual-area">
         <div class="stage-canvas">
-          <img id="stageImg" class="stage-img" src="/assets/yuba-dispatch.webp" alt="Arte oficial do painel Dispatch Ordem e Progresso" />
+          <img id="stageImg" class="stage-img" alt="Arte oficial do painel Dispatch Ordem e Progresso" />
+          <script src="/boot-art.js?v=1"></script>
           <div class="stage-scrim"></div>
           <div class="stage-empty-badge" id="stageEmptyTitle">DISPATCH</div>
 
@@ -3674,7 +3677,8 @@
       <div class="drawer-group">
         <h3 class="drawer-group-title">Ajuste da arte</h3>
         <div class="art-live-frame" aria-hidden="true">
-          <img id="artLivePreview" class="art-live-img" alt="" src="/assets/yuba-dispatch.webp" />
+          <img id="artLivePreview" class="art-live-img" alt="" />
+          <script src="/boot-art.js?v=1"></script>
           <div class="art-live-scrim"></div>
           <div class="art-live-glass"><span>Vidro do console</span></div>
         </div>
@@ -3711,13 +3715,9 @@
             <img class="art-thumb" src="/assets/dispatch-art-par.webp" alt="Par de máscaras" loading="lazy" />
             <span class="art-caption">Par</span>
           </button>
-          <button class="art-card" type="button" data-bg-preset="/assets/dispatch-art-oficial.webp" aria-pressed="false">
+          <button class="art-card" type="button" data-bg-preset="/assets/dispatch-art-oficial.webp" aria-pressed="true">
             <img class="art-thumb" src="/assets/dispatch-art-oficial.webp" alt="Máscara e bandeira" loading="lazy" />
             <span class="art-caption">Oficial</span>
-          </button>
-          <button class="art-card" type="button" data-bg-preset="/assets/yuba-dispatch.webp" aria-pressed="true">
-            <img class="art-thumb" src="/assets/yuba-dispatch.webp" alt="Dispatch Ordem e Progresso Yuba" loading="lazy" />
-            <span class="art-caption">Dispatch Yuba (Oficial)</span>
           </button>
           <button class="art-card" type="button" data-bg-preset="none" aria-pressed="false">
             <div class="art-thumb-empty">#000000</div>
@@ -4075,8 +4075,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=51" defer></script>
-  <script src="/workspace.js?v=26" defer></script>
+  <script src="/app.js?v=52" defer></script>
+  <script src="/workspace.js?v=27" defer></script>
   <script src="/voice-studio.js?v=11" defer></script>
 </body>
 </html>

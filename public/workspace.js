@@ -581,8 +581,10 @@
       return;
     }
     const btn = $('btnLoginSubmit');
+    const fields = $('loginEmailFields');
     btn.disabled = true;
     setBtnLabel(btn, 'Entrando...');
+    fields?.classList.remove('is-bad');
     setSt($('loginStatus'), '', '');
     try {
       const { res, data } = await apiFetch('/v1/auth/login', {
@@ -600,7 +602,10 @@
           showSignupProcessing(data.signupState === 'refused' ? 'refused' : 'processing');
           return;
         }
-        setSt($('loginStatus'), data.error || 'Falha no login.', 'err');
+        const wrong = res.status === 401;
+        fields?.classList.toggle('is-bad', wrong);
+        setSt($('loginStatus'), wrong ? 'Usuário ou senha incorretos.' : (data.error || 'Falha no login.'), 'err');
+        $('loginPassword')?.focus();
         return;
       }
       $('loginPassword').value = '';

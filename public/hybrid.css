@@ -840,6 +840,18 @@ body.auth-locked .auth-overlay { display: flex; }
   background: rgba(34, 8, 10, 0.95);
   color: #FCA5A5;
 }
+.auth-art-fields.is-bad .auth-art-field {
+  outline: 1px solid rgba(252, 165, 165, 0.85);
+  outline-offset: 2px;
+}
+@keyframes auth-bad-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}
+.auth-art-fields.is-bad {
+  animation: auth-bad-shake 0.38s ease;
+}
 .auth-status-msg.warn:not(:empty) {
   border-color: rgba(245, 200, 20, 0.52);
   background: rgba(26, 22, 4, 0.95);
