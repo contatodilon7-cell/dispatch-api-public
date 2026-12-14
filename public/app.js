@@ -715,6 +715,22 @@
         livePrev.dataset.empty = '0';
         if (livePrev.getAttribute('src') !== themeCfg.bgSrc) livePrev.src = themeCfg.bgSrc;
       }
+      const z = (Number(themeCfg.zoom) || 100);
+      livePrev.style.setProperty('left', themeCfg.posX + '%', 'important');
+      livePrev.style.setProperty('top', themeCfg.posY + '%', 'important');
+      livePrev.style.setProperty('width', z + '%', 'important');
+      livePrev.style.setProperty('height', z + '%', 'important');
+      livePrev.style.setProperty('transform', 'translate(-50%, -50%)', 'important');
+      livePrev.style.setProperty('object-fit', themeCfg.fit || 'contain', 'important');
+      livePrev.style.setProperty('filter', 'brightness(' + (Number(themeCfg.bright) / 100).toFixed(2) + ')', 'important');
+    }
+    const liveGlass = document.querySelector('.art-live-glass');
+    if (liveGlass) {
+      const a = (Number(themeCfg.panelAlpha) / 100).toFixed(2);
+      const blurPx = Number(themeCfg.panelBlur) || 0;
+      liveGlass.style.setProperty('background', 'rgba(var(--surface-rgb), ' + a + ')', 'important');
+      liveGlass.style.setProperty('backdrop-filter', 'blur(' + blurPx + 'px) saturate(140%)', 'important');
+      liveGlass.style.setProperty('-webkit-backdrop-filter', 'blur(' + blurPx + 'px) saturate(140%)', 'important');
     }
 
     const t = (themeCfg.title || 'DISPATCH').trim();
