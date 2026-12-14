@@ -4250,6 +4250,81 @@
     }
     return String(rawText || '');
   }
+  function updateQuickBarNavState() {
+    const bar = $('liveChatQuickBar');
+    const prevBtn = $('btnQuickBarPrev');
+    const nextBtn = $('btnQuickBarNext');
+    if (!bar || !prevBtn || !nextBtn) return;
+    const maxScroll = Math.max(0, bar.scrollWidth - bar.clientWidth);
+    prevBtn.disabled = bar.scrollLeft <= 2;
+    nextBtn.disabled = maxScroll <= 2 || bar.scrollLeft >= maxScroll - 2;
+  }
+  function enableDragScroll(el, onScroll) {
+    if (!el || el.dataset.dragScrollBound === '1') return;
+    el.dataset.dragScrollBound = '1';
+    let isDown = false;
+    let startX = 0;
+    let startLeft = 0;
+    let dragged = false;
+    let suppressClickUntil = 0;
+
+    el.addEventListener('mousedown', (ev) => {
+      if (ev.button !== 0) return;
+      isDown = true;
+      dragged = false;
+      startX = ev.pageX;
+      startLeft = el.scrollLeft;
+      el.classList.add('is-dragging');
+    });
+    window.addEventListener('mousemove', (ev) => {
+      if (!isDown) return;
+      const dx = ev.pageX - startX;
+      if (Math.abs(dx) > 4) dragged = true;
+      if (dragged) {
+        ev.preventDefault();
+        el.scrollLeft = startLeft - dx;
+      }
+    });
+    const endDrag = () => {
+      if (!isDown) return;
+      isDown = false;
+      el.classList.remove('is-dragging');
+      if (dragged) suppressClickUntil = Date.now() + 180;
+    };
+    window.addEventListener('mouseup', endDrag);
+    el.addEventListener('mouseleave', () => {
+      if (isDown) endDrag();
+    });
+    el.addEventListener('click', (ev) => {
+      if (Date.now() < suppressClickUntil) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    }, true);
+    el.addEventListener('wheel', (ev) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+        ev.preventDefault();
+        el.scrollLeft += ev.deltaY;
+      }
+    }, { passive: false });
+    if (typeof onScroll === 'function') {
+      el.addEventListener('scroll', onScroll, { passive: true });
+    }
+  }
+  enableDragScroll($('liveChatQuickBar'), updateQuickBarNavState);
+  enableDragScroll(document.querySelector('.quick-guide-steps'));
+  enableDragScroll($('varChipsBar'));
+  $('btnQuickBarPrev')?.addEventListener('click', () => {
+    const bar = $('liveChatQuickBar');
+    if (bar) bar.scrollBy({ left: -160, behavior: 'smooth' });
+  });
+  $('btnQuickBarNext')?.addEventListener('click', () => {
+    const bar = $('liveChatQuickBar');
+    if (bar) bar.scrollBy({ left: 160, behavior: 'smooth' });
+  });
+  window.addEventListener('resize', updateQuickBarNavState);
+
   function renderLiveChatQuickReplies() {
     const bar = $('liveChatQuickBar');
     if (!bar) return;
@@ -4259,6 +4334,7 @@
       return `<button class="ip18-qchip" type="button" data-qr-id="${esc(item.id)}" title="${esc(resolveQuickReplyText(item.text))}"><span>${esc(item.label)}</span>${del}</button>`;
     }).join('');
     bar.innerHTML = `${chips}<button class="ip18-qchip is-add" type="button" id="btnLcQuickAddOpen" title="Criar novo atalho de resposta rápida">+ Atalho</button>`;
+    requestAnimationFrame(updateQuickBarNavState);
   }
 
   function applyQuickGuidePref() {
@@ -4594,11 +4670,12 @@
     }
 
     const active = liveChatThreads.find((t) => t.phone === selectedLivePhone);
+    const quickWrap = $('liveChatQuickWrap');
     const quickBar = $('liveChatQuickBar');
     if (!active) {
       if (headEl) headEl.style.display = 'none';
       if (compEl) compEl.style.display = 'none';
-      if (quickBar) quickBar.style.display = 'none';
+      if (quickWrap) quickWrap.style.display = 'none';
       if (islandEl) islandEl.classList.remove('is-typing', 'is-live');
       msgsEl.innerHTML = `
         <div class="ip18-wa-empty">
@@ -4613,9 +4690,10 @@
 
     if (headEl) headEl.style.display = '';
     if (compEl) compEl.style.display = '';
+    if (quickWrap) quickWrap.style.display = '';
     if (quickBar) {
-      quickBar.style.display = '';
       if (!quickBar.childElementCount) renderLiveChatQuickReplies();
+      else requestAnimationFrame(updateQuickBarNavState);
     }
     if (islandEl) {
       islandEl.classList.add('is-live');

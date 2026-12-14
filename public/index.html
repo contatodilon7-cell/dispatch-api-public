@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp" />
   <link rel="stylesheet" href="/styles.css?v=21" />
-  <link rel="stylesheet" href="/hybrid.css?v=58" />
+  <link rel="stylesheet" href="/hybrid.css?v=59" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -2588,7 +2588,11 @@
                           <input id="lcQuickTextInput" type="text" maxlength="320" placeholder="Texto pronto que preenche o campo ao clicar..." />
                         </div>
 
-                        <div id="liveChatQuickBar" class="ip18-quick-bar" style="display:none" aria-label="Respostas rápidas em 1 clique"></div>
+                        <div id="liveChatQuickWrap" class="ip18-quick-wrap" style="display:none" aria-label="Respostas rápidas em 1 clique">
+                          <button id="btnQuickBarPrev" class="ip18-qnav" type="button" title="Rolar para esquerda" aria-label="Rolar respostas rápidas para esquerda">&#8249;</button>
+                          <div id="liveChatQuickBar" class="ip18-quick-bar"></div>
+                          <button id="btnQuickBarNext" class="ip18-qnav" type="button" title="Rolar para direita" aria-label="Rolar respostas rápidas para direita">&#8250;</button>
+                        </div>
 
                         <div id="liveChatComposer" class="ip18-wa-composer livechat-composer" style="display:none">
                           <input id="liveChatMediaInput" type="file" accept="image/*,video/*,application/pdf,.doc,.docx" style="display:none" />
@@ -4472,7 +4476,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=60" defer></script>
-  <script src="/workspace.js?v=35" defer></script>
+  <script src="/workspace.js?v=36" defer></script>
   <script src="/voice-studio.js?v=11" defer></script>
 </body>
 </html>
