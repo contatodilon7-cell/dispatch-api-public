@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp" />
   <link rel="stylesheet" href="/styles.css?v=21" />
-  <link rel="stylesheet" href="/hybrid.css?v=53" />
+  <link rel="stylesheet" href="/hybrid.css?v=54" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -2415,11 +2415,11 @@
           </div>
 
           <div id="autoLiveChatPane" style="display:none">
-            <div class="panel-box" style="padding:12px">
+            <div class="panel-box livechat-panel-box" style="padding:12px">
               <div class="panel-box-head" style="margin-bottom:10px">
                 <div>
                   <strong>Conversas ao vivo do Chatbot</strong>
-                  <span id="liveChatMetaNote" class="thermo-meta">Atualização automática a cada 5s · texto e áudios transcritos</span>
+                  <span id="liveChatMetaNote" class="thermo-meta">iPhone 18 Pro Max · WhatsApp ao vivo a cada 5s · texto e áudios ouvidos</span>
                 </div>
                 <div style="display:inline-flex;gap:7px;align-items:center;flex-wrap:wrap">
                   <span id="liveChatStatusPill" class="mini-tag ok">AO VIVO</span>
@@ -2429,32 +2429,88 @@
 
               <div class="livechat-shell">
                 <div class="livechat-sidebar">
-                  <input id="liveChatSearch" type="search" placeholder="Buscar nome ou número..." aria-label="Buscar conversa" />
+                  <div class="lc-side-head">
+                    <span class="lc-side-title">Conversas</span>
+                    <span class="lc-side-sub">WhatsApp</span>
+                  </div>
+                  <div class="lc-search-wrap">
+                    <svg class="lc-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+                    <input id="liveChatSearch" type="search" placeholder="Pesquisar nome ou número..." aria-label="Buscar conversa" />
+                  </div>
                   <div id="liveChatThreadList" class="livechat-thread-list">
                     <div class="stage-feed-empty">Nenhuma conversa registrada ainda. Assim que um cliente responder no WhatsApp, o bate-papo aparece aqui ao vivo.</div>
                   </div>
                 </div>
 
-                <div class="livechat-main">
-                  <div id="liveChatHeader" class="livechat-head" style="display:none">
-                    <div class="livechat-head-info">
-                      <strong id="liveChatPeerName">Selecione uma conversa</strong>
-                      <span id="liveChatPeerMeta" class="mono"></span>
-                    </div>
-                    <div class="livechat-head-actions">
-                      <span id="liveChatPeerState" class="mini-tag">BOT ATIVO</span>
-                      <button id="btnToggleContactBot" class="btn btn-secondary btn-sm" type="button">Pausar bot</button>
-                    </div>
-                  </div>
+                <div class="livechat-phone-stage">
+                  <div class="ip18-device" aria-label="Visualização WhatsApp no iPhone 18 Pro Max">
+                    <span class="ip18-hw-btn ip18-btn-action" aria-hidden="true"></span>
+                    <span class="ip18-hw-btn ip18-btn-volup" aria-hidden="true"></span>
+                    <span class="ip18-hw-btn ip18-btn-voldown" aria-hidden="true"></span>
+                    <span class="ip18-hw-btn ip18-btn-power" aria-hidden="true"></span>
+                    <span class="ip18-hw-btn ip18-btn-camctrl" aria-hidden="true"></span>
 
-                  <div id="liveChatMessages" class="livechat-messages">
-                    <div class="stage-feed-empty" style="margin:auto">Selecione um cliente à esquerda para acompanhar os balões de ida e volta entre o cliente e o Chatbot IA.</div>
-                  </div>
+                    <div class="ip18-bezel">
+                      <div class="ip18-screen livechat-main">
+                        <div class="ip18-statusbar" aria-hidden="true">
+                          <span id="liveChatIosClock" class="ip18-time">11:47</span>
+                          <div id="liveChatIsland" class="ip18-island">
+                            <span class="ip18-island-cam"></span>
+                            <span class="ip18-island-dot"></span>
+                          </div>
+                          <div class="ip18-status-icons">
+                            <svg class="ip18-sig-ico" viewBox="0 0 18 12" fill="currentColor"><rect x="1" y="8" width="2.6" height="4" rx="0.8"/><rect x="5" y="5.8" width="2.6" height="6.2" rx="0.8"/><rect x="9" y="3.4" width="2.6" height="8.6" rx="0.8"/><rect x="13" y="1" width="2.6" height="11" rx="0.8"/></svg>
+                            <span class="ip18-5g">5G</span>
+                            <span class="ip18-batt"><i class="ip18-batt-fill"></i></span>
+                          </div>
+                        </div>
 
-                  <div id="liveChatComposer" class="livechat-composer" style="display:none">
-                    <input id="liveChatReplyInput" type="text" placeholder="Responder manualmente (pausa o bot 24h neste contato)..." />
-                    <button id="btnSendLiveChatReply" class="btn btn-primary btn-sm" type="button">Enviar</button>
+                        <div id="liveChatHeader" class="ip18-wa-header livechat-head" style="display:none">
+                          <div class="ip18-wa-header-top">
+                            <div class="ip18-wa-peer-left">
+                              <span class="ip18-wa-back" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                              </span>
+                              <div id="liveChatPeerAvatar" class="ip18-wa-avatar">L</div>
+                              <div class="livechat-head-info">
+                                <strong id="liveChatPeerName">Selecione uma conversa</strong>
+                                <span id="liveChatPeerMeta" class="ip18-wa-sub">online</span>
+                              </div>
+                            </div>
+                            <div class="ip18-wa-call-icons" aria-hidden="true">
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2.5"/></svg>
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                            </div>
+                          </div>
+                          <div class="ip18-bot-ribbon livechat-head-actions">
+                            <span id="liveChatPeerState" class="mini-tag">BOT ATIVO</span>
+                            <button id="btnToggleContactBot" class="ip18-ribbon-btn" type="button">Pausar bot</button>
+                          </div>
+                        </div>
+
+                        <div id="liveChatMessages" class="ip18-wa-wall livechat-messages">
+                          <div class="ip18-wa-empty">
+                            <div class="ip18-wa-empty-ico" aria-hidden="true">
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+                            </div>
+                            <strong>WhatsApp ao vivo</strong>
+                            <span>Selecione um cliente à esquerda para acompanhar as mensagens e áudios em tempo real.</span>
+                          </div>
+                        </div>
+
+                        <div id="liveChatComposer" class="ip18-wa-composer livechat-composer" style="display:none">
+                          <span class="ip18-wa-plus" aria-hidden="true">+</span>
+                          <input id="liveChatReplyInput" type="text" placeholder="Mensagem (pausa bot 24h)..." />
+                          <button id="btnSendLiveChatReply" class="ip18-wa-send-btn" type="button" title="Enviar mensagem manual no WhatsApp" aria-label="Enviar mensagem">
+                            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+                          </button>
+                        </div>
+
+                        <div class="ip18-home-bar" aria-hidden="true"><span></span></div>
+                      </div>
+                    </div>
                   </div>
+                  <div class="ip18-model-caption">iPhone 18 Pro Max · Titânio Preto · WhatsApp iOS</div>
                 </div>
               </div>
             </div>
@@ -4224,22 +4280,60 @@
             </div>
             <button id="btnFocusReroll" class="btn btn-secondary btn-sm" type="button">Sortear spintax</button>
           </div>
-          <div class="focus-wa-stage">
-            <div class="focus-wa-phone-head">
-              <div class="focus-wa-avatar" id="focusWaAvatar">C</div>
-              <div class="focus-wa-contact">
-                <strong id="focusWaContactName">Cliente Exemplo</strong>
-                <div class="focus-wa-sub-row">
-                  <span id="focusWaContactMeta" class="mono">5511999999999</span>
-                  <span id="focusWaPresenceState" class="focus-wa-presence">digitando...</span>
+          <div class="focus-wa-stage ip18-focus-wrap">
+            <div class="ip18-device ip18-device-preview" aria-label="Preview WhatsApp no iPhone 18 Pro Max">
+              <span class="ip18-hw-btn ip18-btn-action" aria-hidden="true"></span>
+              <span class="ip18-hw-btn ip18-btn-volup" aria-hidden="true"></span>
+              <span class="ip18-hw-btn ip18-btn-voldown" aria-hidden="true"></span>
+              <span class="ip18-hw-btn ip18-btn-power" aria-hidden="true"></span>
+              <span class="ip18-hw-btn ip18-btn-camctrl" aria-hidden="true"></span>
+
+              <div class="ip18-bezel">
+                <div class="ip18-screen ip18-preview-screen">
+                  <div class="ip18-statusbar" aria-hidden="true">
+                    <span id="focusIosClock" class="ip18-time">19:15</span>
+                    <div class="ip18-island">
+                      <span class="ip18-island-cam"></span>
+                      <span class="ip18-island-dot is-on"></span>
+                    </div>
+                    <div class="ip18-status-icons">
+                      <svg class="ip18-sig-ico" viewBox="0 0 18 12" fill="currentColor"><rect x="1" y="8" width="2.6" height="4" rx="0.8"/><rect x="5" y="5.8" width="2.6" height="6.2" rx="0.8"/><rect x="9" y="3.4" width="2.6" height="8.6" rx="0.8"/><rect x="13" y="1" width="2.6" height="11" rx="0.8"/></svg>
+                      <span class="ip18-5g">5G</span>
+                      <span class="ip18-batt"><i class="ip18-batt-fill"></i></span>
+                    </div>
+                  </div>
+
+                  <div class="focus-wa-phone-head ip18-wa-header-top">
+                    <span class="ip18-wa-back" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                    </span>
+                    <div class="focus-wa-avatar" id="focusWaAvatar">C</div>
+                    <div class="focus-wa-contact">
+                      <strong id="focusWaContactName">Cliente Exemplo</strong>
+                      <div class="focus-wa-sub-row">
+                        <span id="focusWaContactMeta" class="mono">5511999999999</span>
+                        <span id="focusWaPresenceState" class="focus-wa-presence">digitando...</span>
+                      </div>
+                    </div>
+                    <span id="focusWaOccTag" class="mini-tag">padrão</span>
+                  </div>
+
+                  <div id="focusWaChatBg" class="focus-wa-chat-bg ip18-wa-wall">
+                    <div class="focus-wa-bubble">
+                      <div id="focusWaBubbleText" class="focus-wa-bubble-text"></div>
+                      <div class="focus-wa-bubble-meta"><span id="focusWaTime">19:15</span> <span class="focus-wa-checks"></span></div>
+                    </div>
+                  </div>
+
+                  <div class="ip18-wa-composer ip18-wa-composer-mock" aria-hidden="true">
+                    <span class="ip18-wa-plus">+</span>
+                    <span class="ip18-wa-mock-pill">Mensagem</span>
+                    <span class="ip18-wa-mock-mic">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                    </span>
+                  </div>
+                  <div class="ip18-home-bar" aria-hidden="true"><span></span></div>
                 </div>
-              </div>
-              <span id="focusWaOccTag" class="mini-tag">padrão</span>
-            </div>
-            <div id="focusWaChatBg" class="focus-wa-chat-bg">
-              <div class="focus-wa-bubble">
-                <div id="focusWaBubbleText" class="focus-wa-bubble-text"></div>
-                <div class="focus-wa-bubble-meta"><span id="focusWaTime">19:15</span> <span class="focus-wa-checks"></span></div>
               </div>
             </div>
             <div id="focusVarsAudit" class="focus-vars-audit"></div>
@@ -4271,7 +4365,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=58" defer></script>
-  <script src="/workspace.js?v=30" defer></script>
+  <script src="/workspace.js?v=31" defer></script>
   <script src="/voice-studio.js?v=11" defer></script>
 </body>
 </html>

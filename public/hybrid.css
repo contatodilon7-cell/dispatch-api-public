@@ -5157,27 +5157,69 @@ html[data-symbols="limpo"] .ui-ico {
   }
 }
 
-/* ===== v4.2.2: Chatbot Live Conversations Split View ===== */
+/* ===== v4.2.3: iPhone 18 Pro Max (Black Titanium) + WhatsApp iOS Dark UI ===== */
 .livechat-shell {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 10px;
-  min-height: 430px;
-  max-height: 62vh;
+  grid-template-columns: minmax(225px, 275px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
 }
 .livechat-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 9px;
-  background: rgba(6, 9, 13, 0.52);
-  padding: 8px;
+  gap: 9px;
+  height: 678px;
+  max-height: 76vh;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(16, 22, 27, 0.94) 0%, rgba(11, 16, 20, 0.96) 100%);
+  padding: 12px 10px 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+}
+.lc-side-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 4px 2px;
+}
+.lc-side-title {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Plus Jakarta Sans", sans-serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f3f6f8;
+}
+.lc-side-sub {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #25d366;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.lc-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.lc-search-ico {
+  position: absolute;
+  left: 10px;
+  width: 14px;
+  height: 14px;
+  color: #8696a0;
+  pointer-events: none;
 }
 .livechat-sidebar input[type="search"] {
+  width: 100%;
   font-size: 0.78rem;
-  padding: 7px 9px;
+  padding: 8px 10px 8px 31px;
+  border-radius: 11px;
+  background: rgba(32, 44, 51, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e9edef;
+}
+.livechat-sidebar input[type="search"]::placeholder {
+  color: #8696a0;
 }
 .livechat-thread-list {
   display: flex;
@@ -5189,23 +5231,47 @@ html[data-symbols="limpo"] .ui-ico {
   padding-right: 2px;
 }
 .livechat-thread {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
   text-align: left;
   width: 100%;
-  padding: 8px 9px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(255, 255, 255, 0.025);
-  color: var(--ink-1);
+  padding: 9px 9px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.02);
+  color: #e9edef;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
 }
 .livechat-thread:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.09);
 }
 .livechat-thread.is-active {
-  background: rgba(34, 197, 94, 0.12);
-  border-color: rgba(34, 197, 94, 0.42);
+  background: rgba(37, 211, 102, 0.13);
+  border-color: rgba(37, 211, 102, 0.38);
+}
+.lc-thread-av {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Plus Jakarta Sans", sans-serif;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(145deg, hsl(var(--av-h, 152), 55%, 38%), hsl(var(--av-h, 152), 65%, 24%));
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25);
+  margin-top: 1px;
+}
+.lc-thread-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .livechat-thread-top {
   display: flex;
@@ -5214,27 +5280,30 @@ html[data-symbols="limpo"] .ui-ico {
   gap: 6px;
 }
 .livechat-thread-name {
-  font-size: 0.8rem;
+  font-size: 0.81rem;
   font-weight: 600;
-  color: var(--ink-1);
+  color: #e9edef;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .livechat-thread-time {
-  font-size: 0.67rem;
-  color: var(--ink-3);
+  font-size: 0.66rem;
+  color: #8696a0;
   flex-shrink: 0;
 }
+.livechat-thread.is-active .livechat-thread-time {
+  color: #25d366;
+}
 .livechat-thread-phone {
-  font-size: 0.69rem;
-  color: var(--ink-3);
+  font-size: 0.67rem;
+  color: #7c8e99;
   margin-top: 1px;
 }
 .livechat-thread-preview {
   font-size: 0.73rem;
-  color: var(--ink-2);
-  margin-top: 4px;
+  color: #aebac1;
+  margin-top: 3px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -5247,132 +5316,742 @@ html[data-symbols="limpo"] .ui-ico {
   flex-wrap: wrap;
   margin-top: 5px;
 }
-.livechat-main {
+
+/* ===== iPhone 18 Pro Max Hardware Chassis ===== */
+.livechat-phone-stage {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 9px;
-  background: rgba(7, 10, 14, 0.6);
-  overflow: hidden;
-}
-.livechat-head {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.025);
+  justify-content: center;
+  padding: 6px 8px 4px;
+  min-width: 0;
+}
+.ip18-device {
+  position: relative;
+  width: 392px;
+  max-width: 100%;
+  height: 678px;
+  max-height: 76vh;
+  padding: 5px;
+  border-radius: 54px;
+  background: linear-gradient(148deg, #4b505a 0%, #23262d 18%, #15171c 48%, #343943 78%, #181a20 100%);
+  box-shadow:
+    0 28px 65px rgba(0, 0, 0, 0.72),
+    0 6px 18px rgba(0, 0, 0, 0.5),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 2px rgba(255, 255, 255, 0.12),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+}
+.ip18-device::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  border-radius: 53px;
+  pointer-events: none;
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.14) 0%, transparent 22%, transparent 78%, rgba(255, 255, 255, 0.09) 100%);
+}
+/* Titanium physical side buttons (Action, Vol+, Vol-, Side Power, Camera Control) */
+.ip18-hw-btn {
+  position: absolute;
+  width: 3px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #5c626e, #242830 45%, #4a4f5a);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+.ip18-btn-action { left: -3px; top: 104px; height: 24px; }
+.ip18-btn-volup { left: -3px; top: 146px; height: 46px; }
+.ip18-btn-voldown { left: -3px; top: 204px; height: 46px; }
+.ip18-btn-power { right: -3px; top: 162px; height: 70px; }
+.ip18-btn-camctrl {
+  right: -2.5px;
+  bottom: 150px;
+  height: 44px;
+  width: 2.5px;
+  background: linear-gradient(180deg, #2d323b, #14171c, #3d434f);
+}
+
+.ip18-bezel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+  border-radius: 49px;
+  background: #020304;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    inset 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+.ip18-screen {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 41px;
+  overflow: hidden;
+  background: #0b141a;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Plus Jakarta Sans", sans-serif;
+  position: relative;
+}
+
+/* iOS Status Bar + Dynamic Island Gen-2 */
+.ip18-statusbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 10px 22px 7px;
+  background: rgba(17, 25, 31, 0.96);
+  color: #f8fafc;
+  user-select: none;
+  flex-shrink: 0;
+  z-index: 4;
+}
+.ip18-time {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #f8fafc;
+  justify-self: start;
+}
+.ip18-island {
+  position: relative;
+  width: 94px;
+  height: 24px;
+  border-radius: 999px;
+  background: #000000;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 0 0 0.75px rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 9px;
+  transition: width 0.25s ease, box-shadow 0.25s ease;
+}
+.ip18-island.is-typing {
+  width: 112px;
+  box-shadow:
+    0 0 14px rgba(37, 211, 102, 0.28),
+    inset 0 0 0 1px rgba(37, 211, 102, 0.35);
+}
+.ip18-island-cam {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 35%, #2b4c7e 0%, #0d1629 45%, #020305 100%);
+  box-shadow: inset 0 0 2px rgba(96, 165, 250, 0.55);
+}
+.ip18-island-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+.ip18-island.is-live .ip18-island-dot,
+.ip18-island-dot.is-on {
+  background: #25d366;
+  box-shadow: 0 0 6px rgba(37, 211, 102, 0.9);
+}
+.ip18-island.is-typing .ip18-island-dot {
+  animation: ip18Pulse 1.1s infinite ease-in-out;
+}
+@keyframes ip18Pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.72); }
+}
+.ip18-status-icons {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #f8fafc;
+}
+.ip18-sig-ico {
+  width: 14px;
+  height: 10px;
+}
+.ip18-5g {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+}
+.ip18-batt {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 21px;
+  height: 10.5px;
+  padding: 1.5px;
+  border-radius: 3.2px;
+  border: 1.1px solid rgba(248, 250, 252, 0.72);
+}
+.ip18-batt::after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  top: 2.5px;
+  width: 1.8px;
+  height: 4px;
+  border-radius: 0 1px 1px 0;
+  background: rgba(248, 250, 252, 0.6);
+}
+.ip18-batt-fill {
+  display: block;
+  width: 82%;
+  height: 100%;
+  border-radius: 1.5px;
+  background: #25d366;
+}
+
+/* WhatsApp iOS Header */
+.ip18-wa-header {
+  display: flex;
+  flex-direction: column;
+  background: rgba(17, 25, 31, 0.94);
+  backdrop-filter: blur(18px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  flex-shrink: 0;
+  z-index: 3;
+}
+.ip18-wa-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px 7px 6px;
+}
+.ip18-wa-peer-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ip18-wa-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 24px;
+  color: #25d366;
+  flex-shrink: 0;
+}
+.ip18-wa-back svg {
+  width: 19px;
+  height: 19px;
+}
+.ip18-wa-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(145deg, hsl(var(--av-h, 152), 56%, 40%), hsl(var(--av-h, 152), 68%, 24%));
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25);
 }
 .livechat-head-info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  min-width: 0;
+  gap: 1px;
 }
 .livechat-head-info strong {
-  font-size: 0.86rem;
-  color: var(--ink-1);
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #f3f6f8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
 }
-.livechat-head-info span {
-  font-size: 0.72rem;
-  color: var(--ink-3);
+.ip18-wa-sub {
+  font-size: 0.67rem;
+  color: #8696a0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.livechat-head-actions {
+.ip18-wa-sub.is-typing-sub {
+  color: #25d366;
+  font-weight: 600;
+}
+.ip18-wa-call-icons {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
+  gap: 12px;
+  color: #e9edef;
+  opacity: 0.86;
+  flex-shrink: 0;
+  padding-right: 2px;
 }
-.livechat-messages {
+.ip18-wa-call-icons svg {
+  width: 17px;
+  height: 17px;
+}
+.ip18-bot-ribbon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px 6px;
+  background: rgba(11, 20, 26, 0.76);
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+.ip18-ribbon-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e9edef;
+  font-size: 0.69rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.ip18-ribbon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+/* WhatsApp Dark Wallpaper + Authentic iOS Bubbles */
+.ip18-wa-wall {
   flex: 1 1 auto;
-  min-height: 260px;
+  min-height: 220px;
   overflow-y: auto;
-  padding: 12px;
+  padding: 10px 11px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  background-color: #0b141a;
+  background-image:
+    radial-gradient(circle at 80% 12%, rgba(0, 168, 132, 0.08), transparent 46%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.045' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 22h16v11H24l-5 4v-4h-1z'/%3E%3Ccircle cx='82' cy='26' r='8'/%3E%3Cpath d='M78 26l3 3 5-5'/%3E%3Cpath d='M26 78c4-6 12-6 16 0-4 6-12 6-16 0z'/%3E%3Crect x='76' y='72' width='18' height='13' rx='3'/%3E%3Cpath d='M82 76v5l4-2.5z'/%3E%3Ccircle cx='52' cy='54' r='4'/%3E%3Cpath d='M52 100l3 5h-6z'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: auto, 120px 120px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
+.ip18-date-chip {
+  align-self: center;
+  margin: 2px 0 6px;
+}
+.ip18-date-chip span {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: rgba(24, 34, 41, 0.92);
+  color: #8696a0;
+  font-size: 0.67rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.ip18-wa-empty {
+  margin: auto;
+  text-align: center;
+  max-width: 240px;
+  padding: 18px 14px;
+  border-radius: 16px;
+  background: rgba(24, 34, 41, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+}
+.ip18-wa-empty-ico {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgba(37, 211, 102, 0.15);
+  color: #25d366;
+  display: grid;
+  place-items: center;
+}
+.ip18-wa-empty-ico svg {
+  width: 20px;
+  height: 20px;
+}
+.ip18-wa-empty strong {
+  font-size: 0.84rem;
+  color: #e9edef;
+}
+.ip18-wa-empty span {
+  font-size: 0.73rem;
+  color: #8696a0;
+  line-height: 1.4;
+}
+
 .lc-bubble {
-  max-width: 82%;
-  padding: 8px 11px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  position: relative;
+  max-width: 84%;
+  padding: 7px 10px 5px;
+  border-radius: 14px;
   font-size: 0.8rem;
-  line-height: 1.42;
-  color: var(--ink-1);
+  line-height: 1.38;
+  color: #e9edef;
   white-space: pre-wrap;
   word-break: break-word;
+  box-shadow: 0 1.5px 3px rgba(0, 0, 0, 0.34);
 }
 .lc-bubble.is-in {
   align-self: flex-start;
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.12);
-  border-bottom-left-radius: 3px;
+  background: #202c33;
+  border-top-left-radius: 4px;
+  margin-left: 4px;
+}
+.lc-bubble.is-in::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 0;
+  width: 8px;
+  height: 11px;
+  background: #202c33;
+  clip-path: polygon(100% 0, 0 0, 100% 100%);
 }
 .lc-bubble.is-bot {
   align-self: flex-end;
-  background: rgba(16, 185, 129, 0.14);
-  border-color: rgba(16, 185, 129, 0.36);
-  border-bottom-right-radius: 3px;
+  background: #005c4b;
+  border-top-right-radius: 4px;
+  margin-right: 4px;
+}
+.lc-bubble.is-bot::before {
+  content: "";
+  position: absolute;
+  right: -6px;
+  top: 0;
+  width: 8px;
+  height: 11px;
+  background: #005c4b;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
 }
 .lc-bubble.is-manual {
   align-self: flex-end;
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.38);
-  border-bottom-right-radius: 3px;
+  background: #0a4d5c;
+  border-top-right-radius: 4px;
+  margin-right: 4px;
+}
+.lc-bubble.is-manual::before {
+  content: "";
+  position: absolute;
+  right: -6px;
+  top: 0;
+  width: 8px;
+  height: 11px;
+  background: #0a4d5c;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
 }
 .lc-bubble.is-campaign {
   align-self: flex-end;
-  background: rgba(148, 163, 184, 0.11);
-  border-color: rgba(148, 163, 184, 0.24);
-  border-bottom-right-radius: 3px;
+  background: #14463d;
+  border-top-right-radius: 4px;
+  margin-right: 4px;
 }
-.lc-bubble-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.67rem;
-  color: var(--ink-3);
-  margin-bottom: 4px;
-  text-transform: uppercase;
+.lc-bubble.is-campaign::before {
+  content: "";
+  position: absolute;
+  right: -6px;
+  top: 0;
+  width: 8px;
+  height: 11px;
+  background: #14463d;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+.lc-bubble-role {
+  font-size: 0.62rem;
+  font-weight: 700;
   letter-spacing: 0.03em;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+  opacity: 0.78;
 }
-.lc-bubble.is-bot .lc-bubble-meta strong { color: #6ee7b7; }
-.lc-bubble.is-manual .lc-bubble-meta strong { color: #7dd3fc; }
-.lc-bubble.is-in .lc-bubble-meta strong { color: var(--ink-2); }
+.lc-bubble.is-bot .lc-bubble-role { color: #7bf1a8; }
+.lc-bubble.is-manual .lc-bubble-role { color: #7dd3fc; }
+.lc-bubble.is-campaign .lc-bubble-role { color: #99f6e4; }
+.lc-bubble-text {
+  font-size: 0.8rem;
+  line-height: 1.38;
+}
+.lc-bubble-foot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 3px;
+  margin-top: 3px;
+  font-size: 0.62rem;
+  color: rgba(233, 237, 239, 0.62);
+}
+.lc-wa-checks {
+  display: inline-block;
+  width: 14px;
+  height: 9px;
+  color: #53bdeb;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 10'><path d='M1 5.2 3.2 7.4 7 2.6M7.2 5.4 9.2 7.4 16.2 1.4' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / contain no-repeat;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 10'><path d='M1 5.2 3.2 7.4 7 2.6M7.2 5.4 9.2 7.4 16.2 1.4' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / contain no-repeat;
+}
+
+/* Voice Note visual card for transcribed audios */
+.lc-ptt-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px 3px;
+  min-width: 175px;
+}
+.lc-ptt-play {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #25d366;
+  flex-shrink: 0;
+  position: relative;
+}
+.lc-ptt-play::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 6px;
+  border-style: solid;
+  border-width: 6px 0 6px 9px;
+  border-color: transparent transparent transparent #0b141a;
+}
+.lc-ptt-wave {
+  flex: 1 1 auto;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.lc-ptt-wave i {
+  flex: 1 1 0;
+  border-radius: 999px;
+  background: rgba(233, 237, 239, 0.56);
+}
+.lc-ptt-dur {
+  font-size: 0.65rem;
+  color: rgba(233, 237, 239, 0.72);
+  flex-shrink: 0;
+}
+.lc-ptt-transcript {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.14);
+  font-size: 0.74rem;
+  color: rgba(233, 237, 239, 0.88);
+  font-style: italic;
+}
+
+/* Typing indicator inside WhatsApp */
 .lc-typing-note {
   align-self: flex-end;
-  font-size: 0.72rem;
-  color: #6ee7b7;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: rgba(16, 185, 129, 0.1);
-  border: 1px solid rgba(16, 185, 129, 0.25);
-}
-.livechat-composer {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
   gap: 7px;
-  padding: 9px 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.02);
+  font-size: 0.71rem;
+  color: #a7f3d0;
+  padding: 6px 11px;
+  border-radius: 14px 4px 14px 14px;
+  background: rgba(0, 92, 75, 0.72);
+  border: 1px solid rgba(37, 211, 102, 0.25);
+  margin-right: 4px;
 }
-.livechat-composer input {
+.lc-typing-dots {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.lc-typing-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #25d366;
+  animation: lcDotBounce 1.1s infinite ease-in-out;
+}
+.lc-typing-dots i:nth-child(2) { animation-delay: 0.18s; }
+.lc-typing-dots i:nth-child(3) { animation-delay: 0.36s; }
+@keyframes lcDotBounce {
+  0%, 80%, 100% { transform: translateY(0); opacity: 0.45; }
+  40% { transform: translateY(-3px); opacity: 1; }
+}
+
+/* WhatsApp iOS Composer Bar + Home Indicator */
+.ip18-wa-composer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px 6px;
+  background: #141b20;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+.ip18-wa-plus {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 1.15rem;
+  line-height: 1;
+  color: #aebac1;
+  flex-shrink: 0;
+  user-select: none;
+}
+.ip18-wa-composer input {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 0.81rem;
+  font-size: 0.78rem;
+  padding: 7px 12px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #202c33;
+  color: #e9edef;
 }
-@media (max-width: 780px) {
+.ip18-wa-composer input::placeholder {
+  color: #8696a0;
+}
+.ip18-wa-send-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  background: #00a884;
+  color: #06211a;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+.ip18-wa-send-btn:hover {
+  background: #25d366;
+  transform: scale(1.04);
+}
+.ip18-wa-send-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ip18-wa-send-btn svg {
+  width: 15px;
+  height: 15px;
+  margin-left: 1px;
+}
+.ip18-home-bar {
+  display: flex;
+  justify-content: center;
+  padding: 5px 0 7px;
+  background: #141b20;
+  flex-shrink: 0;
+}
+.ip18-home-bar span {
+  width: 122px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: rgba(248, 250, 252, 0.36);
+}
+.ip18-model-caption {
+  margin-top: 9px;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(203, 213, 225, 0.58);
+}
+
+/* ===== iPhone 18 Pro Max inside Focus Fullscreen Editor Preview ===== */
+.focus-wa-stage.ip18-focus-wrap {
+  background: transparent;
+  border: 0;
+  overflow: visible;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 2px 2px;
+}
+.ip18-device.ip18-device-preview {
+  width: 100%;
+  max-width: 372px;
+  height: auto;
+  min-height: 480px;
+  max-height: 62vh;
+  flex: 1 1 auto;
+}
+.ip18-preview-screen .focus-wa-phone-head {
+  background: rgba(17, 25, 31, 0.94);
+  padding: 5px 12px 7px 6px;
+  gap: 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.ip18-preview-screen .focus-wa-chat-bg {
+  padding: 12px 12px 14px;
+}
+.ip18-wa-composer-mock {
+  pointer-events: none;
+  opacity: 0.92;
+}
+.ip18-wa-mock-pill {
+  flex: 1 1 auto;
+  padding: 6px 12px;
+  border-radius: 18px;
+  background: #202c33;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 0.75rem;
+  color: #8696a0;
+}
+.ip18-wa-mock-mic {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #00a884;
+  color: #06211a;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.ip18-wa-mock-mic svg {
+  width: 14px;
+  height: 14px;
+}
+.ip18-focus-wrap .focus-vars-audit {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+@media (max-width: 860px) {
   .livechat-shell {
     grid-template-columns: 1fr;
-    max-height: none;
   }
   .livechat-sidebar {
-    max-height: 220px;
+    height: auto;
+    max-height: 230px;
   }
-  .livechat-messages {
-    max-height: 340px;
+  .ip18-device {
+    width: 100%;
+    max-width: 392px;
+    height: 600px;
+    max-height: 75vh;
+  }
+}
+@media (max-width: 440px) {
+  .ip18-device {
+    border-radius: 42px;
+  }
+  .ip18-bezel {
+    border-radius: 38px;
+    padding: 6px;
+  }
+  .ip18-screen {
+    border-radius: 32px;
+  }
+  .ip18-hw-btn {
+    display: none;
   }
 }
