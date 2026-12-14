@@ -983,7 +983,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         s.token_hash, s.expires_at, s.last_seen_at, s.ip AS session_ip,
         s.initial_ip, s.initial_country, s.initial_asn, s.ua_family, s.impersonate_workspace_id,
         s.device_label, s.auth_method,
-        u.id AS user_id, u.email, u.name AS user_name, u.role, u.active AS user_active, u.totp_enabled, u.login_claimed,
+        u.id AS user_id, u.email, u.username AS user_username, u.name AS user_name, u.role, u.active AS user_active, u.totp_enabled, u.login_claimed,
         w.*
       FROM sessions s
       JOIN users u ON u.id = s.user_id
@@ -1049,6 +1049,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       user: {
         id: row.user_id,
         email: row.email,
+        username: String(row.user_username || '').trim(),
         name: row.user_name,
         role: row.role,
         totpEnabled: Boolean(row.totp_enabled),
@@ -1143,6 +1144,16 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return Number(res.changes || 0);
   }
 
+  function workspaceOwnerLabel(workspaceId) {
+    const row = db.prepare(`
+      SELECT username, name FROM users
+      WHERE workspace_id = ? AND active = 1
+      ORDER BY CASE role WHEN 'client' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, created_at ASC
+      LIMIT 1
+    `).get(workspaceId);
+    return String(row?.username || row?.name || '').trim();
+  }
+
   function getApiKeyContext(apiKey) {
     const clean = String(apiKey || '').trim();
     if (!clean) return null;
@@ -1154,7 +1165,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const quota = getSendQuotaState(ws.id);
     const dispatchLocked = ws.id !== ADMIN_WORKSPACE_ID && Boolean(quota.exceeded);
     const owner = db
-      .prepare('SELECT id, email, name, role, totp_enabled, login_claimed FROM users WHERE workspace_id = ? AND active = 1 ORDER BY role ASC, created_at ASC LIMIT 1')
+      .prepare('SELECT id, email, username, name, role, totp_enabled, login_claimed FROM users WHERE workspace_id = ? AND active = 1 ORDER BY role ASC, created_at ASC LIMIT 1')
       .get(ws.id);
     return {
       authType: 'apikey',
@@ -1162,8 +1173,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       lockReason: dispatchLocked ? (quota.lockReason || 'no_balance') : '',
       lockMessage: dispatchLocked ? (quota.lockMessage || '') : '',
       user: owner
-        ? { id: owner.id, email: owner.email, name: owner.name, role: owner.role, totpEnabled: Boolean(owner.totp_enabled), loginClaimed: Boolean(owner.login_claimed), workspaceId: ws.id, realWorkspaceId: ws.id }
-        : { id: 'api', email: 'api@key', name: ws.name, role: ws.id === ADMIN_WORKSPACE_ID ? 'admin' : 'client', totpEnabled: false, workspaceId: ws.id, realWorkspaceId: ws.id },
+        ? { id: owner.id, email: owner.email, username: String(owner.username || '').trim(), name: owner.name, role: owner.role, totpEnabled: Boolean(owner.totp_enabled), loginClaimed: Boolean(owner.login_claimed), workspaceId: ws.id, realWorkspaceId: ws.id }
+        : { id: 'api', email: 'api@key', username: '', name: ws.name, role: ws.id === ADMIN_WORKSPACE_ID ? 'admin' : 'client', totpEnabled: false, workspaceId: ws.id, realWorkspaceId: ws.id },
       workspace: ws,
     };
   }
@@ -4459,6 +4470,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     revokeAllClientSessions,
     revokeOtherAdminSessions,
     getApiKeyContext,
+    workspaceOwnerLabel,
     getWorkspaceById,
     getWorkspaceByWebhookToken,
     getUserByEmail,

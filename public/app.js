@@ -753,8 +753,10 @@
     $('brandTitleEl').textContent = t;
     $('stageEmptyTitle').textContent = t;
     if ($('authCardTitle')) $('authCardTitle').textContent = t;
-    $('brandTagEl').textContent = tag;
-    $('brandTagEl').style.display = tag ? '' : 'none';
+    const sessionTag = String(window.__dispatchSessionTag || '').trim();
+    const shownTag = sessionTag || tag;
+    $('brandTagEl').textContent = shownTag;
+    $('brandTagEl').style.display = shownTag ? '' : 'none';
     $('stageSigilTag').textContent = tag || t;
     $('stageRibbonTag').textContent = tag || t;
 

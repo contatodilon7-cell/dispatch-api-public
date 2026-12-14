@@ -183,6 +183,7 @@
       lockMessage: '',
     };
     if (secPollTimer) { clearInterval(secPollTimer); secPollTimer = null; }
+    window.__dispatchSessionTag = '';
     core()?.setAuthed(false);
     applyAccountLockUI(false);
     document.body.classList.remove('auth-loading');
@@ -298,8 +299,40 @@
     }
   }
 
+  function sessionBrandLabel(meData) {
+    const u = meData?.user || {};
+    const own = String(u.username || '').trim();
+    const owner = String(meData?.workspace?.ownerUsername || '').trim();
+    const imp = Boolean(meData?.impersonating?.active);
+    return (imp ? (owner || own) : (own || owner)) || String(u.name || '').trim();
+  }
+
+  function paintSessionBrand(meData, keepTheme) {
+    const el = $('brandTagEl');
+    if (keepTheme) {
+      window.__dispatchSessionTag = '';
+      const tag = String($('cfgTag')?.value || '').trim();
+      if (el) {
+        el.textContent = tag;
+        el.style.display = tag ? '' : 'none';
+      }
+      return;
+    }
+    const label = sessionBrandLabel(meData);
+    window.__dispatchSessionTag = label;
+    if (!el || !label) return;
+    el.textContent = label;
+    el.style.display = '';
+  }
+
+  function openPlansAndPackages() {
+    core()?.switchTab?.('plano');
+    switchPlanoSub('ambos');
+  }
+
   async function handleLoggedIn(meData) {
     const isAdmin = meData.user?.role === 'admin';
+    const isAdminOwner = isAdmin && !meData.impersonating?.active;
     const accessLocked = Boolean((meData.accessLocked || meData.workspace?.accessLocked) && !isAdmin);
     authState = {
       authenticated: true,
@@ -314,6 +347,7 @@
       lockReason: accessLocked ? (meData.lockReason || meData.workspace?.lockReason || 'pending_payment') : '',
       lockMessage: accessLocked ? (meData.lockMessage || meData.workspace?.lockMessage || '') : '',
     };
+    paintSessionBrand(meData, isAdminOwner);
     core()?.setThemeOwner(isAdmin && !meData.impersonating?.active);
     core()?.setAuthed(true);
     core()?.setWorkspaceApiKey(meData.workspace?.apiKey || '');
@@ -326,13 +360,12 @@
 
     if ($('btnAccountMenu')) {
       $('btnAccountMenu').style.display = '';
-      $('userChipName').textContent = meData.workspace?.name || meData.user?.name || 'Conta';
+      $('userChipName').textContent = (!isAdminOwner && sessionBrandLabel(meData)) || meData.workspace?.name || meData.user?.name || 'Conta';
       $('userRoleTag').textContent = meData.impersonating?.active ? 'SUPORTE' : isAdmin ? 'ADMIN' : accessLocked ? 'PENDENTE' : 'CONTA';
       $('userRoleTag').className = 'user-role-tag' + (isAdmin && !meData.impersonating?.active ? '' : ' is-client');
     }
     syncTopbarGrowthDock(meData.workspace, meData.sendQuota, isAdmin && !meData.impersonating?.active);
 
-    const isAdminOwner = isAdmin && !meData.impersonating?.active;
     if ($('tab-acerto')) $('tab-acerto').classList.toggle('is-hidden', !isAdmin);
     if ($('view-acerto')) $('view-acerto').classList.toggle('is-admin-hidden', !isAdmin);
     if (!isAdmin && $('view-acerto')?.classList.contains('active')) core()?.switchTab?.('disparo');
@@ -348,11 +381,12 @@
 
     fillAccountModal();
     await core()?.loadServerThemeIfNeeded();
+    paintSessionBrand(meData, isAdminOwner);
 
     if (accessLocked) {
       applyAccountLockUI(true, authState.lockReason, authState.lockMessage);
       await loadClientBillingCatalog();
-      switchPlanoSub('ambos');
+      openPlansAndPackages();
       maybeOpenClaimLogin(meData);
       return;
     }
@@ -379,6 +413,7 @@
     ]);
 
     maybeOpenClaimLogin(meData);
+    if (!isAdminOwner) openPlansAndPackages();
 
     if (secPollTimer) clearInterval(secPollTimer);
     if (isAdmin) {
@@ -2091,7 +2126,6 @@
       if (res.ok && data.ok) {
         const me = await apiFetch('/v1/auth/me');
         if (me.data?.authenticated) await handleLoggedIn(me.data);
-        core()?.switchTab('visao');
         toast(`Visualizando workspace "${imp.dataset.wsName}".`, 'ok');
       } else {
         toast(data.error || 'Não foi possível entrar como cliente.', 'err');

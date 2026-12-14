@@ -1935,6 +1935,7 @@ function publicWorkspaceSummary(ws) {
     phonePrefix: ws.phonePrefix,
     apiKeyHint: maskSecret(ws.apiKey),
     webhookToken: ws.webhookToken,
+    ownerUsername: store.workspaceOwnerLabel(ws.id),
   };
 }
 
@@ -2101,7 +2102,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.1.7',
+    version: '4.1.8',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2301,7 +2302,7 @@ app.post('/v1/auth/login', (req, res) => {
   });
   return res.json({
     ok: true,
-    user: { id: user.id, email: user.email, name: user.name, role: user.role, totpEnabled: Boolean(user.totp_enabled), workspaceId: ws.id },
+    user: { id: user.id, email: user.email, username: String(user.username || '').trim(), name: user.name, role: user.role, totpEnabled: Boolean(user.totp_enabled), workspaceId: ws.id },
     workspace: publicWorkspaceSummary(ws),
   });
 });
