@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY package.json ./
 RUN npm install --omit=dev
 
-COPY server.js whatsapp.js wa-manager.js personalizer.js db.js webhooks.js security.js totp.js split-engine.js voice-engine.js cloud-backup.js ops-billing.js ./
+COPY server.js whatsapp.js wa-manager.js personalizer.js db.js webhooks.js security.js totp.js split-engine.js voice-engine.js cloud-backup.js ops-billing.js backup-vault.js chatbot-engine.js ./
 COPY public ./public
 COPY config.docker.json ./config.json
 
