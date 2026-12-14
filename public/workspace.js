@@ -4218,7 +4218,69 @@
   let activeAutoPane = 'chatbot';
   let liveChatThreads = [];
   let selectedLivePhone = '';
+  let liveChatFilter = 'all'; // 'all' | 'waiting' | 'bot' | 'paused'
   let liveChatPollTimer = null;
+  let lastChatbotCfg = null;
+
+  const QUICK_GUIDE_LS = 'dispatch_quick_guide_hidden_v1';
+  const QUICK_REPLIES_LS = 'dispatch_livechat_quick_replies_v1';
+  const DEFAULT_QUICK_REPLIES = [
+    { id: 'def_oi', label: 'Oi, posso ajudar?', text: 'Opa, tudo bem? Me conta rapidinho o que ficou de dúvida que já te ajudo agora', builtin: true },
+    { id: 'def_link', label: 'Mandar link', text: '__AUTO_LINK__', builtin: true },
+    { id: 'def_pix', label: 'Comprovante Pix', text: 'Assim que fizer o Pix, pode me mandar o comprovante aqui mesmo que já libero seu acesso na hora', builtin: true },
+    { id: 'def_ocupado', label: 'Não pude atender', text: 'Opa, tô no meio de um atendimento agora e não consegui atender a ligação, pode mandar um áudio aqui rapidinho que já ouço e te respondo', builtin: true },
+  ];
+
+  function getQuickReplies() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(QUICK_REPLIES_LS) || 'null');
+      if (Array.isArray(saved) && saved.length) return saved;
+    } catch {}
+    return DEFAULT_QUICK_REPLIES.slice();
+  }
+  function saveQuickReplies(list) {
+    try { localStorage.setItem(QUICK_REPLIES_LS, JSON.stringify(list)); } catch {}
+  }
+  function resolveQuickReplyText(rawText) {
+    if (rawText === '__AUTO_LINK__') {
+      const url = (lastChatbotCfg?.destinationUrl || lastChatbotCfg?.pageUrl || $('chatbotDestUrl')?.value || $('chatbotPageUrl')?.value || '').trim();
+      return url
+        ? `Segue o link direto pra você acessar rapidinho: ${url}`
+        : 'Segue o link direto aqui pra você finalizar rapidinho: ';
+    }
+    return String(rawText || '');
+  }
+  function renderLiveChatQuickReplies() {
+    const bar = $('liveChatQuickBar');
+    if (!bar) return;
+    const list = getQuickReplies();
+    const chips = list.map((item) => {
+      const del = item.builtin ? '' : `<span class="ip18-qchip-del" data-qr-del="${esc(item.id)}" title="Remover atalho">&times;</span>`;
+      return `<button class="ip18-qchip" type="button" data-qr-id="${esc(item.id)}" title="${esc(resolveQuickReplyText(item.text))}"><span>${esc(item.label)}</span>${del}</button>`;
+    }).join('');
+    bar.innerHTML = `${chips}<button class="ip18-qchip is-add" type="button" id="btnLcQuickAddOpen" title="Criar novo atalho de resposta rápida">+ Atalho</button>`;
+  }
+
+  function applyQuickGuidePref() {
+    const bar = $('quickGuideBar');
+    const btn = $('btnToggleGuide');
+    if (!bar) return;
+    let hidden = false;
+    try { hidden = localStorage.getItem(QUICK_GUIDE_LS) === '1'; } catch {}
+    bar.style.display = hidden ? 'none' : '';
+    if (btn) btn.setAttribute('aria-pressed', String(!hidden));
+  }
+  applyQuickGuidePref();
+  $('btnHideQuickGuide')?.addEventListener('click', () => {
+    try { localStorage.setItem(QUICK_GUIDE_LS, '1'); } catch {}
+    applyQuickGuidePref();
+  });
+  $('btnToggleGuide')?.addEventListener('click', () => {
+    let hidden = false;
+    try { hidden = localStorage.getItem(QUICK_GUIDE_LS) === '1'; } catch {}
+    try { localStorage.setItem(QUICK_GUIDE_LS, hidden ? '0' : '1'); } catch {}
+    applyQuickGuidePref();
+  });
 
   function switchAutoPane(pane) {
     activeAutoPane = pane || 'chatbot';
@@ -4229,10 +4291,13 @@
     if ($('autoLiveChatPane')) $('autoLiveChatPane').style.display = activeAutoPane === 'livechat' ? '' : 'none';
     if ($('autoWebhookPane')) $('autoWebhookPane').style.display = activeAutoPane === 'webhook' ? '' : 'none';
     if (activeAutoPane === 'livechat') {
+      renderLiveChatQuickReplies();
       loadChatbotConversations();
       loadLiveChatVoices();
       startLiveChatPolling();
     } else {
+      document.body.classList.remove('livechat-focus-mode');
+      if ($('btnLiveChatFocus')) $('btnLiveChatFocus').textContent = 'Tela cheia';
       stopLiveChatPolling();
     }
   }
@@ -4242,7 +4307,7 @@
     liveChatPollTimer = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       const viewEl = $('view-automacao');
-      if (!viewEl || !viewEl.classList.contains('is-active') || activeAutoPane !== 'livechat') return;
+      if (!viewEl || !viewEl.classList.contains('active') || activeAutoPane !== 'livechat') return;
       loadChatbotConversations({ silent: true });
     }, 5000);
   }
@@ -4257,7 +4322,27 @@
   document.querySelectorAll('[data-auto-pane]').forEach((btn) => {
     btn.addEventListener('click', () => switchAutoPane(btn.dataset.autoPane));
   });
-  $('btnOpenLiveChatShortcut')?.addEventListener('click', () => switchAutoPane('livechat'));
+  $('btnOpenLiveChatShortcut')?.addEventListener('click', () => core()?.switchTab?.('chat'));
+  $('btnLiveChatGoBot')?.addEventListener('click', () => {
+    document.body.classList.remove('livechat-focus-mode');
+    if ($('btnLiveChatFocus')) $('btnLiveChatFocus').textContent = 'Tela cheia';
+    core()?.switchTab?.('automacao');
+    switchAutoPane('chatbot');
+  });
+  $('btnLiveChatFocus')?.addEventListener('click', () => {
+    const on = document.body.classList.toggle('livechat-focus-mode');
+    const btn = $('btnLiveChatFocus');
+    if (btn) btn.textContent = on ? 'Sair da tela cheia' : 'Tela cheia';
+  });
+
+  window.DispatchWorkspace = {
+    openLiveChat() {
+      switchAutoPane('livechat');
+    },
+    openAutomationDefault() {
+      if (activeAutoPane === 'livechat') switchAutoPane('chatbot');
+    },
+  };
 
   function getIosClockStr() {
     const now = new Date();
@@ -4443,8 +4528,20 @@
     const islandEl = $('liveChatIsland');
     if (!listEl || !msgsEl) return;
 
+    const cntAll = liveChatThreads.length;
+    const cntWait = liveChatThreads.filter((t) => t.lastDirection === 'in').length;
+    const cntBot = liveChatThreads.filter((t) => !t.paused && (t.botReplies24h > 0 || t.pending)).length;
+    const cntPaused = liveChatThreads.filter((t) => t.paused).length;
+    if ($('lcCntAll')) $('lcCntAll').textContent = String(cntAll);
+    if ($('lcCntWait')) $('lcCntWait').textContent = String(cntWait);
+    if ($('lcCntBot')) $('lcCntBot').textContent = String(cntBot);
+    if ($('lcCntPaused')) $('lcCntPaused').textContent = String(cntPaused);
+
     const q = ($('liveChatSearch')?.value || '').trim().toLowerCase();
     const filtered = liveChatThreads.filter((t) => {
+      if (liveChatFilter === 'waiting' && t.lastDirection !== 'in') return false;
+      if (liveChatFilter === 'bot' && (t.paused || !(t.botReplies24h > 0 || t.pending))) return false;
+      if (liveChatFilter === 'paused' && !t.paused) return false;
       if (!q) return true;
       return (
         String(t.name || '').toLowerCase().includes(q) ||
@@ -4497,9 +4594,11 @@
     }
 
     const active = liveChatThreads.find((t) => t.phone === selectedLivePhone);
+    const quickBar = $('liveChatQuickBar');
     if (!active) {
       if (headEl) headEl.style.display = 'none';
       if (compEl) compEl.style.display = 'none';
+      if (quickBar) quickBar.style.display = 'none';
       if (islandEl) islandEl.classList.remove('is-typing', 'is-live');
       msgsEl.innerHTML = `
         <div class="ip18-wa-empty">
@@ -4514,6 +4613,10 @@
 
     if (headEl) headEl.style.display = '';
     if (compEl) compEl.style.display = '';
+    if (quickBar) {
+      quickBar.style.display = '';
+      if (!quickBar.childElementCount) renderLiveChatQuickReplies();
+    }
     if (islandEl) {
       islandEl.classList.add('is-live');
       islandEl.classList.toggle('is-typing', Boolean(active.pending));
@@ -4676,15 +4779,33 @@
       if (!res.ok || !data.ok) return;
       liveChatThreads = Array.isArray(data.threads) ? data.threads : [];
       const total = Number(data.stats?.totalThreads || liveChatThreads.length || 0);
+      const waiting = liveChatThreads.filter((t) => t.lastDirection === 'in').length;
       const badge = $('chatbotLiveBadge');
       if (badge) {
         badge.textContent = String(total);
         badge.style.display = total > 0 ? '' : 'none';
       }
+      const tabChatCount = $('tabChatCount');
+      if (tabChatCount) {
+        const showVal = waiting > 0 ? waiting : total;
+        tabChatCount.textContent = String(showVal);
+        tabChatCount.style.display = showVal > 0 ? '' : 'none';
+        tabChatCount.classList.toggle('is-waiting', waiting > 0);
+      }
+      if ($('qgChatSub')) {
+        $('qgChatSub').textContent = waiting > 0
+          ? `${waiting} aguardando`
+          : total > 0
+            ? `${total} conversa(s)`
+            : 'Conversas ao vivo';
+      }
+      if ($('qgStepChat')) {
+        $('qgStepChat').classList.toggle('is-done', total > 0);
+      }
       const statusPill = $('liveChatStatusPill');
       if (statusPill) {
         statusPill.className = data.enabled ? 'mini-tag ok' : 'mini-tag warn';
-        statusPill.textContent = data.enabled ? `AO VIVO · ${total} CONVERSA(S)` : `BOT DESLIGADO · ${total} CONVERSA(S)`;
+        statusPill.textContent = data.enabled ? `AO VIVO · ${total}` : `BOT OFF · ${total}`;
       }
       renderLiveChat();
     } catch {
@@ -4699,6 +4820,64 @@
     renderLiveChat({ forceScrollBottom: true });
   });
   $('liveChatSearch')?.addEventListener('input', () => renderLiveChat());
+  $('liveChatFilterBar')?.addEventListener('click', (ev) => {
+    const btn = ev.target?.closest?.('[data-lc-filter]');
+    if (!btn) return;
+    liveChatFilter = btn.dataset.lcFilter || 'all';
+    document.querySelectorAll('#liveChatFilterBar [data-lc-filter]').forEach((b) => {
+      b.classList.toggle('is-active', b === btn);
+    });
+    renderLiveChat();
+  });
+  $('liveChatQuickBar')?.addEventListener('click', (ev) => {
+    const delBtn = ev.target?.closest?.('[data-qr-del]');
+    if (delBtn) {
+      ev.stopPropagation();
+      const id = delBtn.dataset.qrDel;
+      const next = getQuickReplies().filter((x) => x.id !== id);
+      saveQuickReplies(next);
+      renderLiveChatQuickReplies();
+      return;
+    }
+    if (ev.target?.closest?.('#btnLcQuickAddOpen')) {
+      const tray = $('liveChatQuickAddTray');
+      if (tray) {
+        const show = tray.style.display === 'none';
+        tray.style.display = show ? '' : 'none';
+        if (show) $('lcQuickLabelInput')?.focus();
+      }
+      return;
+    }
+    const chip = ev.target?.closest?.('[data-qr-id]');
+    if (!chip) return;
+    const item = getQuickReplies().find((x) => x.id === chip.dataset.qrId);
+    if (!item) return;
+    const inp = $('liveChatReplyInput');
+    if (inp) {
+      inp.value = resolveQuickReplyText(item.text);
+      inp.focus();
+      syncLiveChatComposerBtns();
+    }
+  });
+  $('btnLcQuickCancel')?.addEventListener('click', () => {
+    if ($('liveChatQuickAddTray')) $('liveChatQuickAddTray').style.display = 'none';
+  });
+  $('btnLcQuickSave')?.addEventListener('click', () => {
+    const label = ($('lcQuickLabelInput')?.value || '').trim();
+    const text = ($('lcQuickTextInput')?.value || '').trim();
+    if (!label || !text) {
+      toast('Informe um nome curto e o texto do atalho.', 'warn');
+      return;
+    }
+    const list = getQuickReplies();
+    list.push({ id: `usr_${Date.now()}`, label: label.slice(0, 22), text: text.slice(0, 320), builtin: false });
+    saveQuickReplies(list);
+    if ($('lcQuickLabelInput')) $('lcQuickLabelInput').value = '';
+    if ($('lcQuickTextInput')) $('lcQuickTextInput').value = '';
+    if ($('liveChatQuickAddTray')) $('liveChatQuickAddTray').style.display = 'none';
+    renderLiveChatQuickReplies();
+    toast('Atalho rápido salvo.', 'ok');
+  });
   $('btnRefreshLiveChat')?.addEventListener('click', () => loadChatbotConversations());
 
   $('btnToggleContactBot')?.addEventListener('click', async () => {
@@ -5103,7 +5282,12 @@
 
   function renderChatbotConfig(cfg, stats) {
     if (!cfg) return;
+    lastChatbotCfg = cfg;
     if ($('chatbotEnabled')) $('chatbotEnabled').checked = Boolean(cfg.enabled);
+    if ($('qgStepBot')) {
+      $('qgStepBot').classList.toggle('is-done', Boolean(cfg.enabled));
+      if ($('qgBotSub')) $('qgBotSub').textContent = cfg.enabled ? 'Ativo 24h' : 'Colar URL e nicho';
+    }
     if ($('chatbotPageUrl') && !$('chatbotPageUrl').matches(':focus')) $('chatbotPageUrl').value = cfg.pageUrl || '';
     if ($('chatbotNiche')) $('chatbotNiche').value = cfg.niche || 'auto';
     if ($('chatbotScope')) $('chatbotScope').value = cfg.scope || 'recent_leads';

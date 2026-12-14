@@ -931,12 +931,26 @@
       showToast('Escolha um plano ou um pacote de créditos para liberar esta aba.', 'warn');
       name = 'plano';
     }
+    if (name !== 'chat') {
+      document.body.classList.remove('livechat-focus-mode');
+      const focusBtn = $('btnLiveChatFocus');
+      if (focusBtn) focusBtn.textContent = 'Tela cheia';
+    }
+    const viewName = name === 'chat' ? 'automacao' : name;
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       btn.setAttribute('aria-selected', String(btn.dataset.tab === name));
     });
     document.querySelectorAll('.view').forEach((v) => {
-      v.classList.toggle('active', v.id === 'view-' + name);
+      v.classList.toggle('active', v.id === 'view-' + viewName);
     });
+    if ($('autoTopSectionHead')) {
+      $('autoTopSectionHead').style.display = name === 'chat' ? 'none' : '';
+    }
+    if (name === 'chat') {
+      window.DispatchWorkspace?.openLiveChat?.();
+    } else if (name === 'automacao') {
+      window.DispatchWorkspace?.openAutomationDefault?.();
+    }
     if (targetSub === 'pacotes') {
       document.querySelector('[data-plano-sub="pacotes"]')?.click();
     }
@@ -969,13 +983,19 @@
   });
 
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('livechat-focus-mode')) {
+      document.body.classList.remove('livechat-focus-mode');
+      const focusBtn = $('btnLiveChatFocus');
+      if (focusBtn) focusBtn.textContent = 'Tela cheia';
+      return;
+    }
     if (e.key === 'Escape' && $('customizerDrawer').classList.contains('open')) {
       closeDrawer();
       return;
     }
-    if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
+    if (e.altKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
       e.preventDefault();
-      const tabs = ['disparo', 'fila', 'rastro', 'canal'];
+      const tabs = ['chat', 'fila', 'disparo', 'automacao', 'canal'];
       switchTab(tabs[Number(e.key) - 1]);
     }
   });
@@ -4247,6 +4267,11 @@
         $('flowStepCanal').classList.toggle('is-done', Boolean(wa.ready));
         const span = $('flowStepCanal').querySelector('span:last-child');
         if (span) span.textContent = wa.ready ? 'WhatsApp ativo' : 'Conectar WhatsApp';
+      }
+      if ($('qgStepChip')) {
+        $('qgStepChip').classList.toggle('is-done', Boolean(wa.ready));
+        const sub = $('qgChipSub');
+        if (sub) sub.textContent = wa.ready ? 'Conectado' : 'Ler QR Code';
       }
 
       const chipsInfo = wa.totalChannels > 1 ? ` (${wa.readyCount}/${wa.totalChannels} chips)` : '';
