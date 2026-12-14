@@ -4289,24 +4289,146 @@
     return h;
   }
 
-  function renderWaBubbleBody(rawText) {
-    const text = String(rawText || '');
-    const audioMatch = text.match(/^\[Áudio(?:\s+([^\]]+))?\]\s*(.*)$/is);
-    if (audioMatch) {
-      const dur = (audioMatch[1] || '0:08').trim();
-      const transcript = (audioMatch[2] || '').trim();
-      const bars = [38, 72, 54, 88, 62, 42, 80, 95, 68, 48, 76, 58, 86, 44, 66, 52, 74, 40]
+  function fmtWaDayLabel(iso) {
+    if (!iso) return 'Hoje';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'Hoje';
+    const now = new Date();
+    const sameDay = (a, b) =>
+      a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    if (sameDay(d, now)) return 'Hoje';
+    const yest = new Date(now);
+    yest.setDate(now.getDate() - 1);
+    if (sameDay(d, yest)) return 'Ontem';
+    return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
+  }
+
+  function fmtWaDayKey(iso) {
+    if (!iso) return 'today';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'today';
+    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  }
+
+  function formatWaRichText(rawText) {
+    let s = esc(String(rawText || ''));
+    // Links clicáveis em azul WhatsApp
+    s = s.replace(/(https?:\/\/[^\s<]+)/gi, (u) => `<a class="lc-wa-link" href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+    // Formatação WhatsApp: *negrito*, _itálico_, ~tachado~
+    s = s.replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>');
+    s = s.replace(/_([^_\n]+)_/g, '<em>$1</em>');
+    s = s.replace(/~([^~\n]+)~/g, '<del>$1</del>');
+    return s;
+  }
+
+  function renderAvatarHtml(initials, hue, avatarUrl, extraCls = '') {
+    const imgTag = avatarUrl
+      ? `<img class="wa-av-img" src="${esc(avatarUrl)}" alt="" loading="lazy" onload="this.classList.add('is-loaded')" onerror="this.remove()" />`
+      : '';
+    return `<span class="wa-av-box ${extraCls}" style="--av-h:${hue}"><span class="wa-av-fallback">${esc(initials)}</span>${imgTag}</span>`;
+  }
+
+  function openWaLightbox(src, caption = '') {
+    const box = $('waMediaLightbox');
+    const img = $('waLightboxImg');
+    const cap = $('waLightboxCaption');
+    if (!box || !img || !src) return;
+    img.src = src;
+    if (cap) cap.textContent = caption || '';
+    box.style.display = 'flex';
+  }
+  function closeWaLightbox() {
+    const box = $('waMediaLightbox');
+    if (box) box.style.display = 'none';
+  }
+  $('btnCloseWaLightbox')?.addEventListener('click', closeWaLightbox);
+  $('waMediaLightbox')?.addEventListener('click', (ev) => {
+    if (ev.target === $('waMediaLightbox')) closeWaLightbox();
+  });
+
+  let activeChatAudio = null;
+  let activeChatAudioBtn = null;
+
+  function renderWaBubbleInner(m, activeThread, timeStr, roleBadge, checksHtml) {
+    const rawText = String(m.text || '').trim();
+    const isOut = m.dir !== 'in';
+    const mediaType = String(m.mediaType || '').toLowerCase();
+    const mediaUrl = String(m.mediaUrl || '').trim();
+    const footHtml = `
+      <span class="lc-bubble-foot">
+        ${roleBadge ? `<span class="lc-role-pill">${esc(roleBadge)}</span>` : ''}
+        <span class="lc-foot-time">${esc(timeStr)}</span>
+        ${checksHtml}
+      </span>`;
+
+    // 1. Figurinha (Sticker) sem fundo de bolha
+    if (mediaType === 'sticker' && mediaUrl) {
+      return `
+        <div class="lc-sticker-wrap">
+          <img class="lc-sticker-img" src="${esc(mediaUrl)}" alt="Figurinha" loading="lazy" data-wa-zoom="${esc(mediaUrl)}" />
+          <div class="lc-media-pill-foot">${footHtml}</div>
+        </div>`;
+    }
+
+    // 2. Imagem / Foto recebida estilo WhatsApp iOS (foto com borda 3px, timestamp sobreposto ou legenda embaixo)
+    if (mediaType === 'image' && mediaUrl) {
+      const caption = rawText && rawText !== '[image]' ? rawText : '';
+      return `
+        <div class="lc-photo-frame">
+          <img class="lc-photo-img" src="${esc(mediaUrl)}" alt="Foto" loading="lazy" data-wa-zoom="${esc(mediaUrl)}" data-wa-cap="${esc(caption)}" />
+          ${!caption ? `<div class="lc-photo-overlay-foot">${footHtml}</div>` : ''}
+        </div>
+        ${caption ? `<div class="lc-photo-caption"><span class="lc-bubble-text">${formatWaRichText(caption)}</span><span class="lc-inline-spacer" aria-hidden="true"></span>${footHtml}</div>` : ''}`;
+    }
+
+    // 3. Áudio / Nota de voz estilo WhatsApp iOS real (com play funcional + avatar do remetente + microfone + transcrição colada)
+    const audioMatch = rawText.match(/^\[Áudio(?:\s+([^\]]+))?\]\s*(.*)$/is);
+    if (audioMatch || mediaType === 'audio') {
+      const rawDur = (audioMatch && audioMatch[1]) ? audioMatch[1].trim() : '0:08';
+      const dur = /^\d+s$/i.test(rawDur)
+        ? `0:${String(parseInt(rawDur, 10)).padStart(2, '0')}`
+        : rawDur;
+      const transcript = audioMatch
+        ? (audioMatch[2] || '').trim()
+        : (rawText && rawText !== '[audio]' ? rawText : '');
+      const bars = [28, 62, 46, 88, 70, 38, 92, 78, 54, 42, 84, 66, 94, 48, 72, 58, 80, 44, 64, 36, 52, 30]
         .map((h) => `<i style="height:${h}%"></i>`)
         .join('');
+      const peerInit = getPeerInitials(activeThread?.name, activeThread?.phone);
+      const peerHue = getPeerHue(activeThread?.phone || activeThread?.name);
+      const pttAv = !isOut
+        ? `<div class="lc-ptt-av-wrap">
+             ${renderAvatarHtml(peerInit, peerHue, activeThread?.avatarUrl || '', 'lc-ptt-av')}
+             <span class="lc-ptt-mic-badge" aria-hidden="true">
+               <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
+             </span>
+           </div>`
+        : '';
+      const playAttrs = mediaUrl
+        ? `data-wa-audio="${esc(mediaUrl)}" title="Ouvir áudio"`
+        : 'disabled title="Áudio já transcrito"';
       return `
-        <div class="lc-ptt-card">
-          <span class="lc-ptt-play" aria-hidden="true"></span>
-          <div class="lc-ptt-wave" aria-hidden="true">${bars}</div>
-          <span class="lc-ptt-dur mono">${esc(dur)}</span>
+        <div class="lc-ptt-ios">
+          <button class="lc-ptt-play-btn" type="button" ${playAttrs} aria-label="Reproduzir áudio"></button>
+          <div class="lc-ptt-mid">
+            <div class="lc-ptt-wave" aria-hidden="true">${bars}</div>
+            <div class="lc-ptt-subrow">
+              <span class="lc-ptt-dur mono">${esc(dur)}</span>
+              ${footHtml}
+            </div>
+          </div>
+          ${pttAv}
         </div>
         ${transcript ? `<div class="lc-ptt-transcript">${esc(transcript)}</div>` : ''}`;
     }
-    return `<div class="lc-bubble-text">${esc(text)}</div>`;
+
+    // 4. Mensagem de texto padrão WhatsApp iOS com timestamp inline no rodapé direito
+    return `
+      <div class="lc-text-flow">
+        <span class="lc-bubble-text">${formatWaRichText(rawText)}</span>
+        <span class="lc-inline-spacer" aria-hidden="true"></span>
+        ${footHtml}
+      </div>`;
   }
 
   function renderLiveChat({ forceScrollBottom = false } = {}) {
@@ -4341,22 +4463,29 @@
         const activeCls = t.phone === selectedLivePhone ? ' is-active' : '';
         const initials = getPeerInitials(t.name, t.phone);
         const hue = getPeerHue(t.phone || t.name);
-        const badges = [];
-        if (t.pending) badges.push('<span class="mini-tag ok">DIGITANDO...</span>');
-        else if (t.paused) badges.push('<span class="mini-tag warn">PAUSADO</span>');
-        else if (t.botReplies24h > 0) badges.push(`<span class="mini-tag ok">IA · ${t.botReplies24h}</span>`);
-        if (t.lastDirection === 'in') badges.push('<span class="mini-tag">NOVO</span>');
+        const isLastOut = t.lastDirection && t.lastDirection !== 'in';
+        const previewPrefix = isLastOut ? '<span class="lc-wa-checks is-mini" aria-hidden="true"></span> ' : '';
+        const statusDot = t.pending
+          ? '<span class="lc-side-pill is-typing">digitando...</span>'
+          : t.lastDirection === 'in'
+            ? '<span class="lc-unread-dot" title="Cliente aguardando">1</span>'
+            : t.paused
+              ? '<span class="lc-side-pill is-paused">Pausado</span>'
+              : t.botReplies24h > 0
+                ? `<span class="lc-side-pill is-bot">IA · ${t.botReplies24h}</span>`
+                : '';
         return `
           <button class="livechat-thread${activeCls}" type="button" data-lc-phone="${esc(t.phone)}">
-            <span class="lc-thread-av" style="--av-h:${hue}">${esc(initials)}</span>
+            ${renderAvatarHtml(initials, hue, t.avatarUrl || '', 'lc-thread-av')}
             <span class="lc-thread-body">
               <span class="livechat-thread-top">
                 <span class="livechat-thread-name">${esc(t.name || 'Lead')}</span>
-                <span class="livechat-thread-time">${esc(fmtT(t.lastAt))}</span>
+                <span class="livechat-thread-time${t.lastDirection === 'in' ? ' is-fresh' : ''}">${esc(fmtT(t.lastAt))}</span>
               </span>
-              <span class="livechat-thread-phone mono">+${esc(t.phone)}</span>
-              <span class="livechat-thread-preview">${esc(t.lastPreview || '')}</span>
-              ${badges.length ? `<span class="livechat-thread-badges">${badges.join('')}</span>` : ''}
+              <span class="livechat-thread-mid">
+                <span class="livechat-thread-preview">${previewPrefix}${esc(t.lastPreview || '')}</span>
+                ${statusDot}
+              </span>
             </span>
           </button>`;
       }).join('');
@@ -4373,7 +4502,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
           </div>
           <strong>WhatsApp ao vivo</strong>
-          <span>Selecione um cliente à esquerda para acompanhar as mensagens e áudios em tempo real.</span>
+          <span>Selecione um cliente à esquerda para acompanhar as mensagens, fotos e áudios em tempo real.</span>
         </div>`;
       return;
     }
@@ -4387,15 +4516,25 @@
 
     const peerAv = $('liveChatPeerAvatar');
     if (peerAv) {
-      peerAv.textContent = getPeerInitials(active.name, active.phone);
-      peerAv.style.setProperty('--av-h', String(getPeerHue(active.phone || active.name)));
+      const peerInit = getPeerInitials(active.name, active.phone);
+      const peerHue = getPeerHue(active.phone || active.name);
+      const avKey = `${active.phone}|${active.avatarUrl || ''}`;
+      if (peerAv.dataset.avKey !== avKey) {
+        peerAv.dataset.avKey = avKey;
+        peerAv.style.setProperty('--av-h', String(peerHue));
+        peerAv.innerHTML = `<span class="wa-av-fallback">${esc(peerInit)}</span>${
+          active.avatarUrl
+            ? `<img class="wa-av-img" src="${esc(active.avatarUrl)}" alt="" loading="lazy" data-wa-zoom="${esc(active.avatarUrl)}" data-wa-cap="${esc(active.name || active.phone)}" onload="this.classList.add('is-loaded')" onerror="this.remove()" />`
+            : ''
+        }`;
+      }
     }
     if ($('liveChatPeerName')) $('liveChatPeerName').textContent = active.name || 'Lead';
     const metaEl = $('liveChatPeerMeta');
     if (metaEl) {
       metaEl.textContent = active.pending
         ? 'digitando...'
-        : `+${active.phone} · ${active.totalMessages} msg(s)`;
+        : `+${active.phone}`;
       metaEl.classList.toggle('is-typing-sub', Boolean(active.pending));
     }
 
@@ -4418,39 +4557,113 @@
     }
 
     const wasNearBottom = msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 90;
-    const tagMap = {
-      bot: 'Chatbot IA',
+    const roleShort = {
+      bot: 'IA',
       manual: 'Você',
       campaign: 'Disparo',
     };
-    const dateChip = '<div class="ip18-date-chip"><span>Hoje</span></div>';
-    const bubblesHtml = (active.messages || []).map((m) => {
-      const isOut = m.dir !== 'in';
-      const cls = m.dir === 'in' ? 'is-in' : m.dir === 'bot' ? 'is-bot' : m.dir === 'manual' ? 'is-manual' : 'is-campaign';
-      const roleTag = tagMap[m.dir] ? `<div class="lc-bubble-role">${esc(tagMap[m.dir])}</div>` : '';
-      const checks = isOut ? '<span class="lc-wa-checks" aria-hidden="true"></span>' : '';
-      return `
-        <div class="lc-bubble ${cls}">
-          ${roleTag}
-          ${renderWaBubbleBody(m.text)}
-          <div class="lc-bubble-foot">
-            <span>${esc(fmtT(m.at))}</span>
-            ${checks}
-          </div>
-        </div>`;
-    }).join('');
+    const e2eBanner = `
+      <div class="ip18-e2e-banner">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 9h-1V7a4 4 0 0 0-8 0v2H7a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-7-2a2 2 0 0 1 4 0v2h-4V7z"/></svg>
+        <span>As mensagens são protegidas com criptografia de ponta a ponta.</span>
+      </div>`;
 
-    const pendingNote = active.pending
-      ? `<div class="lc-typing-note">
-           <span class="lc-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-           <span>Chatbot IA digitando...</span>
-         </div>`
-      : '';
-    msgsEl.innerHTML = dateChip + bubblesHtml + pendingNote;
+    const msgs = active.messages || [];
+    let lastDayKey = '';
+    let prevSide = '';
+    const htmlParts = [e2eBanner];
+
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      const dayKey = fmtWaDayKey(m.at);
+      if (dayKey !== lastDayKey) {
+        lastDayKey = dayKey;
+        prevSide = '';
+        htmlParts.push(`<div class="ip18-date-chip"><span>${esc(fmtWaDayLabel(m.at))}</span></div>`);
+      }
+
+      const isOut = m.dir !== 'in';
+      const side = isOut ? 'out' : 'in';
+      const isGroupStart = side !== prevSide;
+      prevSide = side;
+
+      const mediaType = String(m.mediaType || '').toLowerCase();
+      const isSticker = mediaType === 'sticker' && Boolean(m.mediaUrl);
+      const isPhoto = mediaType === 'image' && Boolean(m.mediaUrl);
+      const sideCls = isOut ? 'is-out' : 'is-in';
+      const dirCls = m.dir === 'bot' ? 'is-bot' : m.dir === 'manual' ? 'is-manual' : m.dir === 'campaign' ? 'is-campaign' : '';
+      const groupCls = isGroupStart ? 'is-group-start' : 'is-group-cont';
+      const kindCls = isSticker ? 'is-sticker' : isPhoto ? 'is-photo' : '';
+      const tailSvg = isGroupStart && !isSticker
+        ? (isOut
+            ? '<svg class="lc-tail lc-tail-out" viewBox="0 0 8 13" width="8" height="13" aria-hidden="true"><path fill="currentColor" d="M5.188 1H0v11.193l6.467-8.625C7.526 2.156 6.958 1 5.188 1z"/></svg>'
+            : '<svg class="lc-tail lc-tail-in" viewBox="0 0 8 13" width="8" height="13" aria-hidden="true"><path fill="currentColor" d="M1.533 3.568L8 12.193V1H2.812C1.042 1 .474 2.156 1.533 3.568z"/></svg>')
+        : '';
+      const checksHtml = isOut ? '<span class="lc-wa-checks" aria-hidden="true"></span>' : '';
+      const roleBadge = isOut ? (roleShort[m.dir] || '') : '';
+      const inner = renderWaBubbleInner(m, active, fmtT(m.at), roleBadge, checksHtml);
+
+      htmlParts.push(`
+        <div class="lc-bubble ${sideCls} ${dirCls} ${groupCls} ${kindCls}">
+          ${tailSvg}
+          ${inner}
+        </div>`);
+    }
+
+    if (active.pending) {
+      htmlParts.push(`
+        <div class="lc-typing-note">
+          <span class="lc-typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        </div>`);
+    }
+
+    msgsEl.innerHTML = htmlParts.join('');
     if (forceScrollBottom || wasNearBottom) {
       msgsEl.scrollTop = msgsEl.scrollHeight;
     }
   }
+
+  // Click delegation inside WhatsApp screen: zoom photos/avatars + play voice notes
+  $('liveChatMessages')?.addEventListener('click', (ev) => {
+    const zoomImg = ev.target?.closest?.('[data-wa-zoom]');
+    if (zoomImg) {
+      openWaLightbox(zoomImg.dataset.waZoom, zoomImg.dataset.waCap || '');
+      return;
+    }
+    const playBtn = ev.target?.closest?.('[data-wa-audio]');
+    if (playBtn) {
+      const url = playBtn.dataset.waAudio;
+      if (!url) return;
+      if (activeChatAudio && activeChatAudioBtn === playBtn) {
+        if (activeChatAudio.paused) {
+          activeChatAudio.play().catch(() => {});
+          playBtn.classList.add('is-playing');
+        } else {
+          activeChatAudio.pause();
+          playBtn.classList.remove('is-playing');
+        }
+        return;
+      }
+      if (activeChatAudio) {
+        try { activeChatAudio.pause(); } catch {}
+        if (activeChatAudioBtn) activeChatAudioBtn.classList.remove('is-playing');
+      }
+      const audio = new Audio(url);
+      activeChatAudio = audio;
+      activeChatAudioBtn = playBtn;
+      playBtn.classList.add('is-playing');
+      audio.addEventListener('ended', () => playBtn.classList.remove('is-playing'));
+      audio.addEventListener('error', () => {
+        playBtn.classList.remove('is-playing');
+        toast('Não foi possível reproduzir este áudio.', 'err');
+      });
+      audio.play().catch(() => playBtn.classList.remove('is-playing'));
+    }
+  });
+  $('liveChatPeerAvatar')?.addEventListener('click', (ev) => {
+    const img = ev.target?.closest?.('[data-wa-zoom]');
+    if (img) openWaLightbox(img.dataset.waZoom, img.dataset.waCap || '');
+  });
 
   async function loadChatbotConversations({ silent = false } = {}) {
     try {

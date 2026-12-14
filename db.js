@@ -643,6 +643,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
     addColIfMissing('send_logs', 'media_kind', "media_kind TEXT NOT NULL DEFAULT ''");
     addColIfMissing('incoming_replies', 'media_type', "media_type TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('incoming_replies', 'media_file', "media_file TEXT NOT NULL DEFAULT ''");
     addColIfMissing('incoming_replies', 'payment_claim', 'payment_claim INTEGER NOT NULL DEFAULT 0');
   }
 
@@ -3209,11 +3210,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   }
 
   // ---- Incoming Replies ----
-  function insertIncomingReply(workspaceId, { channelId = '', phone, pushName = '', text = '', mediaType = '', paymentClaim = false, actionTaken = 'logged', createdAt }) {
+  function insertIncomingReply(workspaceId, { channelId = '', phone, pushName = '', text = '', mediaType = '', mediaFile = '', paymentClaim = false, actionTaken = 'logged', createdAt }) {
     const at = createdAt || new Date().toISOString();
     const res = db.prepare(`
-      INSERT INTO incoming_replies (workspace_id, channel_id, phone, push_name, text, media_type, payment_claim, action_taken, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO incoming_replies (workspace_id, channel_id, phone, push_name, text, media_type, media_file, payment_claim, action_taken, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       workspaceId,
       String(channelId || ''),
@@ -3221,6 +3222,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       String(pushName || '').slice(0, 80),
       String(text || '').slice(0, 800),
       String(mediaType || '').slice(0, 24),
+      String(mediaFile || '').slice(0, 180),
       paymentClaim ? 1 : 0,
       String(actionTaken || 'logged').slice(0, 64),
       at
@@ -3239,6 +3241,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         pushName: r.push_name,
         text: r.text,
         mediaType: r.media_type || '',
+        mediaFile: r.media_file || '',
         paymentClaim: Boolean(r.payment_claim),
         actionTaken: r.action_taken,
         createdAt: r.created_at,

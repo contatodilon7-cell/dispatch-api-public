@@ -69,6 +69,7 @@ function unwrapMessage(messageObj) {
 function detectIncomingMediaType(messageObj) {
   const m = unwrapMessage(messageObj);
   if (m.imageMessage) return 'image';
+  if (m.stickerMessage) return 'sticker';
   if (m.documentMessage) return 'document';
   if (m.audioMessage) return 'audio';
   if (m.videoMessage) return 'video';
@@ -363,21 +364,30 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
               const mediaType = detectIncomingMediaType(msg.message);
               const unwrapped = unwrapMessage(msg.message);
               const audMsg = mediaType === 'audio' ? unwrapped.audioMessage : null;
+              const imgMsg = mediaType === 'image' ? unwrapped.imageMessage : null;
+              const stkMsg = mediaType === 'sticker' ? unwrapped.stickerMessage : null;
               const audioSeconds = Number(audMsg?.seconds || 0);
               const audioFileLength = Number(audMsg?.fileLength?.low ?? audMsg?.fileLength ?? 0);
               const audioMimetype = String(audMsg?.mimetype || 'audio/ogg').split(';')[0].trim();
+              const imgNode = imgMsg || stkMsg;
+              const imgFileLength = Number(imgNode?.fileLength?.low ?? imgNode?.fileLength ?? 0);
+              const mediaMimetype = String(imgNode?.mimetype || (stkMsg ? 'image/webp' : 'image/jpeg')).split(';')[0].trim();
+              const makeDownloader = (timeoutMs) => async () => {
+                const dlOpts = proxyAgent ? { options: { agent: proxyAgent } } : {};
+                const buf = await Promise.race([
+                  downloadMediaMessage(msg, 'buffer', dlOpts, {
+                    logger,
+                    reuploadRequest: sock.updateMediaMessage,
+                  }),
+                  new Promise((_, rej) => setTimeout(() => rej(new Error('wa_media_download_timeout')), timeoutMs)),
+                ]);
+                return Buffer.isBuffer(buf) && buf.length >= 120 ? buf : null;
+              };
               const downloadAudio = audMsg && audioSeconds <= 150 && (!audioFileLength || audioFileLength <= 4 * 1024 * 1024)
-                ? async () => {
-                    const dlOpts = proxyAgent ? { options: { agent: proxyAgent } } : {};
-                    const buf = await Promise.race([
-                      downloadMediaMessage(msg, 'buffer', dlOpts, {
-                        logger,
-                        reuploadRequest: sock.updateMediaMessage,
-                      }),
-                      new Promise((_, rej) => setTimeout(() => rej(new Error('wa_audio_download_timeout')), 15000)),
-                    ]);
-                    return Buffer.isBuffer(buf) && buf.length >= 250 ? buf : null;
-                  }
+                ? makeDownloader(15000)
+                : null;
+              const downloadMedia = imgNode && (!imgFileLength || imgFileLength <= 5 * 1024 * 1024)
+                ? makeDownloader(15000)
                 : null;
               const at = msg.messageTimestamp
                 ? new Date(Number(msg.messageTimestamp) * 1000).toISOString()
@@ -388,6 +398,8 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
                   jid: rjid,
                   text,
                   mediaType,
+                  mediaMimetype,
+                  downloadMedia,
                   audioSeconds,
                   audioMimetype,
                   downloadAudio,
@@ -1100,6 +1112,52 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     closeSocketQuietly();
   }
 
+  const avatarUrlCache = new Map(); // digits -> { url, exp }
+
+  async function getProfilePictureUrl(phoneOrJid) {
+    const raw = String(phoneOrJid || '').trim();
+    const digits = raw.split('@')[0].replace(/\D/g, '');
+    if (!digits || digits.length < 8) return '';
+    const cached = avatarUrlCache.get(digits);
+    if (cached && cached.exp > Date.now()) return cached.url;
+    const sock = state.sock;
+    if (!sock || state.status !== 'ready') return '';
+
+    const candidates = [];
+    if (raw.includes('@')) candidates.push(raw);
+    candidates.push(`${digits}@s.whatsapp.net`);
+    // Brazil 9th-digit variant fallback (55 + DD + 9 + 8 digits <-> 55 + DD + 8 digits)
+    if (digits.startsWith('55') && digits.length === 13 && digits[4] === '9') {
+      candidates.push(`${digits.slice(0, 4)}${digits.slice(5)}@s.whatsapp.net`);
+    } else if (digits.startsWith('55') && digits.length === 12) {
+      candidates.push(`${digits.slice(0, 4)}9${digits.slice(4)}@s.whatsapp.net`);
+    }
+
+    let found = '';
+    for (const jid of [...new Set(candidates)]) {
+      try {
+        const url = await Promise.race([
+          sock.profilePictureUrl(jid, 'preview'),
+          new Promise((res) => setTimeout(() => res(''), 3500)),
+        ]);
+        if (url && typeof url === 'string' && /^https?:\/\//i.test(url)) {
+          found = url;
+          break;
+        }
+      } catch {}
+    }
+
+    if (avatarUrlCache.size > 600) {
+      const firstKey = avatarUrlCache.keys().next().value;
+      if (firstKey) avatarUrlCache.delete(firstKey);
+    }
+    avatarUrlCache.set(digits, {
+      url: found,
+      exp: Date.now() + (found ? 6 * 3600_000 : 25 * 60_000),
+    });
+    return found;
+  }
+
   return {
     start,
     ensureStarted,
@@ -1108,6 +1166,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     sendMedia,
     checkNumbersOnWhatsApp,
     inspectChipSignals,
+    getProfilePictureUrl,
     logout,
     shutdown,
   };

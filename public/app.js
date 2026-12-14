@@ -5573,7 +5573,21 @@
         : 'Cliente exemplo';
     }
     const displayName = activeLead.name || 'Sem nome na lista';
-    if ($('focusWaAvatar')) $('focusWaAvatar').textContent = (displayName[0] || 'C').toUpperCase();
+    const focusAv = $('focusWaAvatar');
+    if (focusAv) {
+      const avInitial = (displayName[0] || 'C').toUpperCase();
+      const leadDigits = String(activeLead.phone || '').replace(/\D/g, '');
+      if (leadDigits.length >= 10 && leadDigits !== '5511999999999') {
+        const avUrl = `/v1/chatbot/avatar/${encodeURIComponent(leadDigits)}`;
+        if (focusAv.dataset.avUrl !== avUrl) {
+          focusAv.dataset.avUrl = avUrl;
+          focusAv.innerHTML = `<span class="wa-av-fallback">${avInitial}</span><img class="wa-av-img" src="${avUrl}" alt="" loading="lazy" onload="this.classList.add('is-loaded')" onerror="this.remove()" />`;
+        }
+      } else {
+        focusAv.dataset.avUrl = '';
+        focusAv.textContent = avInitial;
+      }
+    }
     if ($('focusWaContactName')) $('focusWaContactName').textContent = displayName;
     if ($('focusWaContactMeta')) $('focusWaContactMeta').textContent = activeLead.phone || '—';
     const isVoiceOn = Boolean($('campVoiceToggle')?.checked);

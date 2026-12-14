@@ -572,6 +572,27 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
     instances.clear();
   }
 
+  async function getContactProfilePictureUrl(workspaceId, phone, channelId = '') {
+    const channels = store.listChannels(workspaceId);
+    const ordered = [];
+    if (channelId) {
+      const exact = channels.find((c) => c.id === channelId);
+      if (exact) ordered.push(exact);
+    }
+    for (const c of channels) {
+      if (!ordered.some((x) => x.id === c.id)) ordered.push(c);
+    }
+    for (const ch of ordered) {
+      const inst = instances.get(ch.id);
+      if (!inst || typeof inst.getProfilePictureUrl !== 'function') continue;
+      const st = inst.getStatus();
+      if (!st?.ready) continue;
+      const url = await inst.getProfilePictureUrl(phone).catch(() => '');
+      if (url) return url;
+    }
+    return '';
+  }
+
   return {
     bootPairedChannels,
     ensureChannelStarted,
@@ -585,6 +606,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
     sendSelfTest,
     validateNumbers,
     checkSingleNumberCached,
+    getContactProfilePictureUrl,
     logoutChannel,
     destroyChannelFiles,
     shutdownAll,

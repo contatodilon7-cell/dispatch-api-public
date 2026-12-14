@@ -443,6 +443,7 @@ export function createChatbotEngine({
         at: r.createdAt || '',
         text: String(r.text || '').trim() || (r.mediaType ? `[${r.mediaType}]` : ''),
         mediaType: r.mediaType || '',
+        mediaUrl: r.mediaFile ? `/v1/chatbot/media/${encodeURIComponent(r.mediaFile)}` : '',
         actionTaken: r.actionTaken || '',
       });
     }
@@ -484,17 +485,26 @@ export function createChatbotEngine({
       if (t.messages.length > 45) t.messages = t.messages.slice(-45);
       const last = t.messages[t.messages.length - 1];
       const pauseUntilMs = getPauseExpiry(workspaceId, t.phone);
+      const rawLastText = String(last.text || '').trim();
+      const friendlyPreview = last.mediaType === 'image' && (!rawLastText || rawLastText === '[image]')
+        ? '📷 Foto'
+        : last.mediaType === 'sticker' && (!rawLastText || rawLastText === '[sticker]')
+          ? 'Figurinha'
+          : last.mediaType === 'audio' && (!rawLastText || rawLastText === '[audio]')
+            ? '🎤 Mensagem de voz'
+            : rawLastText.slice(0, 120);
       threads.push({
         phone: t.phone,
         name: t.name || 'Lead',
         channelId: t.channelId,
+        avatarUrl: `/v1/chatbot/avatar/${encodeURIComponent(t.phone)}${t.channelId ? `?ch=${encodeURIComponent(t.channelId)}` : ''}`,
         paused: pauseUntilMs > Date.now(),
         pausedUntil: pauseUntilMs > Date.now() ? new Date(pauseUntilMs).toISOString() : '',
         pending: pendingKeys.has(t.key),
         botReplies24h: t.botReplies24h,
         totalMessages: t.messages.length,
         lastAt: last.at,
-        lastPreview: String(last.text || '').slice(0, 120),
+        lastPreview: friendlyPreview,
         lastDirection: last.dir,
         messages: t.messages,
       });

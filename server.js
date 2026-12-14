@@ -149,6 +149,39 @@ function matchesOptOutKeyword(text, keywordsCsv) {
   return false;
 }
 
+const CHAT_MEDIA_DIR = path.join(DATA_DIR, 'chat-media');
+const WA_AVATARS_DIR = path.join(DATA_DIR, 'wa-avatars');
+const avatarMissCache = new Map(); // digits -> expiryMs
+
+function ensureDirSafe(dirPath) {
+  try {
+    if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true });
+  } catch {}
+}
+
+function saveIncomingChatMedia(workspaceId, buffer, ext = '.jpg') {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 100 || buffer.length > 6 * 1024 * 1024) return '';
+  try {
+    const wsDir = path.join(CHAT_MEDIA_DIR, String(workspaceId || 'default').replace(/[^a-zA-Z0-9_-]/g, ''));
+    ensureDirSafe(wsDir);
+    const cleanExt = /^\.[a-z0-9]{2,5}$/i.test(ext) ? ext.toLowerCase() : '.bin';
+    const filename = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${cleanExt}`;
+    fs.writeFileSync(path.join(wsDir, filename), buffer);
+    // Keep at most 320 recent inbound chat media files per workspace
+    try {
+      const files = fs.readdirSync(wsDir).sort();
+      if (files.length > 320) {
+        for (const old of files.slice(0, files.length - 300)) {
+          try { fs.unlinkSync(path.join(wsDir, old)); } catch {}
+        }
+      }
+    } catch {}
+    return filename;
+  } catch {
+    return '';
+  }
+}
+
 async function handleIncomingWhatsAppReply({
   workspaceId,
   channel,
@@ -156,6 +189,8 @@ async function handleIncomingWhatsAppReply({
   pushName = '',
   text = '',
   mediaType = '',
+  mediaMimetype = '',
+  downloadMedia = null,
   audioSeconds = 0,
   audioMimetype = '',
   downloadAudio = null,
@@ -177,6 +212,28 @@ async function handleIncomingWhatsAppReply({
     // Auto-transcribe incoming WhatsApp voice notes (100% free via Local Whisper ONNX or Workspace AI key)
     let effectiveText = String(text || '').trim();
     let isTranscribedAudio = false;
+    let savedMediaFile = '';
+
+    // Download incoming images & stickers so they render natively inside the iPhone WhatsApp Live Chat
+    if ((mediaType === 'image' || mediaType === 'sticker') && typeof downloadMedia === 'function') {
+      try {
+        const imgBuf = await downloadMedia();
+        if (imgBuf && imgBuf.length >= 120) {
+          const mLow = String(mediaMimetype || '').toLowerCase();
+          const imgExt = mLow.includes('png')
+            ? '.png'
+            : mLow.includes('webp')
+              ? '.webp'
+              : mLow.includes('gif')
+                ? '.gif'
+                : '.jpg';
+          savedMediaFile = saveIncomingChatMedia(ws.id, imgBuf, imgExt);
+        }
+      } catch (imgErr) {
+        console.warn('[wa-inbound-image]', imgErr?.message || imgErr);
+      }
+    }
+
     if (mediaType === 'audio' && !effectiveText && typeof downloadAudio === 'function') {
       const shouldTranscribe = Boolean(recentSend72h) || Boolean(botCfg?.enabled && botCfg.scope === 'all_private');
       const notBlacklisted = !store.isBlacklisted(ws.id, cleanPhone, phoneMatchKeys);
@@ -196,6 +253,7 @@ async function handleIncomingWhatsAppReply({
                   : mime.includes('webm')
                     ? '.webm'
                     : '.ogg';
+            savedMediaFile = saveIncomingChatMedia(ws.id, audioBuf, inExt);
             const briefLang = String(botCfg?.pageBrief?.language || '').toLowerCase();
             const langHint = briefLang === 'es' ? 'es-MX' : briefLang === 'en' ? 'en-US' : 'auto';
             const stt = await transcribeSpeechBuffer(audioBuf, {
@@ -255,6 +313,7 @@ async function handleIncomingWhatsAppReply({
         pushName,
         text: displayReplyText,
         mediaType,
+        mediaFile: savedMediaFile,
         paymentClaim: Boolean(claimCheck.isClaim),
         actionTaken: 'auto_optout',
         createdAt: at,
@@ -290,6 +349,7 @@ async function handleIncomingWhatsAppReply({
       pushName,
       text: displayReplyText,
       mediaType,
+      mediaFile: savedMediaFile,
       paymentClaim: Boolean(claimCheck.isClaim),
       actionTaken: finalAction,
       createdAt: at,
@@ -3285,6 +3345,100 @@ app.post('/v1/chatbot/conversations/:phone/reply', requireAuth, async (req, res)
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.get('/v1/chatbot/avatar/:phone', requireAuth, async (req, res) => {
+  try {
+    const wsId = req.ctx.workspace.id;
+    const digits = String(req.params.phone || '').replace(/\D/g, '');
+    const channelId = String(req.query.ch || '').trim();
+    if (!digits || digits.length < 8 || digits.length > 18) {
+      return res.status(204).end();
+    }
+
+    ensureDirSafe(WA_AVATARS_DIR);
+    const cacheFile = path.join(WA_AVATARS_DIR, `${digits}.jpg`);
+    if (fs.existsSync(cacheFile)) {
+      try {
+        const st = fs.statSync(cacheFile);
+        if (st.size > 100 && Date.now() - st.mtimeMs < 12 * 3600_000) {
+          res.setHeader('Content-Type', 'image/jpeg');
+          res.setHeader('Cache-Control', 'private, max-age=3600');
+          return res.send(fs.readFileSync(cacheFile));
+        }
+      } catch {}
+    }
+
+    const missExp = avatarMissCache.get(digits) || 0;
+    if (missExp > Date.now()) {
+      return res.status(204).end();
+    }
+
+    const picUrl = await waManager.getContactProfilePictureUrl(wsId, digits, channelId).catch(() => '');
+    if (!picUrl) {
+      avatarMissCache.set(digits, Date.now() + 20 * 60_000);
+      return res.status(204).end();
+    }
+
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 5000);
+    try {
+      const resp = await fetch(picUrl, { signal: ac.signal });
+      if (!resp.ok) {
+        avatarMissCache.set(digits, Date.now() + 15 * 60_000);
+        return res.status(204).end();
+      }
+      const ct = String(resp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+      if (!ct.startsWith('image/')) {
+        return res.status(204).end();
+      }
+      const arr = await resp.arrayBuffer();
+      const buf = Buffer.from(arr);
+      if (buf.length < 100 || buf.length > 1.5 * 1024 * 1024) {
+        return res.status(204).end();
+      }
+      try { fs.writeFileSync(cacheFile, buf); } catch {}
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      return res.send(buf);
+    } finally {
+      clearTimeout(t);
+    }
+  } catch {
+    return res.status(204).end();
+  }
+});
+
+app.get('/v1/chatbot/media/:file', requireAuth, (req, res) => {
+  try {
+    const wsId = String(req.ctx.workspace.id || 'default').replace(/[^a-zA-Z0-9_-]/g, '');
+    const rawFile = String(req.params.file || '').trim();
+    if (!/^[a-zA-Z0-9._-]{4,120}$/.test(rawFile) || rawFile.includes('..')) {
+      return res.status(400).json({ ok: false, error: 'Arquivo inválido.' });
+    }
+    const fullPath = path.join(CHAT_MEDIA_DIR, wsId, rawFile);
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({ ok: false, error: 'Mídia não encontrada.' });
+    }
+    const ext = path.extname(rawFile).toLowerCase();
+    const mimeMap = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.ogg': 'audio/ogg',
+      '.mp3': 'audio/mpeg',
+      '.m4a': 'audio/mp4',
+      '.wav': 'audio/wav',
+      '.webm': 'audio/webm',
+    };
+    res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    return res.sendFile(fullPath);
+  } catch {
+    return res.status(404).end();
   }
 });
 
