@@ -7757,6 +7757,10 @@ html[data-stealth="1"] .tab-btn[aria-selected="true"] .tab-count {
 /* Clean Section Headings & Labels (no shouting ALL-CAPS) */
 html[data-stealth="1"] .panel-head h2,
 html[data-stealth="1"] .section-title,
+html[data-stealth="1"] .section-title-wrap h2,
+html[data-stealth="1"] .livechat-top-title strong,
+html[data-stealth="1"] .console-body h2,
+html[data-stealth="1"] .console-body h3,
 html[data-stealth="1"] .panel-box-head h3,
 html[data-stealth="1"] .drawer-head h2,
 html[data-stealth="1"] .drawer-group-title,
@@ -7767,8 +7771,23 @@ html[data-stealth="1"] .modal-head h3 {
   letter-spacing: -0.02em !important;
   color: #0F172A !important;
 }
-html[data-stealth="1"] .panel-head h2 {
+html[data-stealth="1"] .panel-head h2,
+html[data-stealth="1"] .section-title-wrap h2 {
   font-size: 1.2rem !important;
+}
+html[data-stealth="1"] .human-presence-strip {
+  background: #F0FDF4 !important;
+  border: 1px solid #BBF7D0 !important;
+  border-radius: 10px !important;
+  color: #166534 !important;
+  box-shadow: none !important;
+}
+html[data-stealth="1"] .human-presence-strip strong,
+html[data-stealth="1"] .presence-strip-title {
+  color: #166534 !important;
+}
+html[data-stealth="1"] .human-presence-strip label {
+  color: #166534 !important;
 }
 html[data-stealth="1"] label,
 html[data-stealth="1"] .field-label,
@@ -7974,6 +7993,20 @@ html[data-stealth="1"] .fila-flow-step.is-done .fila-flow-num {
 }
 
 /* Chat ao Vivo Sidebar (keep iPhone bezel dark & realistic, make conversation list crisp white) */
+html[data-stealth="1"] .livechat-sidebar {
+  background: #FFFFFF !important;
+  border: 1px solid #E2E8F0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05) !important;
+  color: #0F172A !important;
+}
+html[data-stealth="1"] .lc-side-head,
+html[data-stealth="1"] .lc-side-search,
+html[data-stealth="1"] .lc-filter-row,
+html[data-stealth="1"] .livechat-thread-list {
+  background: transparent !important;
+  border-color: #E2E8F0 !important;
+}
 html[data-stealth="1"] .lc-side-title,
 html[data-stealth="1"] .livechat-thread-name {
   color: #0F172A !important;
