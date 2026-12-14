@@ -706,6 +706,16 @@
       if (stageImg.getAttribute('src') !== themeCfg.bgSrc) stageImg.src = themeCfg.bgSrc;
       if (globalBgImg.getAttribute('src') !== themeCfg.bgSrc) globalBgImg.src = themeCfg.bgSrc;
     }
+    const livePrev = $('artLivePreview');
+    if (livePrev) {
+      if (!themeCfg.bgSrc || themeCfg.bgSrc === 'none') {
+        livePrev.dataset.empty = '1';
+        livePrev.removeAttribute('src');
+      } else {
+        livePrev.dataset.empty = '0';
+        if (livePrev.getAttribute('src') !== themeCfg.bgSrc) livePrev.src = themeCfg.bgSrc;
+      }
+    }
 
     const t = (themeCfg.title || 'DISPATCH').trim();
     const tag = (themeCfg.tag || '').trim();

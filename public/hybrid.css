@@ -4221,15 +4221,23 @@ html[data-layout="wide"] .preview-list {
     max-height: none !important;
   }
 
-  /* Compact hero stage on mobile so tabs and console appear immediately above the fold */
+  /* Full artwork on phones and tablets: no sliced top, checker scrolls instead of clipping rows */
   .stage-canvas,
   html[data-stage-overlay="checker"] .stage-canvas {
-    max-height: 175px !important;
-    aspect-ratio: 16 / 8.5;
+    aspect-ratio: 1280 / 816 !important;
+    max-height: min(46dvh, 420px) !important;
+    height: auto !important;
+    width: 100% !important;
   }
   .stage-checker {
-    max-height: 138px !important;
-    padding: 8px 12px !important;
+    max-height: none !important;
+    padding: 10px 12px 12px !important;
+    overflow: visible !important;
+  }
+  .stage-feed-list {
+    max-height: min(34dvh, 260px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   /* Sticky touch-friendly tab bar right below the topbar (respecting console opacity & glass blur) */
@@ -4237,7 +4245,7 @@ html[data-layout="wide"] .preview-list {
     position: sticky;
     top: var(--topbar-h, 58px);
     z-index: 48;
-    background: rgba(var(--surface-rgb), clamp(0.55, var(--panel-alpha), 0.96)) !important;
+    background: rgba(var(--surface-rgb), var(--panel-alpha)) !important;
     backdrop-filter: blur(var(--panel-blur)) saturate(130%);
     -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(130%);
     border-bottom: 1px solid var(--line-strong);
@@ -4367,14 +4375,22 @@ html[data-layout="wide"] .preview-list {
     padding: 0;
   }
 
-  /* 2) Compact Stage & Telemetry on phones */
+  /* 2) Stage on a physical phone: whole art visible, safe from the notch and the browser bar */
   .stage-canvas,
   html[data-stage-overlay="checker"] .stage-canvas {
-    max-height: 148px !important;
+    aspect-ratio: 1280 / 816 !important;
+    max-height: min(40dvh, 300px) !important;
+    height: auto !important;
   }
   .stage-checker {
-    max-height: 118px !important;
-    padding: 7px 10px !important;
+    max-height: none !important;
+    padding: 8px 10px 10px !important;
+  }
+  .stage-feed-msg {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
   .telemetry-dock {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4585,37 +4601,107 @@ html[data-layout="wide"] .preview-list {
   }
 }
 
-/* ===== v4.1.0 · LIVE CUSTOMIZER GLASS OPACITY, BLUR & ARTWORK X/Y PANNING IN ALL MODES ===== */
+/* ===== v4.1.1 · SLIDERS MOVE THE ART, THE GLASS AND THE BLUR — INCLUDING INSIDE THE DRAWER ===== */
 .global-bg {
   opacity: 1 !important;
 }
-html[data-layout="wide"] .global-bg-scrim {
+html[data-layout="wide"] .global-bg-scrim,
+.global-bg-scrim {
   background: rgba(0, 0, 0, var(--art-scrim));
 }
-@media (max-width: 960px) {
-  .global-bg-scrim {
-    background: rgba(0, 0, 0, var(--art-scrim));
-  }
-  html[data-layout="full"] .global-bg,
-  .global-bg {
-    opacity: 1 !important;
-  }
+.topbar,
+.console-pane,
+html[data-layout="wide"] .console-pane,
+.drawer,
+.stage-bottom-stack {
+  background: rgba(var(--surface-rgb), var(--panel-alpha)) !important;
+  backdrop-filter: blur(var(--panel-blur)) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(140%) !important;
 }
-.topbar {
-  background: rgba(var(--surface-rgb), clamp(0.45, var(--panel-alpha), 0.96));
-  backdrop-filter: blur(var(--panel-blur)) saturate(135%);
-  -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(135%);
+.drawer-scrim,
+.drawer-scrim.open {
+  background: rgba(0, 0, 0, calc(var(--panel-alpha) * 0.16)) !important;
 }
 .stage-img,
-.global-bg-img {
-  object-fit: var(--art-fit) !important;
-  object-position: var(--art-x) var(--art-y) !important;
-  transform: translate3d(
-    calc((var(--art-x-num, 50) - 50) * 0.75%),
-    calc((var(--art-y-num, 50) - 50) * 0.75%),
-    0
-  ) scale(var(--art-zoom)) !important;
-  transform-origin: center center;
+.global-bg-img,
+.art-live-img {
+  position: absolute !important;
+  inset: auto !important;
+  width: calc(100% * var(--art-zoom, 1)) !important;
+  height: calc(100% * var(--art-zoom, 1)) !important;
+  max-width: none !important;
+  max-height: none !important;
+  left: calc(var(--art-x-num, 50) * 1%) !important;
+  top: calc(var(--art-y-num, 50) * 1%) !important;
+  transform: translate(-50%, -50%) !important;
+  transform-origin: center center !important;
+  object-fit: var(--art-fit, contain) !important;
+  object-position: center center !important;
+  filter: brightness(var(--art-bright, 1));
+}
+.art-live-img[data-empty="1"] { opacity: 0; }
+.art-live-frame {
+  position: relative;
+  height: 176px;
+  margin: 0 0 12px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid var(--line-strong);
+}
+.art-live-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, var(--art-scrim));
+  pointer-events: none;
+}
+.art-live-glass {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 2;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: rgba(var(--surface-rgb), var(--panel-alpha));
+  backdrop-filter: blur(var(--panel-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(140%);
+  color: var(--ink);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+@media (max-width: 960px) {
+  html, body {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+  .shell,
+  html[data-layout="full"] .shell,
+  html[data-layout="wide"] .shell {
+    padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+  .topbar {
+    padding-left: max(10px, env(safe-area-inset-left, 0px));
+    padding-right: max(10px, env(safe-area-inset-right, 0px));
+  }
+  .stage-feed-item {
+    min-width: 0;
+  }
+  .stage-feed-phone,
+  .chk-title-wrap h3,
+  .brand-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tab-btn {
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .console-body {
+    padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)) !important;
+  }
 }
 html:not([data-symbols="limpo"]) .tab-btn .tab-ico {
   display: inline-grid;

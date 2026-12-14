@@ -1981,7 +1981,7 @@ details.drawer-more summary {
   pointer-events: none;
   transition: opacity 220ms ease-out;
 }
-.drawer-scrim.open { opacity: 1; pointer-events: auto; }
+.drawer-scrim.open { opacity: 1; pointer-events: auto; background: rgba(0, 0, 0, calc(var(--panel-alpha) * 0.16)); }
 
 .drawer {
   position: fixed;
@@ -1990,9 +1990,9 @@ details.drawer-more summary {
   bottom: 0;
   width: min(430px, 100vw);
   z-index: 110;
-  background: rgba(var(--surface-rgb), 0.97);
-  backdrop-filter: blur(24px) saturate(140%);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  background: rgba(var(--surface-rgb), var(--panel-alpha));
+  backdrop-filter: blur(var(--panel-blur)) saturate(140%);
+  -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(140%);
   border-left: 1px solid var(--line-strong);
   display: flex;
   flex-direction: column;

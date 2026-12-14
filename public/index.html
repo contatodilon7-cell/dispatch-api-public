@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=18" />
-  <link rel="stylesheet" href="/hybrid.css?v=44" />
+  <link rel="stylesheet" href="/styles.css?v=19" />
+  <link rel="stylesheet" href="/hybrid.css?v=45" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -3664,6 +3664,11 @@
 
       <div class="drawer-group">
         <h3 class="drawer-group-title">Ajuste da arte</h3>
+        <div class="art-live-frame" aria-hidden="true">
+          <img id="artLivePreview" class="art-live-img" alt="" src="/assets/yuba-dispatch.webp" />
+          <div class="art-live-scrim"></div>
+          <div class="art-live-glass"><span>Vidro do console</span></div>
+        </div>
         <div class="slider-row">
           <div class="slider-head"><span>Zoom da arte</span><span class="slider-val" id="valZoom">100%</span></div>
           <input id="rngZoom" type="range" min="70" max="150" value="100" />
@@ -4056,7 +4061,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=44" defer></script>
+  <script src="/app.js?v=45" defer></script>
   <script src="/workspace.js?v=20" defer></script>
   <script src="/voice-studio.js?v=8" defer></script>
 </body>
