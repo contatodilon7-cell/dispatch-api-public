@@ -13,6 +13,7 @@ import path from 'path';
 import pino from 'pino';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { SocksProxyAgent } from 'socks-proxy-agent';
+import { mutateMediaForUniqueHash } from './voice-engine.js';
 
 const logger = pino({ level: 'silent' });
 
@@ -821,16 +822,32 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     );
   }
 
-  async function sendMedia(phoneDigits, { kind, buffer, mimetype, filename, caption = '', ptt = true, seconds = 0, waveform = null, simulateRecording = true, simulateTyping = true, allowSelf = false } = {}) {
+  async function sendMedia(phoneDigits, {
+    kind,
+    buffer,
+    mimetype,
+    filename,
+    caption = '',
+    ptt = true,
+    seconds = 0,
+    waveform = null,
+    simulateRecording = true,
+    simulateTyping = true,
+    allowSelf = false,
+    antiHash = true,
+    comboVoiceMedia = null,
+  } = {}) {
     if (!Buffer.isBuffer(buffer) || !buffer.length) {
       return { ok: false, status: 400, response: 'Arquivo de mídia vazio ou inválido.', provider: 'whatsapp' };
     }
     const k = String(kind || '').toLowerCase();
     const cleanCaption = String(caption || '').trim();
+    const outBuffer = antiHash !== false ? mutateMediaForUniqueHash(buffer, { kind: k, mimetype }) : buffer;
 
+    let firstRes = null;
     if (k === 'image') {
-      return sendContentInternal(phoneDigits, {
-        image: buffer,
+      firstRes = await sendContentInternal(phoneDigits, {
+        image: outBuffer,
         mimetype: mimetype || 'image/jpeg',
         caption: cleanCaption || undefined,
       }, {
@@ -838,11 +855,20 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
         presenceMs: simulateTyping && cleanCaption ? computeHumanTypingMs(cleanCaption, 1400, 3200) : 0,
         allowSelf,
       });
-    }
-    if (k === 'audio') {
+    } else if (k === 'video') {
+      firstRes = await sendContentInternal(phoneDigits, {
+        video: outBuffer,
+        mimetype: mimetype || 'video/mp4',
+        caption: cleanCaption || undefined,
+      }, {
+        simulatePresence: simulateTyping && cleanCaption ? 'composing' : '',
+        presenceMs: simulateTyping && cleanCaption ? computeHumanTypingMs(cleanCaption, 1500, 3400) : 0,
+        allowSelf,
+      });
+    } else if (k === 'audio') {
       const isPtt = ptt !== false;
       const audioPayload = {
-        audio: buffer,
+        audio: outBuffer,
         mimetype: mimetype || 'audio/ogg; codecs=opus',
         ptt: isPtt,
       };
@@ -862,17 +888,46 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
           allowSelf,
         }
       );
+    } else {
+      firstRes = await sendContentInternal(phoneDigits, {
+        document: outBuffer,
+        mimetype: mimetype || 'application/pdf',
+        fileName: filename || 'documento.pdf',
+        caption: cleanCaption || undefined,
+      }, {
+        simulatePresence: simulateTyping && cleanCaption ? 'composing' : '',
+        presenceMs: simulateTyping && cleanCaption ? computeHumanTypingMs(cleanCaption, 1400, 3000) : 0,
+        allowSelf,
+      });
     }
-    return sendContentInternal(phoneDigits, {
-      document: buffer,
-      mimetype: mimetype || 'application/pdf',
-      fileName: filename || 'documento.pdf',
-      caption: cleanCaption || undefined,
-    }, {
-      simulatePresence: simulateTyping && cleanCaption ? 'composing' : '',
-      presenceMs: simulateTyping && cleanCaption ? computeHumanTypingMs(cleanCaption, 1400, 3000) : 0,
-      allowSelf,
-    });
+
+    // Combo Funnel: Visual/Document first -> human pause -> 'gravando áudio...' -> PTT Voice Note (+ optional link below)
+    if (firstRes?.ok && comboVoiceMedia && Buffer.isBuffer(comboVoiceMedia.buffer) && comboVoiceMedia.buffer.length) {
+      await new Promise((r) => setTimeout(r, 950 + Math.floor(Math.random() * 450)));
+      const voiceBuf = antiHash !== false
+        ? mutateMediaForUniqueHash(comboVoiceMedia.buffer, { kind: 'audio', mimetype: comboVoiceMedia.mimetype })
+        : comboVoiceMedia.buffer;
+      const voicePayload = {
+        audio: voiceBuf,
+        mimetype: comboVoiceMedia.mimetype || 'audio/ogg; codecs=opus',
+        ptt: true,
+      };
+      if (Number(comboVoiceMedia.seconds) > 0) voicePayload.seconds = Math.round(Number(comboVoiceMedia.seconds));
+      if (comboVoiceMedia.waveform && comboVoiceMedia.waveform.length === 64) {
+        voicePayload.waveform = comboVoiceMedia.waveform instanceof Uint8Array
+          ? comboVoiceMedia.waveform
+          : new Uint8Array(comboVoiceMedia.waveform);
+      }
+      const recMs = simulateRecording ? computeHumanRecordingMs(comboVoiceMedia.seconds || 6) : 0;
+      const voiceRes = await sendContentInternal(phoneDigits, voicePayload, {
+        extraTextAfter: comboVoiceMedia.extraTextAfter || '',
+        simulatePresence: simulateRecording ? 'recording' : '',
+        presenceMs: recMs,
+        allowSelf,
+      });
+      if (voiceRes?.ok) return voiceRes;
+    }
+    return firstRes;
   }
 
   async function logout() {

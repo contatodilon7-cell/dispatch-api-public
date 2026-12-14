@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 import { DEFAULT_SPLIT_CONFIG, calculateSplitAmounts, roundMoney } from './split-engine.js';
-import { encryptVoiceBuffer } from './voice-engine.js';
+import { encryptVoiceBuffer, decryptVoiceBuffer } from './voice-engine.js';
 
 export const ADMIN_WORKSPACE_ID = 'ws_admin';
 export const ADMIN_CHANNEL_ID = 'ch_admin_main';
@@ -618,6 +618,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     addColIfMissing('channels', 'consecutive_fails', 'consecutive_fails INTEGER NOT NULL DEFAULT 0');
     addColIfMissing('channels', 'circuit_breaker_max', 'circuit_breaker_max INTEGER NOT NULL DEFAULT 5');
     addColIfMissing('channels', 'paused_until', "paused_until TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('media_assets', 'encrypted', 'encrypted INTEGER NOT NULL DEFAULT 0');
+    addColIfMissing('media_assets', 'meta_json', "meta_json TEXT NOT NULL DEFAULT '{}'");
     addColIfMissing('channels', 'last_error_reason', "last_error_reason TEXT NOT NULL DEFAULT ''");
     addColIfMissing('channels', 'proxy_url', "proxy_url TEXT NOT NULL DEFAULT ''");
     addColIfMissing('channels', 'warmup_enabled', 'warmup_enabled INTEGER NOT NULL DEFAULT 0');
@@ -2977,38 +2979,62 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   }
 
   // ---- Media Assets (PTT Audio / Images / PDFs) ----
-  function saveMediaAsset(workspaceId, { kind, filename, mimetype, buffer, ptt = true }) {
+  function saveMediaAsset(workspaceId, {
+    kind,
+    filename,
+    mimetype,
+    buffer,
+    ptt = true,
+    seconds = 0,
+    waveformBase64 = '',
+    humanized = false,
+    voiceLabel = '',
+  }) {
     if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error('Arquivo de mídia vazio.');
-    if (buffer.length > 12 * 1024 * 1024) throw new Error('Arquivo excede o limite de 12 MB.');
+    if (buffer.length > 20 * 1024 * 1024) throw new Error('Arquivo excede o limite de 20 MB.');
     const id = 'med_' + crypto.randomBytes(6).toString('hex');
-    const cleanKind = ['image', 'audio', 'document'].includes(kind) ? kind : 'document';
+    const cleanKind = ['image', 'video', 'audio', 'document'].includes(kind) ? kind : 'document';
     const extFromMime = {
       'image/jpeg': '.jpg',
       'image/png': '.png',
       'image/webp': '.webp',
+      'video/mp4': '.mp4',
+      'video/webm': '.webm',
+      'video/quicktime': '.mov',
       'audio/ogg': '.ogg',
       'audio/webm': '.webm',
       'audio/mpeg': '.mp3',
       'audio/mp4': '.m4a',
+      'audio/wav': '.wav',
       'application/pdf': '.pdf',
     };
     const baseMime = String(mimetype || 'application/octet-stream').split(';')[0].trim().toLowerCase();
     const origExt = path.extname(String(filename || '')).replace(/[^a-z0-9.]/gi, '').slice(0, 8);
     const ext = origExt || extFromMime[baseMime] || '.bin';
-    const relPath = path.join('media', workspaceId, `${id}${ext}`).replace(/\\/g, '/');
+    const relPath = path.join('media', workspaceId, `${id}${ext}.enc`).replace(/\\/g, '/');
     const absPath = path.join(dataDir, relPath);
     fs.mkdirSync(path.dirname(absPath), { recursive: true });
-    fs.writeFileSync(absPath, buffer);
+    const encBuf = encryptVoiceBuffer(buffer, dataDir);
+    fs.writeFileSync(absPath, encBuf, { mode: 0o600 });
     const now = new Date().toISOString();
     const safeName = String(filename || `${cleanKind}${ext}`).replace(/[^\w.\-\s()]/g, '_').slice(0, 120);
+    const metaJson = JSON.stringify({
+      seconds: Math.max(0, Math.round(Number(seconds) || 0)),
+      waveformBase64: String(waveformBase64 || ''),
+      humanized: Boolean(humanized),
+      voiceLabel: String(voiceLabel || '').slice(0, 80),
+      antiHash: true,
+    });
     db.prepare(`
-      INSERT INTO media_assets (id, workspace_id, kind, filename, mimetype, size_bytes, rel_path, ptt, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, workspaceId, cleanKind, safeName, String(mimetype || baseMime), buffer.length, relPath, ptt ? 1 : 0, now);
+      INSERT INTO media_assets (id, workspace_id, kind, filename, mimetype, size_bytes, rel_path, ptt, encrypted, meta_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run(id, workspaceId, cleanKind, safeName, String(mimetype || baseMime), buffer.length, relPath, ptt ? 1 : 0, metaJson, now);
     return getMediaAsset(workspaceId, id);
   }
 
   function mapMediaRow(r) {
+    let meta = {};
+    try { meta = r.meta_json ? JSON.parse(r.meta_json) : {}; } catch {}
     return {
       id: r.id,
       workspaceId: r.workspace_id,
@@ -3019,6 +3045,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       relPath: r.rel_path,
       absPath: path.join(dataDir, r.rel_path),
       ptt: Boolean(r.ptt),
+      encrypted: Boolean(r.encrypted),
+      seconds: Number(meta.seconds || 0),
+      waveformBase64: String(meta.waveformBase64 || ''),
+      humanized: Boolean(meta.humanized),
+      voiceLabel: String(meta.voiceLabel || ''),
       createdAt: r.created_at,
     };
   }
@@ -3030,7 +3061,14 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const asset = mapMediaRow(row);
     if (includeBuffer) {
       if (!fs.existsSync(asset.absPath)) return null;
-      asset.buffer = fs.readFileSync(asset.absPath);
+      const rawDisk = fs.readFileSync(asset.absPath);
+      asset.buffer = decryptVoiceBuffer(rawDisk, dataDir);
+      if (asset.waveformBase64) {
+        try {
+          const wfBuf = Buffer.from(asset.waveformBase64, 'base64');
+          if (wfBuf.length === 64) asset.waveform = new Uint8Array(wfBuf);
+        } catch {}
+      }
     }
     return asset;
   }

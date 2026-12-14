@@ -245,7 +245,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
     return { ch: fallback.ch, inst: getOrCreateInstance(fallback.ch) };
   }
 
-  async function sendMessage(workspaceId, phoneDigits, { text = '', media = null, humanPresence = true, splitBubbles = false, allowSelf = false } = {}, requestedChannelId = '') {
+  async function sendMessage(workspaceId, phoneDigits, { text = '', media = null, comboVoiceMedia = null, humanPresence = true, splitBubbles = false, allowSelf = false } = {}, requestedChannelId = '') {
     const picked = pickChannelForSend(workspaceId, requestedChannelId);
     if (!picked || picked.error) {
       return {
@@ -268,6 +268,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
         ptt: media.ptt !== false,
         seconds: media.seconds || 0,
         waveform: media.waveform || null,
+        comboVoiceMedia,
         simulateRecording: humanPresence !== false && media.simulateRecording !== false,
         simulateTyping: humanPresence !== false,
         allowSelf,

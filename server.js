@@ -84,11 +84,14 @@ import {
   VOICE_LANGUAGES,
   VOICE_STYLES,
   buildColabNotebookJson,
+  buildSpokenAndTextTemplates,
   consumeTempVoiceRef,
   decryptVoiceBuffer,
   hasFfmpeg,
+  humanizeAudioToWhatsAppPtt,
   prepareVoiceReferenceWav,
   synthesizeVoiceMessage,
+  transcribeSpeechBuffer,
 } from './voice-engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1004,6 +1007,7 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
     : null;
 
   let media = null;
+  let comboVoiceMedia = null;
   let outboundText = text;
   let voiceMeta = null;
 
@@ -1019,7 +1023,12 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
         mediaKind: '',
       };
     }
-  } else if (voiceReq && voiceReq.enabled && text.trim()) {
+  }
+
+  const isComboVisualWithVoice = Boolean(media && media.kind !== 'audio' && voiceReq && voiceReq.enabled && text.trim());
+  const isPureGeneratedVoice = Boolean(!media && voiceReq && voiceReq.enabled && text.trim());
+
+  if (isPureGeneratedVoice || isComboVisualWithVoice) {
     try {
       const engineConfig = getWorkspaceVoiceEngineConfig(workspaceId);
       const voiceProfile = voiceReq.voiceId.startsWith('clone:')
@@ -1042,17 +1051,6 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
         dataDir: DATA_DIR,
         publicBaseUrl: cachedPublicBaseUrl,
       });
-      media = {
-        kind: 'audio',
-        buffer: synth.buffer,
-        mimetype: synth.mimetype,
-        filename: `voice-${Date.now()}.${synth.ext}`,
-        ptt: true,
-        seconds: synth.seconds,
-        waveform: synth.waveform,
-        simulateRecording: true,
-      };
-      outboundText = synth.companionText || '';
       voiceMeta = {
         voiceId: synth.voiceId,
         voiceName: synth.voiceName,
@@ -1065,7 +1063,38 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
         translated: synth.translated,
         cached: synth.cached,
         spokenScript: synth.spokenScript,
+        comboWith: isComboVisualWithVoice ? media.kind : '',
       };
+      if (isComboVisualWithVoice) {
+        // Combo Funnel: send Image / Video / PDF first (with link or full caption) -> human pause -> 'gravando áudio...' -> PTT Voice Note
+        comboVoiceMedia = {
+          buffer: synth.buffer,
+          mimetype: synth.mimetype,
+          seconds: synth.seconds,
+          waveform: synth.waveform,
+          extraTextAfter: '',
+        };
+        if (voiceReq.deliveryMode === 'audio_only') {
+          outboundText = '';
+        } else if (voiceReq.deliveryMode === 'audio_plus_text') {
+          outboundText = text;
+        } else {
+          // audio_plus_links: keep clickable URL cleanly as caption of the photo/video so lead gets [Visual+Link] -> [PTT Voice]
+          outboundText = synth.companionText || '';
+        }
+      } else {
+        media = {
+          kind: 'audio',
+          buffer: synth.buffer,
+          mimetype: synth.mimetype,
+          filename: `voice-${Date.now()}.${synth.ext}`,
+          ptt: true,
+          seconds: synth.seconds,
+          waveform: synth.waveform,
+          simulateRecording: true,
+        };
+        outboundText = synth.companionText || '';
+      }
     } catch (err) {
       return {
         ok: false,
@@ -1073,11 +1102,12 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
         response: `Falha ao gerar áudio na voz selecionada: ${err?.message || err}`,
         provider: cfg.transport || 'whatsapp',
         channelId: '',
-        mediaKind: 'audio',
+        mediaKind: isComboVisualWithVoice ? `${media.kind}+audio` : 'audio',
       };
     }
   }
 
+  const effectiveMediaKind = comboVoiceMedia && media ? `${media.kind}+audio` : (media?.kind || '');
   const transport = (cfg.transport || 'whatsapp').toLowerCase();
   const humanPresence = typeof messageOrPayload === 'object' ? messageOrPayload?.humanPresence !== false : true;
   const splitBubbles = typeof messageOrPayload === 'object' ? Boolean(messageOrPayload?.splitBubbles) : false;
@@ -1086,10 +1116,10 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
     const res = await waManager.sendMessage(
       workspaceId,
       phone,
-      { text: outboundText, media, humanPresence, splitBubbles, allowSelf },
+      { text: outboundText, media, comboVoiceMedia, humanPresence, splitBubbles, allowSelf },
       channelId
     );
-    return { ...res, mediaKind: media?.kind || '', voiceMeta };
+    return { ...res, mediaKind: effectiveMediaKind, voiceMeta };
   }
   if (transport === 'webhook') {
     const body = deepReplace(structuredClone(cfg.webhook.bodyTemplate), phone, outboundText || text);
@@ -1099,7 +1129,7 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
       body: JSON.stringify(body),
     });
     const rText = await res.text();
-    return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'webhook', channelId: '', mediaKind: media?.kind || '', voiceMeta };
+    return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'webhook', channelId: '', mediaKind: effectiveMediaKind, voiceMeta };
   }
   if (transport === 'telegram') {
     const token = cfg.telegram?.botToken;
@@ -1110,19 +1140,21 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
       body: JSON.stringify({ chat_id: phone, text: outboundText || text, parse_mode: cfg.telegram.parseMode || undefined }),
     });
     const rText = await res.text();
-    return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'telegram', channelId: '', mediaKind: media?.kind || '', voiceMeta };
+    return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'telegram', channelId: '', mediaKind: effectiveMediaKind, voiceMeta };
   }
   return {
     ok: true,
     status: 200,
-    response: voiceMeta
-      ? `log-transport: audio PTT (${voiceMeta.voiceName} · ${voiceMeta.lang} · ${voiceMeta.seconds}s · ${voiceMeta.engine})`
-      : media
-        ? `log-transport: queued locally (${media.kind}: ${media.filename})`
-        : 'log-transport: queued locally',
+    response: comboVoiceMedia && voiceMeta
+      ? `log-transport: combo ${media.kind} + audio PTT (${voiceMeta.voiceName} · ${voiceMeta.seconds}s)`
+      : voiceMeta
+        ? `log-transport: audio PTT (${voiceMeta.voiceName} · ${voiceMeta.lang} · ${voiceMeta.seconds}s · ${voiceMeta.engine})`
+        : media
+          ? `log-transport: queued locally (${media.kind}: ${media.filename})`
+          : 'log-transport: queued locally',
     provider: 'log',
     channelId: channelId || 'log',
-    mediaKind: media?.kind || '',
+    mediaKind: effectiveMediaKind,
     voiceMeta,
   };
 }
@@ -1908,9 +1940,9 @@ app.set('trust proxy', 1);
 app.use(sec.headersMiddleware);
 app.use(sec.banGateMiddleware);
 app.use(express.json({
-  limit: '26mb',
+  limit: '34mb',
   verify: (req, _res, buf) => {
-    if (buf && buf.length) req.rawBody = buf.toString('utf8');
+    if (buf && buf.length && buf.length <= 2 * 1024 * 1024) req.rawBody = buf.toString('utf8');
   },
 }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
@@ -2064,7 +2096,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '3.3.15',
+    version: '4.1.0',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2959,32 +2991,72 @@ function decodeBase64DataPayload(rawB64, fallbackMime = 'application/octet-strea
   };
 }
 
-app.post('/v1/media/upload', requireAuth, (req, res) => {
+app.post('/v1/media/upload', requireAuth, async (req, res) => {
   try {
     const rawB64 = String(req.body?.dataBase64 || '').trim();
     if (!rawB64) return res.status(400).json({ ok: false, error: 'Conteúdo do arquivo vazio.' });
     const decoded = decodeBase64DataPayload(rawB64, req.body?.mimetype || 'application/octet-stream');
-    const mimetype = String(req.body?.mimetype || decoded.mimetype || 'application/octet-stream').trim();
-    const buffer = decoded.buffer;
+    let mimetype = String(req.body?.mimetype || decoded.mimetype || 'application/octet-stream').trim();
+    let buffer = decoded.buffer;
     if (buffer.length < 128) {
       return res.status(400).json({ ok: false, error: 'Arquivo muito curto ou corrompido.' });
     }
+    if (buffer.length > 20 * 1024 * 1024) {
+      return res.status(413).json({ ok: false, error: 'Arquivo acima do limite de 20 MB.' });
+    }
     let kind = String(req.body?.kind || '').toLowerCase();
-    if (!['image', 'audio', 'document'].includes(kind)) {
+    if (!['image', 'video', 'audio', 'document'].includes(kind)) {
       if (mimetype.startsWith('image/')) kind = 'image';
+      else if (mimetype.startsWith('video/')) kind = 'video';
       else if (mimetype.startsWith('audio/')) kind = 'audio';
       else kind = 'document';
     }
+
+    let filename = String(req.body?.filename || `${kind}.${kind === 'audio' ? 'ogg' : kind === 'image' ? 'jpg' : kind === 'video' ? 'mp4' : 'pdf'}`);
+    let seconds = Number(req.body?.seconds || 0);
+    let waveformBase64 = '';
+    let humanized = false;
+    const isPtt = kind === 'audio' ? req.body?.ptt !== false : false;
+
+    // Automatically convert raw browser mic (.webm/.wav/.mp3/.m4a) into native WhatsApp OGG/Opus VoIP + 64-bar waveform before AES-256 encryption
+    if (kind === 'audio' && isPtt && req.body?.humanizeMic !== false) {
+      const origExtMatch = /\.[a-z0-9]{2,5}$/i.exec(filename);
+      const inExt = origExtMatch
+        ? origExtMatch[0].toLowerCase()
+        : mimetype.includes('webm') ? '.webm' : mimetype.includes('wav') ? '.wav' : mimetype.includes('mpeg') ? '.mp3' : '.ogg';
+      try {
+        const engineCfg = getWorkspaceVoiceEngineConfig(req.ctx.workspace.id);
+        const pttCond = await humanizeAudioToWhatsAppPtt(buffer, {
+          inputExt: inExt,
+          micProfile: String(req.body?.micProfile || engineCfg.defaultMicProfile || 'whatsapp_real'),
+        });
+        if (pttCond?.buffer?.length > 128) {
+          buffer = pttCond.buffer;
+          mimetype = pttCond.mimetype || 'audio/ogg; codecs=opus';
+          seconds = pttCond.seconds || seconds;
+          humanized = Boolean(pttCond.humanized);
+          if (pttCond.waveform && pttCond.waveform.length === 64) {
+            waveformBase64 = Buffer.from(pttCond.waveform).toString('base64');
+          }
+          filename = filename.replace(/\.[a-z0-9]{2,5}$/i, '') + `.${pttCond.ext || 'ogg'}`;
+        }
+      } catch {}
+    }
+
     const media = store.saveMediaAsset(req.ctx.workspace.id, {
       kind,
-      filename: String(req.body?.filename || `${kind}.${kind === 'audio' ? 'ogg' : kind === 'image' ? 'jpg' : 'pdf'}`),
+      filename,
       mimetype,
       buffer,
-      ptt: req.body?.ptt !== false,
+      ptt: isPtt,
+      seconds,
+      waveformBase64,
+      humanized,
+      voiceLabel: String(req.body?.voiceLabel || (kind === 'audio' ? 'Voz Blindada AES-256' : '')).slice(0, 80),
     });
     const pub = { ...media };
     delete pub.absPath;
-    audit(req, 'MEDIA_UPLOAD', pub.filename, `${pub.kind} (${Math.round(pub.sizeBytes / 1024)} KB)`);
+    audit(req, 'MEDIA_UPLOAD', pub.filename, `${pub.kind} · AES-256 (${Math.round(pub.sizeBytes / 1024)} KB)`);
     return res.status(201).json({ ok: true, media: pub });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
@@ -3222,6 +3294,10 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
         mimetype: synth.mimetype,
         buffer: synth.buffer,
         ptt: true,
+        seconds: synth.seconds,
+        waveformBase64: synth.waveform ? Buffer.from(synth.waveform).toString('base64') : '',
+        humanized: Boolean(synth.humanized),
+        voiceLabel: synth.voiceName,
       });
       delete savedMedia.absPath;
     }
@@ -3323,6 +3399,171 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
     });
   } catch (err) {
     return res.status(502).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+// ---- Smart Live Voice Recorder: Speak Once -> Choose Output in Encrypted Generated Voice, Text X1, Audio+Text, or Blindada Direct Voice ----
+app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
+  try {
+    const ws = req.ctx.workspace;
+    const engineConfig = getWorkspaceVoiceEngineConfig(ws.id);
+    const aiCfg = resolveWorkspaceAi(ws.id);
+    const rawB64 = String(req.body?.dataBase64 || '').trim();
+    const overrideText = String(req.body?.overrideTranscript || '').trim();
+    const browserHint = String(req.body?.browserTranscriptHint || '').trim();
+    const isCampaign = req.body?.isCampaign !== false;
+    const addFirstName = req.body?.addFirstName !== undefined ? Boolean(req.body.addFirstName) : isCampaign;
+    const destUrl = String(req.body?.destUrl || '').trim();
+
+    let rawBuffer = null;
+    let mimetype = String(req.body?.mimetype || 'audio/webm').split(';')[0].trim();
+    let inExt = '.webm';
+    if (rawB64) {
+      const decoded = decodeBase64DataPayload(rawB64, mimetype);
+      rawBuffer = decoded.buffer;
+      mimetype = String(req.body?.mimetype || decoded.mimetype || 'audio/webm').split(';')[0].trim();
+      const origName = String(req.body?.filename || '');
+      const extMatch = /\.[a-z0-9]{2,5}$/i.exec(origName);
+      inExt = extMatch
+        ? extMatch[0].toLowerCase()
+        : mimetype.includes('ogg') ? '.ogg' : mimetype.includes('wav') ? '.wav' : mimetype.includes('mpeg') ? '.mp3' : mimetype.includes('mp4') ? '.m4a' : '.webm';
+    }
+
+    let sttResult = null;
+    if (overrideText) {
+      sttResult = {
+        text: overrideText,
+        engine: 'edited',
+        engineLabel: 'Roteiro editado',
+        latencyMs: 0,
+      };
+    } else {
+      sttResult = await transcribeSpeechBuffer(rawBuffer || Buffer.alloc(0), {
+        inputExt: inExt,
+        mimetype,
+        langHint: String(req.body?.langHint || 'pt-BR'),
+        browserTranscriptHint: browserHint,
+        aiConfig: aiCfg?.apiKey ? aiCfg : null,
+        hfToken: engineConfig.hfToken || '',
+      });
+    }
+
+    const templates = buildSpokenAndTextTemplates(sttResult.text, {
+      addFirstName,
+      destUrl,
+      isCampaign,
+    });
+
+    // Optional: save raw mic recording conditioned into native WhatsApp OGG/Opus + AES-256 encrypted vault
+    let directBlindadaMedia = null;
+    if (req.body?.saveDirectBlindada && rawBuffer && rawBuffer.length > 250) {
+      const pttCond = await humanizeAudioToWhatsAppPtt(rawBuffer, {
+        inputExt: inExt,
+        micProfile: String(req.body?.micProfile || engineConfig.defaultMicProfile || 'whatsapp_real'),
+      });
+      directBlindadaMedia = store.saveMediaAsset(ws.id, {
+        kind: 'audio',
+        filename: `voz-direta-${Date.now().toString().slice(-5)}.${pttCond.ext || 'ogg'}`,
+        mimetype: pttCond.mimetype || 'audio/ogg; codecs=opus',
+        buffer: pttCond.buffer,
+        ptt: true,
+        seconds: pttCond.seconds || 0,
+        waveformBase64: pttCond.waveform ? Buffer.from(pttCond.waveform).toString('base64') : '',
+        humanized: Boolean(pttCond.humanized),
+        voiceLabel: 'Minha Voz Direta Blindada (AES-256)',
+      });
+      delete directBlindadaMedia.absPath;
+    }
+
+    // Optional: immediately synthesize sample/encrypted PTT in the user's chosen Cloned / Generated Voice
+    let generatedVoice = null;
+    if (req.body?.synthesizePreview) {
+      const preferredClones = store.listVoiceProfiles(ws.id);
+      const voiceId = String(req.body?.voiceId || preferredClones[0]?.voiceId || 'edge:pt-BR-AntonioNeural').trim();
+      const voiceProfile = voiceId.startsWith('clone:')
+        ? store.getVoiceProfile(ws.id, voiceId, { includeBuffer: true })
+        : null;
+      if (voiceId.startsWith('clone:') && !voiceProfile) {
+        return res.status(404).json({ ok: false, error: 'Voz clonada selecionada não foi encontrada no cofre.' });
+      }
+
+      const sampleRec = {
+        name: String(req.body?.sampleName || 'Cliente').trim(),
+        occasion: String(req.body?.sampleOccasion || 'simulou').trim(),
+        obs: '',
+        vars: {
+          nome: String(req.body?.sampleName || 'Cliente').trim(),
+          valor_simulado: 'R$ 297,00',
+          link: destUrl && !destUrl.includes('{{') ? destUrl : 'https://dispatchbrazil.sbs',
+        },
+      };
+      const sampleScript = renderTemplate(templates.spokenTemplate || sttResult.text, sampleRec).text;
+      const synth = await synthesizeVoiceMessage({
+        text: sampleScript,
+        voiceId,
+        voiceProfile,
+        targetLang: req.body?.targetLang || engineConfig.defaultLang || 'auto',
+        style: req.body?.style || voiceProfile?.defaultStyle || engineConfig.defaultStyle || 'natural',
+        micProfile: req.body?.micProfile || voiceProfile?.micProfile || engineConfig.defaultMicProfile || 'whatsapp_real',
+        autoTranslate: Boolean(req.body?.autoTranslate),
+        deliveryMode: req.body?.deliveryMode || engineConfig.defaultDeliveryMode || 'audio_plus_links',
+        engineConfig,
+        aiConfig: aiCfg,
+        dataDir: DATA_DIR,
+        publicBaseUrl: resolvePublicBaseUrl(req),
+        allowNeuralFallback: req.body?.allowNeuralFallback !== false,
+      });
+
+      let savedGeneratedMedia = null;
+      if (req.body?.saveGeneratedToMedia) {
+        const safeV = String(synth.voiceName || 'voz-gerada').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 32);
+        savedGeneratedMedia = store.saveMediaAsset(ws.id, {
+          kind: 'audio',
+          filename: `${safeV}-${Date.now().toString().slice(-5)}.${synth.ext}`,
+          mimetype: synth.mimetype,
+          buffer: synth.buffer,
+          ptt: true,
+          seconds: synth.seconds,
+          waveformBase64: synth.waveform ? Buffer.from(synth.waveform).toString('base64') : '',
+          humanized: Boolean(synth.humanized),
+          voiceLabel: `${synth.voiceName} (AES-256)`,
+        });
+        delete savedGeneratedMedia.absPath;
+      }
+
+      generatedVoice = {
+        audioBase64: synth.buffer.toString('base64'),
+        mimetype: synth.mimetype,
+        ext: synth.ext,
+        seconds: synth.seconds,
+        waveform: synth.waveform ? Array.from(synth.waveform) : [],
+        voiceId: synth.voiceId,
+        voiceName: synth.voiceName,
+        cloned: synth.cloned,
+        encryptedVault: true,
+        engine: synth.engine,
+        engineLabel: synth.engineLabel,
+        lang: synth.lang,
+        spokenScript: synth.spokenScript,
+        companionText: synth.companionText,
+        media: savedGeneratedMedia,
+      };
+    }
+
+    audit(req, 'LIVE_VOICE_RECORD', sttResult.engine, `${templates.rawTranscript.slice(0, 70)}${generatedVoice ? ` -> ${generatedVoice.voiceName}` : ''}`);
+    return res.json({
+      ok: true,
+      transcript: templates.rawTranscript,
+      spokenTemplate: templates.spokenTemplate,
+      textTemplate: templates.textTemplate,
+      sttEngine: sttResult.engine,
+      sttEngineLabel: sttResult.engineLabel,
+      sttLatencyMs: sttResult.latencyMs,
+      directBlindadaMedia,
+      generatedVoice,
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || String(err) });
   }
 });
 

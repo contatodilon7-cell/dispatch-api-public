@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css?v=18" />
-  <link rel="stylesheet" href="/hybrid.css?v=41" />
+  <link rel="stylesheet" href="/hybrid.css?v=43" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -992,23 +992,75 @@
             <div class="field-row">
               <label for="message">Mensagem</label>
               <div class="occ-label-actions">
-                <button id="btnDirectMediaToggle" class="link-btn is-accent" type="button">+ Anexar mídia / PTT</button>
+                <button id="btnDirectLiveVoiceToggle" class="link-btn is-ai-spark" type="button" title="Fale no microfone agora e escolha se sai na Voz Gerada Criptografada ou em Texto">🎙 Gravar → Áudio ou Texto</button>
+                <button id="btnDirectMediaToggle" class="link-btn is-accent" type="button">🖼 Imagem / Vídeo / PDF</button>
                 <span class="field-meta" id="msgChars">0 caracteres</span>
               </div>
             </div>
-            <textarea id="message" placeholder="Escreva a mensagem (ou anexe áudio gravado PTT, imagem ou PDF)..."></textarea>
-            <div id="directMediaChip" class="media-attached-pill" style="display:none"></div>
-            <div id="directMediaDock" class="media-dock" style="display:none">
-              <div class="media-dock-row">
-                <button id="btnDirectRecPtt" class="btn btn-secondary btn-sm" type="button">● Gravar áudio PTT</button>
-                <span id="directRecTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
-                <label class="btn btn-secondary btn-sm file-link-btn">
-                  <input id="directMediaFile" type="file" accept="image/*,audio/*,application/pdf" />
-                  Subir imagem / PDF / áudio
+            <div id="directLiveVoiceDock" class="live-voice-dock" style="display:none">
+              <div class="live-voice-head">
+                <div class="live-voice-title">
+                  <strong>🎙 Gravar na Hora → Sair em Áudio ou Texto</strong>
+                  <span class="copy-gen-free-pill">🔒 AES-256 · Anti-Hash</span>
+                </div>
+                <button id="btnDirectLiveVoiceClose" class="link-btn" type="button">Fechar</button>
+              </div>
+              <div class="live-voice-controls">
+                <button id="btnDirectLiveRec" class="btn btn-primary btn-sm live-rec-btn" type="button">● Gravar minha fala</button>
+                <span id="directLiveRecTimer" class="mono live-rec-timer" style="display:none">00:00</span>
+                <label class="btn btn-secondary btn-sm file-link-btn" title="Subir áudio já gravado (.ogg, .mp3, .wav, .m4a) para converter em Voz Gerada ou Texto">
+                  <input id="directLiveAudioFile" type="file" accept="audio/*" />
+                  📁 Subir fala
                 </label>
-                <select id="directMediaLibSelect" class="media-lib-select" aria-label="Mídias recentes">
-                  <option value="">Usar mídia salva...</option>
-                </select>
+                <select id="directLiveVoiceId" class="live-voice-select" aria-label="Voz gerada de saída"></select>
+              </div>
+              <div id="directLiveMicMonitor" class="mic-live-box" style="display:none" aria-live="polite"></div>
+              <div id="directLiveStatus" class="inline-status" style="margin-top:4px"></div>
+              <div id="directLiveResultBox" class="live-voice-result" style="display:none">
+                <label class="live-script-label" for="directLiveTranscriptTa">Fala capturada (pode ajustar antes de escolher a saída):</label>
+                <textarea id="directLiveTranscriptTa" rows="2" placeholder="Sua fala transcrita aparece aqui..."></textarea>
+                <div class="live-out-title">Como você quer que essa gravação saia no WhatsApp?</div>
+                <div class="live-out-grid">
+                  <button class="live-out-card is-active" type="button" data-live-target="direct" data-live-mode="voice_generated">
+                    <strong>🗣 Sair em Áudio (Voz Gerada)</strong>
+                    <span>Sai na voz clonada/gerada criptografada</span>
+                  </button>
+                  <button class="live-out-card" type="button" data-live-target="direct" data-live-mode="text_only">
+                    <strong>💬 Sair só em Texto</strong>
+                    <span>Vira mensagem escrita X1 (digitando...)</span>
+                  </button>
+                  <button class="live-out-card" type="button" data-live-target="direct" data-live-mode="voice_and_text">
+                    <strong>⚡ Sair em Áudio + Texto</strong>
+                    <span>Envia o áudio gerado + texto escrito</span>
+                  </button>
+                  <button class="live-out-card" type="button" data-live-target="direct" data-live-mode="voice_direct">
+                    <strong>🔒 Minha Voz Direta Blindada</strong>
+                    <span>Mantém sua voz em OGG criptografado</span>
+                  </button>
+                </div>
+                <div id="directLiveAudioWrap" class="live-audio-preview-wrap" style="display:none">
+                  <span id="directLiveAudioMeta" class="mini-tag ok">🔒 Voz Criptografada</span>
+                  <audio id="directLiveAudioPlayer" controls></audio>
+                </div>
+              </div>
+            </div>
+            <textarea id="message" placeholder="Escreva a mensagem, ou clique em '🎙 Gravar → Áudio ou Texto' / '🖼 Imagem / Vídeo / PDF' acima..."></textarea>
+            <div id="directMediaChip" class="media-attached-pill" style="display:none"></div>
+            <div id="directComboBanner" class="combo-funnel-banner" style="display:none"></div>
+            <div id="directMediaDock" class="media-dock" style="display:none">
+              <div class="media-dropzone" id="directMediaDropzone">
+                <div class="media-dock-row">
+                  <label class="btn btn-primary btn-sm file-link-btn">
+                    <input id="directMediaFile" type="file" accept="image/*,video/mp4,video/webm,video/quicktime,audio/*,application/pdf" />
+                    🖼 Subir Imagem / Vídeo MP4 / PDF
+                  </label>
+                  <button id="btnDirectRecPtt" class="btn btn-secondary btn-sm" type="button">● Gravar PTT direto</button>
+                  <span id="directRecTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
+                  <select id="directMediaLibSelect" class="media-lib-select" aria-label="Mídias recentes">
+                    <option value="">Cofre de mídias salvas...</option>
+                  </select>
+                </div>
+                <span class="media-drop-hint">Arraste foto, vídeo .mp4, PDF ou áudio aqui · Criptografia AES-256 + Anti-Hash único por envio</span>
               </div>
               <div id="directRecMonitor" class="mic-live-box" style="display:none" aria-live="polite"></div>
               <div id="directMediaStatus" class="inline-status" style="margin-top:6px"></div>
@@ -1268,12 +1320,65 @@
             <div class="field-row">
               <label id="campMsgLabel" for="campMessage">Mensagem do disparo (personalizada por cliente)</label>
               <div class="occ-label-actions">
+                <button id="btnCampLiveVoiceToggle" class="link-btn is-ai-spark" type="button" aria-expanded="false" aria-controls="campLiveVoiceDock" title="Grave sua fala na hora e escolha se vai sair em Áudio (Voz Gerada Criptografada) ou em Texto">🎙 Gravar → Áudio ou Texto</button>
+                <button id="btnCampMediaToggle" class="link-btn is-accent" type="button" title="Adicionar Imagem, Vídeo MP4, PDF ou Áudio com Anti-Hash">🖼 Imagem / Vídeo</button>
                 <button id="btnCopyGenToggle" class="link-btn is-ai-spark" type="button" aria-expanded="false" aria-controls="copyGenDock" title="Ler uma URL de página/oferta ou briefing e gerar copy de alta conversão com IA">✦ Gerar Copy IA</button>
                 <button id="btnQuickLinkToggle" class="link-btn is-accent" type="button" aria-expanded="false" aria-controls="quickLinkDock" title="Informar ou inserir link de checkout / página na mensagem">🔗 + Link</button>
                 <button id="btnExpandEditor" class="link-btn" type="button" title="Abrir editor + prévia ao vivo em tela cheia (Ctrl+Shift+E)">⛶ Tela cheia</button>
-                <button id="btnCampMediaToggle" class="link-btn is-accent" type="button" title="Anexar áudio gravado PTT, imagem ou PDF na fila">+ Mídia / Áudio</button>
                 <button id="btnToggleOccLibrary" class="link-btn" type="button" title="Abrir modelos por ocasião">Modelos ▾</button>
                 <button id="btnSaveTemplates" class="link-btn is-accent" type="button" style="display:none" title="Salvar modelos de ocasião na conta">Salvar modelos</button>
+              </div>
+            </div>
+            <div id="campLiveVoiceDock" class="live-voice-dock" style="display:none">
+              <div class="live-voice-head">
+                <div class="live-voice-title">
+                  <strong>🎙 Gravar na Hora → Escolher Saída em Áudio ou Texto</strong>
+                  <span class="copy-gen-free-pill">🔒 Voz Criptografada AES-256</span>
+                </div>
+                <button id="btnCampLiveVoiceClose" class="link-btn" type="button">Fechar</button>
+              </div>
+              <span class="live-voice-sub">Fale normalmente no microfone: o Dispatch captura sua fala e você escolhe em 1 clique se ela sai na sua <strong>Voz Gerada/Clonada Criptografada</strong>, em <strong>Texto Escrito X1</strong>, nos <strong>Dois Juntos</strong> ou na sua <strong>Voz Direta Blindada</strong>.</span>
+              <div class="live-voice-controls">
+                <button id="btnCampLiveRec" class="btn btn-primary btn-sm live-rec-btn" type="button">● Gravar minha fala agora</button>
+                <span id="campLiveRecTimer" class="mono live-rec-timer" style="display:none">00:00</span>
+                <label class="btn btn-secondary btn-sm file-link-btn" title="Subir um áudio já gravado (.ogg, .mp3, .wav, .m4a) para transformar em Voz Gerada ou Texto">
+                  <input id="campLiveAudioFile" type="file" accept="audio/*" />
+                  📁 Subir fala
+                </label>
+                <select id="campLiveVoiceId" class="live-voice-select" aria-label="Voz gerada de saída"></select>
+                <label class="trk-check live-name-check" title="Encaixa automaticamente {Oi|Fala|Opa} {{primeiro_nome}} no início pra falar o nome de cada cliente da lista">
+                  <input id="campLiveAddName" type="checkbox" checked />
+                  <span>Falar <code class="inline-code">{{primeiro_nome}}</code></span>
+                </label>
+              </div>
+              <div id="campLiveMicMonitor" class="mic-live-box" style="display:none" aria-live="polite"></div>
+              <div id="campLiveStatus" class="inline-status" style="margin-top:4px"></div>
+              <div id="campLiveResultBox" class="live-voice-result" style="display:none">
+                <label class="live-script-label" for="campLiveTranscriptTa">Roteiro capturado da sua fala (pode editar qualquer palavra):</label>
+                <textarea id="campLiveTranscriptTa" rows="3" placeholder="Sua fala transcrita aparece aqui..."></textarea>
+                <div class="live-out-title">Escolha como essa gravação vai sair para os clientes:</div>
+                <div class="live-out-grid">
+                  <button class="live-out-card is-active" type="button" data-live-target="camp" data-live-mode="voice_generated">
+                    <strong>🗣 Sair em Áudio (Voz Gerada)</strong>
+                    <span>1 PTT único por cliente na voz criptografada (gravando áudio...)</span>
+                  </button>
+                  <button class="live-out-card" type="button" data-live-target="camp" data-live-mode="text_only">
+                    <strong>💬 Sair só em Texto</strong>
+                    <span>Mensagem escrita X1 personalizada (digitando...)</span>
+                  </button>
+                  <button class="live-out-card" type="button" data-live-target="camp" data-live-mode="voice_and_text">
+                    <strong>⚡ Sair em Áudio + Texto</strong>
+                    <span>Envia o áudio na voz gerada + texto escrito abaixo</span>
+                  </button>
+                  <button class="live-out-card" type="button" data-live-target="camp" data-live-mode="voice_direct">
+                    <strong>🔒 Minha Voz Direta Blindada</strong>
+                    <span>Usa sua gravação original em OGG AES-256 + Anti-Hash</span>
+                  </button>
+                </div>
+                <div id="campLiveAudioWrap" class="live-audio-preview-wrap" style="display:none">
+                  <span id="campLiveAudioMeta" class="mini-tag ok">🔒 Voz Gerada Criptografada</span>
+                  <audio id="campLiveAudioPlayer" controls></audio>
+                </div>
               </div>
             </div>
             <div id="quickLinkDock" class="quick-link-dock" style="display:none">
@@ -1389,17 +1494,21 @@
               <button id="btnExpandEditorFoot" class="link-btn" type="button">⛶ Abrir editor + prévia WhatsApp</button>
             </div>
             <div id="campMediaChip" class="media-attached-pill" style="display:none"></div>
+            <div id="campComboBanner" class="combo-funnel-banner" style="display:none"></div>
             <div id="campMediaDock" class="media-dock" style="display:none">
-              <div class="media-dock-row">
-                <button id="btnCampRecPtt" class="btn btn-secondary btn-sm" type="button">● Gravar áudio PTT</button>
-                <span id="campRecTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
-                <label class="btn btn-secondary btn-sm file-link-btn">
-                  <input id="campMediaFile" type="file" accept="image/*,audio/*,application/pdf" />
-                  Subir imagem / PDF / áudio
-                </label>
-                <select id="campMediaLibSelect" class="media-lib-select" aria-label="Mídias salvas">
-                  <option value="">Usar mídia salva...</option>
-                </select>
+              <div class="media-dropzone" id="campMediaDropzone">
+                <div class="media-dock-row">
+                  <label class="btn btn-primary btn-sm file-link-btn">
+                    <input id="campMediaFile" type="file" accept="image/*,video/mp4,video/webm,video/quicktime,audio/*,application/pdf" />
+                    🖼 Subir Imagem / Vídeo MP4 / PDF
+                  </label>
+                  <button id="btnCampRecPtt" class="btn btn-secondary btn-sm" type="button">● Gravar PTT direto</button>
+                  <span id="campRecTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
+                  <select id="campMediaLibSelect" class="media-lib-select" aria-label="Mídias salvas">
+                    <option value="">Cofre de mídias salvas...</option>
+                  </select>
+                </div>
+                <span class="media-drop-hint">Arraste foto, vídeo .mp4, PDF ou áudio aqui (até 20 MB) · Criptografado em AES-256 + Anti-Hash automático por cliente</span>
               </div>
               <div id="campRecMonitor" class="mic-live-box" style="display:none" aria-live="polite"></div>
               <div id="campMediaStatus" class="inline-status" style="margin-top:6px"></div>
@@ -1820,6 +1929,10 @@
               <div class="field" style="margin-bottom:8px">
                 <div class="field-row">
                   <label for="vsScriptInput">Roteiro do áudio (aceita variáveis por cliente)</label>
+                  <div class="occ-label-actions">
+                    <button id="btnVsDictateMic" class="link-btn is-ai-spark" type="button" title="Grave sua fala agora e já gere o áudio na voz clonada/escolhida">🎙 Falar no microfone → Gerar Voz</button>
+                    <span id="vsDictateTimer" class="mono" style="font-size:0.74rem;color:var(--gold);display:none">00:00</span>
+                  </div>
                 </div>
                 <div id="vsVarChips" class="var-chips">
                   <button class="var-chip" type="button" data-vs-var="{{primeiro_nome}}">+ primeiro_nome</button>
@@ -1847,8 +1960,9 @@
 
               <div class="btn-row" style="flex-wrap:wrap;gap:6px">
                 <button id="btnVsGenerate" class="btn btn-primary btn-sm" type="button">▶ Gerar &amp; Ouvir PTT</button>
-                <button id="btnVsSaveLib" class="btn btn-secondary btn-sm" type="button">+ Salvar na Biblioteca</button>
-                <button id="btnVsApplyToQueue" class="btn btn-secondary btn-sm" type="button">Aplicar na Fila →</button>
+                <button id="btnVsSaveLib" class="btn btn-secondary btn-sm" type="button">+ Salvar Criptografado</button>
+                <button id="btnVsApplyToQueue" class="btn btn-secondary btn-sm" type="button">Levar p/ Fila (em Áudio) →</button>
+                <button id="btnVsApplyTextToQueue" class="btn btn-secondary btn-sm" type="button" title="Leva este roteiro para a Fila como mensagem escrita X1">Levar p/ Fila (em Texto) →</button>
               </div>
 
               <div class="voice-inline-row" style="margin-top:8px">
@@ -3863,6 +3977,8 @@
           <span id="focusEditorOccLabel" class="ai-pill ok">Padrão</span>
         </div>
         <div class="focus-modal-actions">
+          <button id="btnFocusJumpLiveVoice" class="btn btn-secondary btn-sm" type="button" title="Gravar fala na hora e converter para Voz Gerada Criptografada ou Texto">🎙 Gravar fala</button>
+          <button id="btnFocusJumpMedia" class="btn btn-secondary btn-sm" type="button" title="Adicionar Imagem, Vídeo MP4 ou PDF">🖼 Imagem / Vídeo</button>
           <button id="btnFocusTestWa" class="btn btn-secondary btn-sm" type="button" title="Dispara esta copy exata pro seu WhatsApp com digitando... / gravando áudio...">📱 Testar no meu WhatsApp</button>
           <button id="btnFocusSaveTpls" class="btn btn-secondary btn-sm" type="button">Salvar modelos</button>
           <button id="btnFocusDone" class="btn btn-primary btn-sm" type="button">Concluir</button>
@@ -3940,8 +4056,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=42" defer></script>
+  <script src="/app.js?v=43" defer></script>
   <script src="/workspace.js?v=20" defer></script>
-  <script src="/voice-studio.js?v=7" defer></script>
+  <script src="/voice-studio.js?v=8" defer></script>
 </body>
 </html>

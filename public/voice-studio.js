@@ -112,6 +112,8 @@
       { id: 'vsVoiceSelect', filter: voiceState.genderFilter },
       { id: 'directVoiceId', filter: 'all' },
       { id: 'campVoiceId', filter: 'all' },
+      { id: 'directLiveVoiceId', filter: 'all' },
+      { id: 'campLiveVoiceId', filter: 'all' },
       { id: 'whVoiceId', filter: 'all' },
     ];
     const preferredClone = (voiceState.profiles || []).find((p) => String(p.voiceId || '').startsWith('clone:'))?.voiceId
@@ -519,7 +521,7 @@
     }
     const isClone = String(payload.voiceId || '').startsWith('clone:');
     const hasClones = (voiceState.profiles || []).length > 0;
-    if (!isClone && hasClones && !extra.forcePreset) {
+    if (!isClone && hasClones && voiceState.genderFilter === 'cloned' && !extra.forcePreset) {
       setSt(
         $('vsSynthStatus'),
         'Selecione sua VOZ CLONADA no seletor (filtro "Clonadas"). Vozes do catálogo NÃO usam o áudio que você subiu.',
@@ -594,9 +596,129 @@
   });
 
   $('btnVsApplyToQueue')?.addEventListener('click', () => {
+    const scriptVal = ($('vsScriptInput')?.value || '').trim();
     applyCurrentStudioVoiceToQueue();
-    toast('Voz, idioma e estilo aplicados na aba Fila (1 áudio por cliente)!', 'ok');
+    if (scriptVal) {
+      core()?.setCampaignCopyText?.(scriptVal);
+    }
+    toast('Roteiro e Voz Criptografada aplicados na aba Fila (1 áudio por cliente)!', 'ok');
     core()?.switchTab('fila');
+  });
+
+  $('btnVsApplyTextToQueue')?.addEventListener('click', () => {
+    const scriptVal = ($('vsScriptInput')?.value || '').trim();
+    if (!scriptVal) {
+      toast('Escreva ou grave um roteiro primeiro.', 'err');
+      return;
+    }
+    if ($('campVoiceToggle')) {
+      $('campVoiceToggle').checked = false;
+      if ($('campVoiceOptionsBox')) $('campVoiceOptionsBox').style.display = 'none';
+      $('campVoiceToggle').dispatchEvent(new Event('change'));
+    }
+    updateVoiceSummaryBadges();
+    core()?.setCampaignCopyText?.(scriptVal);
+    toast('Roteiro enviado para a Fila em modo Texto X1!', 'ok');
+    core()?.switchTab('fila');
+  });
+
+  // Live microphone speech-to-voice inside Voice Studio (btnVsDictateMic)
+  let vsDictateRec = null;
+  let vsDictateStream = null;
+  let vsDictateChunks = [];
+  let vsDictateTimerInt = null;
+  let vsDictateSpeechRec = null;
+  let vsDictateHint = '';
+
+  $('btnVsDictateMic')?.addEventListener('click', async () => {
+    const btn = $('btnVsDictateMic');
+    const timerEl = $('vsDictateTimer');
+    if (vsDictateRec && vsDictateRec.state === 'recording') {
+      vsDictateRec.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setSt($('vsSynthStatus'), 'Microfone indisponível neste navegador (use HTTPS).', 'err');
+      return;
+    }
+    try {
+      vsDictateStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimes = ['audio/webm; codecs=opus', 'audio/ogg; codecs=opus', 'audio/webm'];
+      const chosen = mimes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      vsDictateRec = chosen ? new MediaRecorder(vsDictateStream, { mimeType: chosen }) : new MediaRecorder(vsDictateStream);
+      vsDictateChunks = [];
+      vsDictateHint = '';
+
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (SpeechRec) {
+        try {
+          vsDictateSpeechRec = new SpeechRec();
+          vsDictateSpeechRec.lang = ($('vsLangSelect')?.value && $('vsLangSelect').value !== 'auto') ? $('vsLangSelect').value : 'pt-BR';
+          vsDictateSpeechRec.continuous = true;
+          vsDictateSpeechRec.interimResults = true;
+          vsDictateSpeechRec.onresult = (ev) => {
+            let full = '';
+            for (let i = 0; i < ev.results.length; i++) {
+              full += ev.results[i][0].transcript + ' ';
+            }
+            vsDictateHint = full.trim();
+            if (vsDictateHint && $('vsScriptInput')) $('vsScriptInput').value = vsDictateHint;
+          };
+          vsDictateSpeechRec.start();
+        } catch {}
+      }
+
+      let sec = 0;
+      vsDictateRec.ondataavailable = (e) => { if (e.data && e.data.size > 0) vsDictateChunks.push(e.data); };
+      vsDictateRec.onstop = async () => {
+        clearInterval(vsDictateTimerInt);
+        try { vsDictateSpeechRec?.stop(); } catch {}
+        vsDictateSpeechRec = null;
+        vsDictateStream?.getTracks().forEach((t) => t.stop());
+        if (timerEl) timerEl.style.display = 'none';
+        btn.classList.remove('is-recording');
+        btn.textContent = '🎙 Falar no microfone → Gerar Voz';
+
+        const finalMime = chosen || vsDictateRec.mimeType || 'audio/webm';
+        const blob = new Blob(vsDictateChunks, { type: finalMime });
+        if (blob.size < 250 && !vsDictateHint) {
+          setSt($('vsSynthStatus'), 'Gravação muito curta. Fale por ao menos 2 segundos.', 'warn');
+          return;
+        }
+        setSt($('vsSynthStatus'), 'Capturando sua fala e preparando na Voz Criptografada...', 'warn');
+        const dataBase64 = await fileToDataUrl(blob);
+        const { res, data } = await apiFetch('/v1/voices/live-record', {
+          method: 'POST',
+          body: JSON.stringify({
+            dataBase64,
+            mimetype: finalMime.split(';')[0].trim(),
+            filename: `studio-speech.${finalMime.includes('ogg') ? 'ogg' : 'webm'}`,
+            browserTranscriptHint: vsDictateHint,
+            addFirstName: true,
+            isCampaign: true,
+          }),
+        });
+        if (!res.ok || !data.ok) {
+          setSt($('vsSynthStatus'), data.error || 'Não foi possível transcrever a fala.', 'err');
+          return;
+        }
+        if ($('vsScriptInput')) $('vsScriptInput').value = data.spokenTemplate || data.transcript;
+        setSt($('vsSynthStatus'), 'Fala capturada! Gerando áudio na voz selecionada...', 'warn');
+        await runStudioSynthesize({ forcePreset: !String($('vsVoiceSelect')?.value || '').startsWith('clone:') });
+      };
+
+      vsDictateRec.start(250);
+      btn.classList.add('is-recording');
+      btn.textContent = '■ Parar e converter voz';
+      if (timerEl) { timerEl.style.display = ''; timerEl.textContent = '00:00'; }
+      setSt($('vsSynthStatus'), 'Fale seu recado agora... ao parar, ele já vira texto e áudio na voz escolhida.', 'warn');
+      vsDictateTimerInt = setInterval(() => {
+        sec++;
+        if (timerEl) timerEl.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      }, 1000);
+    } catch {
+      setSt($('vsSynthStatus'), 'Permissão de microfone negada.', 'err');
+    }
   });
 
   function applyCurrentStudioVoiceToQueue(overrideVoiceId = '') {
@@ -606,6 +728,7 @@
       $('campVoiceOptionsBox').style.display = '';
     }
     if ($('campVoiceId')) $('campVoiceId').value = vid;
+    if ($('campLiveVoiceId')) $('campLiveVoiceId').value = vid;
     if ($('campVoiceLang') && $('vsLangSelect')) $('campVoiceLang').value = $('vsLangSelect').value;
     if ($('campVoiceStyle') && $('vsStyleSelect')) $('campVoiceStyle').value = $('vsStyleSelect').value;
     if ($('campVoiceMic') && $('vsMicSelect')) $('campVoiceMic').value = $('vsMicSelect').value;
@@ -1086,6 +1209,20 @@
     }
   }
 
+  // Keep live voice recorder selectors synced with main voice selectors
+  $('campLiveVoiceId')?.addEventListener('change', () => {
+    if ($('campVoiceId') && $('campLiveVoiceId').value) $('campVoiceId').value = $('campLiveVoiceId').value;
+  });
+  $('campVoiceId')?.addEventListener('change', () => {
+    if ($('campLiveVoiceId') && $('campVoiceId').value) $('campLiveVoiceId').value = $('campVoiceId').value;
+  });
+  $('directLiveVoiceId')?.addEventListener('change', () => {
+    if ($('directVoiceId') && $('directLiveVoiceId').value) $('directVoiceId').value = $('directLiveVoiceId').value;
+  });
+  $('directVoiceId')?.addEventListener('change', () => {
+    if ($('directLiveVoiceId') && $('directVoiceId').value) $('directLiveVoiceId').value = $('directVoiceId').value;
+  });
+
   window.DispatchVoice = {
     loadAll,
     getDirectVoiceOptions,
@@ -1093,5 +1230,10 @@
     getWebhookVoiceOptions,
     applyWebhookVoiceConfig,
     previewQueueItemAudio,
+    updateVoiceSummaryBadges,
+    getSelectedVoiceLabel(target = 'camp') {
+      const sel = $(target === 'direct' ? 'directVoiceId' : 'campVoiceId') || $('vsVoiceSelect');
+      return sel && sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text.replace(/^\[MINHA VOZ\]\s*/, '') : 'Voz Gerada';
+    },
   };
 })();

@@ -1736,3 +1736,545 @@ export function buildColabNotebookJson() {
   };
   return JSON.stringify(nb, null, 2);
 }
+
+// ============================================================================
+// Dispatch v4.1.0 · Live Speech-to-Voice / Speech-to-Text & Media Anti-Hash
+// ============================================================================
+
+const WHISPER_GRADIO_SPACES = [
+  {
+    id: 'fast_whisper_turbo',
+    label: 'Whisper V3 Turbo (ZeroGPU #1)',
+    baseUrl: 'https://mrfakename-fast-whisper-turbo.hf.space',
+    fnName: 'transcribe',
+    buildArgs: (fileObj) => [fileObj, 'transcribe'],
+  },
+  {
+    id: 'hf_whisper_v3',
+    label: 'Whisper Large V3 (ZeroGPU #2)',
+    baseUrl: 'https://hf-audio-whisper-large-v3.hf.space',
+    fnName: 'transcribe',
+    buildArgs: (fileObj) => [fileObj, 'transcribe'],
+  },
+  {
+    id: 'kingnish_whisper_turbo',
+    label: 'Whisper Realtime Turbo (ZeroGPU #3)',
+    baseUrl: 'https://kingnish-realtime-whisper-large-v3-turbo.hf.space',
+    fnName: 'transcribe',
+    buildArgs: (fileObj) => [fileObj, ''],
+  },
+  {
+    id: 'openai_whisper_space',
+    label: 'OpenAI Whisper (ZeroGPU #4)',
+    baseUrl: 'https://openai-whisper.hf.space',
+    fnName: 'predict',
+    buildArgs: (fileObj) => [fileObj, 'transcribe'],
+  },
+];
+
+async function conditionAudioForStt(inputBuffer, originalExt = '.webm') {
+  const ffOk = await hasFfmpeg();
+  if (!ffOk) {
+    return {
+      buffer: inputBuffer,
+      ext: originalExt || '.webm',
+      mimetype: originalExt === '.mp3' ? 'audio/mpeg' : originalExt === '.wav' ? 'audio/wav' : 'audio/ogg',
+    };
+  }
+  const tmp = makeTempDir('dsp-stt-');
+  try {
+    const safeExt = /\.[a-z0-9]{2,5}$/i.test(originalExt) ? originalExt.toLowerCase() : '.webm';
+    const inFile = path.join(tmp, `in${safeExt}`);
+    const outMp3 = path.join(tmp, 'speech.mp3');
+    fs.writeFileSync(inFile, inputBuffer);
+    await runFfmpeg([
+      '-y', '-i', inFile,
+      '-t', '180',
+      '-af', 'highpass=f=75,lowpass=f=8000,loudnorm=I=-16:TP=-1.5:LRA=11',
+      '-ac', '1',
+      '-ar', '16000',
+      '-c:a', 'libmp3lame',
+      '-b:a', '48k',
+      outMp3,
+    ], 30000);
+    if (fs.existsSync(outMp3) && fs.statSync(outMp3).size > 256) {
+      return { buffer: fs.readFileSync(outMp3), ext: '.mp3', mimetype: 'audio/mpeg' };
+    }
+  } catch {} finally {
+    cleanupTempDir(tmp);
+  }
+  return {
+    buffer: inputBuffer,
+    ext: originalExt || '.ogg',
+    mimetype: originalExt === '.mp3' ? 'audio/mpeg' : 'audio/ogg',
+  };
+}
+
+function cleanWhisperArtifacts(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  // Remove common Whisper silence hallucinations in PT/ES/EN
+  s = s
+    .replace(/\[(?:música|musica|silêncio|silencio|aplausos|risos|ruído|music|silence|applause)\]/gi, '')
+    .replace(/\((?:música|musica|silêncio|silencio|music|silence)\)/gi, '')
+    .replace(/^(?:legendas?\s+pela\s+comunidade\s+amara\.org\.?|obrigado\s+por\s+assistir\.?|subtitles?\s+by\s+.*)$/gim, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+  return s;
+}
+
+function parseGradioTextSse(sseText) {
+  const lines = String(sseText || '').split(/\r?\n/);
+  for (const line of lines) {
+    if (!line.startsWith('data:')) continue;
+    const raw = line.slice(5).trim();
+    if (!raw) continue;
+    try {
+      const ev = JSON.parse(raw);
+      if (ev.msg === 'process_completed') {
+        if (ev.success && Array.isArray(ev.output?.data)) {
+          const candidates = ev.output.data
+            .filter((x) => typeof x === 'string' && !/^took\s+[\d.]+\s*s$/i.test(x.trim()))
+            .map((x) => x.trim())
+            .filter(Boolean);
+          if (candidates.length) {
+            return { ok: true, text: candidates[0] };
+          }
+        }
+        return { ok: false, error: String(ev.output?.error || ev.title || 'Transcrição vazia no Space.') };
+      }
+      if (ev.msg === 'queue_full') {
+        return { ok: false, error: 'Fila de transcrição cheia.' };
+      }
+    } catch {}
+  }
+  return { ok: false, error: 'Resposta inesperada do servidor de transcrição.' };
+}
+
+async function transcribeViaGradioWhisper(space, audioBuf, mimetype, ext, hfToken = '') {
+  const headers = {};
+  if (hfToken) headers.Authorization = `Bearer ${hfToken}`;
+  const fname = `speech${ext || '.mp3'}`;
+
+  const fd = new FormData();
+  fd.append('files', new Blob([audioBuf], { type: mimetype || 'audio/mpeg' }), fname);
+  const upRes = await fetch(`${space.baseUrl}/gradio_api/upload`, {
+    method: 'POST',
+    headers,
+    body: fd,
+    signal: AbortSignal.timeout(16000),
+  });
+  if (!upRes.ok) throw new Error(`${space.id} upload HTTP ${upRes.status}`);
+  const upJson = await upRes.json();
+  const uploadedPath = Array.isArray(upJson) ? upJson[0] : upJson?.path || '';
+  if (!uploadedPath) throw new Error(`${space.id} sem path no upload`);
+
+  const fnIndex = await getGradioFnIndex(space.baseUrl, space.fnName);
+  const fileObj = {
+    path: uploadedPath,
+    url: `${space.baseUrl}/gradio_api/file=${uploadedPath}`,
+    orig_name: fname,
+    mime_type: mimetype || 'audio/mpeg',
+    meta: { _type: 'gradio.FileData' },
+  };
+  const sessionHash = crypto.randomBytes(6).toString('hex');
+  const joinRes = await fetch(`${space.baseUrl}/gradio_api/queue/join`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({
+      data: space.buildArgs(fileObj),
+      event_data: null,
+      fn_index: fnIndex,
+      trigger_id: 1,
+      session_hash: sessionHash,
+    }),
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!joinRes.ok) throw new Error(`${space.id} join HTTP ${joinRes.status}`);
+
+  const sseRes = await fetch(`${space.baseUrl}/gradio_api/queue/data?session_hash=${encodeURIComponent(sessionHash)}`, {
+    headers,
+    signal: AbortSignal.timeout(32000),
+  });
+  const sseText = await sseRes.text();
+  const parsed = parseGradioTextSse(sseText);
+  if (!parsed.ok) throw new Error(`${space.id}: ${parsed.error}`);
+  const cleaned = cleanWhisperArtifacts(parsed.text);
+  if (!cleaned) throw new Error(`${space.id}: áudio sem fala detectada`);
+  return { text: cleaned, engine: space.id, engineLabel: space.label };
+}
+
+async function transcribeViaApiKeyProvider(audioBuf, mimetype, ext, langHint = 'pt', aiConfig = null) {
+  if (!aiConfig || !aiConfig.apiKey) return null;
+  const key = String(aiConfig.apiKey).trim();
+  const prov = String(aiConfig.provider || '').toLowerCase();
+  const isoLang = String(langHint || 'pt').slice(0, 2).toLowerCase();
+
+  if (prov === 'groq' || key.startsWith('gsk_')) {
+    const fd = new FormData();
+    fd.append('file', new Blob([audioBuf], { type: mimetype || 'audio/mpeg' }), `speech${ext || '.mp3'}`);
+    fd.append('model', 'whisper-large-v3-turbo');
+    if (isoLang && isoLang !== 'au') fd.append('language', isoLang);
+    fd.append('response_format', 'json');
+    const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}` },
+      body: fd,
+      signal: AbortSignal.timeout(18000),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      const txt = cleanWhisperArtifacts(j?.text || '');
+      if (txt) return { text: txt, engine: 'groq_whisper', engineLabel: 'Groq Whisper V3 Turbo' };
+    }
+  }
+
+  if (prov === 'openai' || (key.startsWith('sk-') && !key.startsWith('sk-or-') && !key.startsWith('sk-ant-'))) {
+    const fd = new FormData();
+    fd.append('file', new Blob([audioBuf], { type: mimetype || 'audio/mpeg' }), `speech${ext || '.mp3'}`);
+    fd.append('model', 'whisper-1');
+    if (isoLang && isoLang !== 'au') fd.append('language', isoLang);
+    const r = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}` },
+      body: fd,
+      signal: AbortSignal.timeout(22000),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      const txt = cleanWhisperArtifacts(j?.text || '');
+      if (txt) return { text: txt, engine: 'openai_whisper', engineLabel: 'OpenAI Whisper' };
+    }
+  }
+
+  if (prov === 'gemini' || key.startsWith('AIza')) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(key)}`;
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{
+          parts: [
+            { text: 'Transcreva fielmente o que foi falado neste áudio, mantendo pontuação natural de WhatsApp e retornando APENAS o texto falado sem aspas nem comentários:' },
+            { inlineData: { mimeType: mimetype || 'audio/mpeg', data: audioBuf.toString('base64') } },
+          ],
+        }],
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      const txt = cleanWhisperArtifacts(j?.candidates?.[0]?.content?.parts?.[0]?.text || '');
+      if (txt) return { text: txt, engine: 'gemini_audio', engineLabel: 'Gemini Audio Flash' };
+    }
+  }
+  return null;
+}
+
+export async function transcribeSpeechBuffer(inputBuffer, {
+  inputExt = '.webm',
+  mimetype = 'audio/webm',
+  langHint = 'pt-BR',
+  browserTranscriptHint = '',
+  aiConfig = null,
+  hfToken = '',
+} = {}) {
+  const t0 = Date.now();
+  const cleanBrowserHint = cleanWhisperArtifacts(browserTranscriptHint);
+  if (!Buffer.isBuffer(inputBuffer) || inputBuffer.length < 250) {
+    if (cleanBrowserHint) {
+      return {
+        text: cleanBrowserHint,
+        engine: 'browser_speech',
+        engineLabel: 'Captura de Voz Instantânea',
+        latencyMs: Date.now() - t0,
+      };
+    }
+    throw new Error('Gravação muito curta ou vazia. Segure e fale por pelo menos 2 segundos.');
+  }
+
+  const conditioned = await conditionAudioForStt(inputBuffer, inputExt);
+  const errors = [];
+
+  // 1) Fast direct API key provider if workspace configured Groq / OpenAI / Gemini
+  try {
+    const fastHit = await transcribeViaApiKeyProvider(conditioned.buffer, conditioned.mimetype, conditioned.ext, langHint, aiConfig);
+    if (fastHit?.text) {
+      return { ...fastHit, latencyMs: Date.now() - t0 };
+    }
+  } catch (err) {
+    errors.push(`API: ${err?.message || err}`);
+  }
+
+  // 2) Free ZeroGPU Whisper V3 Turbo redundant pool (race top 2 in parallel for ~2-4s latency)
+  const fastTimeoutMs = cleanBrowserHint ? 9500 : 24000;
+  const primaryBatch = WHISPER_GRADIO_SPACES.slice(0, 2);
+  try {
+    const raced = await Promise.race([
+      Promise.any(primaryBatch.map((space) => transcribeViaGradioWhisper(space, conditioned.buffer, conditioned.mimetype, conditioned.ext, hfToken))),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('whisper_race_timeout')), fastTimeoutMs)),
+    ]);
+    if (raced?.text) {
+      return { ...raced, latencyMs: Date.now() - t0 };
+    }
+  } catch (err) {
+    const subErrs = Array.isArray(err?.errors) ? err.errors.map((e) => e?.message || String(e)) : [err?.message || String(err)];
+    errors.push(...subErrs);
+  }
+
+  // If browser SpeechRecognition already captured clean live transcript, return immediately instead of waiting on fallback queue
+  if (cleanBrowserHint) {
+    return {
+      text: cleanBrowserHint,
+      engine: 'browser_speech',
+      engineLabel: 'Captura de Voz ao Vivo',
+      latencyMs: Date.now() - t0,
+    };
+  }
+
+  // Fallback Whisper Spaces (#3 and #4) when no browser hint exists (e.g. uploaded audio file or Firefox)
+  for (const space of WHISPER_GRADIO_SPACES.slice(2)) {
+    try {
+      const hit = await transcribeViaGradioWhisper(space, conditioned.buffer, conditioned.mimetype, conditioned.ext, hfToken);
+      if (hit?.text) {
+        return { ...hit, latencyMs: Date.now() - t0 };
+      }
+    } catch (err) {
+      errors.push(err?.message || String(err));
+    }
+  }
+
+  throw new Error(`Não foi possível transcrever o áudio agora (${errors.slice(0, 2).join(' · ') || 'sem fala detectada'}). Fale mais perto do microfone ou tente novamente.`);
+}
+
+export function buildSpokenAndTextTemplates(rawTranscript, {
+  addFirstName = false,
+  destUrl = '',
+  isCampaign = true,
+} = {}) {
+  let clean = String(rawTranscript || '')
+    .replace(/\s+/g, ' ')
+    .replace(/\b(éé+|ãã+|hum+|ahn+)\b[,.]?\s*/gi, '')
+    .replace(/\b(\w+)\s+\1\b/gi, '$1')
+    .trim();
+
+  if (!clean) {
+    return { rawTranscript: '', spokenTemplate: '', textTemplate: '' };
+  }
+
+  // Ensure first letter uppercase and proper ending punctuation
+  clean = clean.charAt(0).toUpperCase() + clean.slice(1);
+  if (!/[.!?…]$/.test(clean)) clean += '.';
+
+  let withNameSpoken = clean;
+  let withNameText = clean;
+
+  if (addFirstName && isCampaign && !/\{\{\s*(?:primeiro_nome|nome)\s*\}\}/i.test(clean)) {
+    // Check if speaker already started with a generic greeting ("Oi tudo bem", "Fala irmão", "Opa boa noite", "Olá")
+    const greetRe = /^(?:oi+|ol[aá]|opa|fala|e\s*a[ií]|bom\s+dia|boa\s+tarde|boa\s+noite)(?:\s+(?:meu\s+querido|minha\s+querida|irm[aã]o|amigo|amiga|pessoal|cliente|tudo\s+bem(?:\s+com\s+voc[eê])?|beleza|joia))?\s*[,!?.:-]*\s*/i;
+    const m = greetRe.exec(clean);
+    if (m && m[0].length < clean.length - 6) {
+      const rest = clean.slice(m[0].length).trim();
+      const restNorm = rest ? rest.charAt(0).toLowerCase() + rest.slice(1) : '';
+      const hasTdb = /tudo\s+bem/i.test(m[0]);
+      withNameSpoken = hasTdb
+        ? `{Oi|Fala|Opa} {{primeiro_nome}}, tudo bem? ${rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : ''}`.trim()
+        : `{Oi|Fala|Opa} {{primeiro_nome}}, ${restNorm}`.trim();
+      withNameText = hasTdb
+        ? `{Oi|Olá|Fala} {{primeiro_nome}}, tudo bem?\n\n${rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : ''}`.trim()
+        : `{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}!\n\n${rest ? rest.charAt(0).toUpperCase() + rest.slice(1) : ''}`.trim();
+    } else {
+      const lowered = clean.charAt(0).toLowerCase() + clean.slice(1);
+      withNameSpoken = `{Oi|Fala|Opa} {{primeiro_nome}}, ${lowered}`;
+      withNameText = `{Oi|Olá|Fala} {{primeiro_nome}}, {{saudacao}}!\n\n${clean}`;
+    }
+  }
+
+  // Format written text into clean WhatsApp X1 paragraphs (max 2-3 blocks) if long
+  const sentences = withNameText.split(/(?<=[.!?])\s+/).filter(Boolean);
+  if (sentences.length >= 3 && !withNameText.includes('\n\n')) {
+    const mid = Math.ceil(sentences.length / 2);
+    withNameText = `${sentences.slice(0, mid).join(' ')}\n\n${sentences.slice(mid).join(' ')}`;
+  } else if (withNameText.includes('\n\n')) {
+    const parts = withNameText.split('\n\n');
+    const tailSentences = parts[parts.length - 1].split(/(?<=[.!?])\s+/).filter(Boolean);
+    if (tailSentences.length >= 3 && parts.length < 3) {
+      const mid = Math.ceil(tailSentences.length / 2);
+      parts[parts.length - 1] = `${tailSentences.slice(0, mid).join(' ')}\n\n${tailSentences.slice(mid).join(' ')}`;
+      withNameText = parts.join('\n\n');
+    }
+  }
+
+  const cleanUrl = String(destUrl || '').trim();
+  const hasUrlAlready = /https?:\/\/[^\s]+|\{\{\s*(?:link|checkout)\s*\}\}/i.test(clean);
+  if (cleanUrl && !hasUrlAlready) {
+    withNameSpoken = `${withNameSpoken}\n\n${cleanUrl}`;
+    withNameText = `${withNameText}\n\n${cleanUrl}`;
+  }
+
+  return {
+    rawTranscript: clean,
+    spokenTemplate: withNameSpoken,
+    textTemplate: withNameText,
+  };
+}
+
+// ---- Spec-Compliant Per-Send Media Anti-Hash Mutator (< 0.2ms, Zero Quality Loss) ----
+let ieeeCrcTable = null;
+function computeIeeeCrc32(buf) {
+  if (!ieeeCrcTable) {
+    ieeeCrcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) {
+        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      }
+      ieeeCrcTable[n] = c >>> 0;
+    }
+  }
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc = ieeeCrcTable[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+let oggCrcTable = null;
+function computeOggCrc32(buf) {
+  if (!oggCrcTable) {
+    oggCrcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let r = (i << 24) >>> 0;
+      for (let j = 0; j < 8; j++) {
+        r = (r & 0x80000000) ? (((r << 1) ^ 0x04c11db7) >>> 0) : ((r << 1) >>> 0);
+      }
+      oggCrcTable[i] = r >>> 0;
+    }
+  }
+  let crc = 0;
+  for (let i = 0; i < buf.length; i++) {
+    crc = (((crc << 8) >>> 0) ^ oggCrcTable[((crc >>> 24) ^ buf[i]) & 0xff]) >>> 0;
+  }
+  return crc >>> 0;
+}
+
+export function mutateMediaForUniqueHash(buffer, { kind = '', mimetype = '' } = {}) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 32) return buffer;
+  const nonce = crypto.randomBytes(12).toString('hex'); // 24 ASCII hex chars
+
+  try {
+    // 1) JPEG (FF D8 ... FF D9): insert valid JPEG COM (0xFF 0xFE) comment segment before EOI
+    if (buffer[0] === 0xff && buffer[1] === 0xd8) {
+      let eoiPos = -1;
+      for (let i = buffer.length - 2; i >= Math.max(2, buffer.length - 64); i--) {
+        if (buffer[i] === 0xff && buffer[i + 1] === 0xd9) {
+          eoiPos = i;
+          break;
+        }
+      }
+      if (eoiPos > 2) {
+        const payload = Buffer.from(`dsp:${nonce}`, 'ascii');
+        const segLen = payload.length + 2;
+        const comSeg = Buffer.alloc(4 + payload.length);
+        comSeg[0] = 0xff;
+        comSeg[1] = 0xfe;
+        comSeg.writeUInt16BE(segLen, 2);
+        payload.copy(comSeg, 4);
+        return Buffer.concat([buffer.subarray(0, eoiPos), comSeg, buffer.subarray(eoiPos)]);
+      }
+    }
+
+    // 2) PNG (89 50 4E 47 0D 0A 1A 0A ... IEND): insert valid tEXt ancillary chunk before IEND
+    if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+      const iendIdx = buffer.lastIndexOf(Buffer.from('IEND', 'ascii'));
+      if (iendIdx >= 12) {
+        const chunkStart = iendIdx - 4;
+        const typeBuf = Buffer.from('tEXt', 'ascii');
+        const dataBuf = Buffer.from(`Software\0dsp-${nonce}`, 'ascii');
+        const lenBuf = Buffer.alloc(4);
+        lenBuf.writeUInt32BE(dataBuf.length, 0);
+        const crcInput = Buffer.concat([typeBuf, dataBuf]);
+        const crcBuf = Buffer.alloc(4);
+        crcBuf.writeUInt32BE(computeIeeeCrc32(crcInput), 0);
+        const textChunk = Buffer.concat([lenBuf, typeBuf, dataBuf, crcBuf]);
+        return Buffer.concat([buffer.subarray(0, chunkStart), textChunk, buffer.subarray(chunkStart)]);
+      }
+    }
+
+    // 3) MP4 / MOV ISO BMFF (ftyp at offset 4): append valid 32-byte 'free' atom
+    if (buffer.length > 16 && buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+      const freePayload = Buffer.from(`dsp-${nonce}`, 'ascii'); // 28 bytes
+      const boxLen = 8 + freePayload.length;
+      const head = Buffer.alloc(8);
+      head.writeUInt32BE(boxLen, 0);
+      head.write('free', 4, 'ascii');
+      return Buffer.concat([buffer, head, freePayload]);
+    }
+
+    // 4) RIFF container (WEBP / WAV): append even-aligned JUNK chunk & update RIFF size
+    if (buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.length > 16) {
+      const junkPayload = Buffer.from(`dsp-${nonce}`, 'ascii'); // 28 bytes (even)
+      const chunkHead = Buffer.alloc(8);
+      chunkHead.write('JUNK', 0, 'ascii');
+      chunkHead.writeUInt32LE(junkPayload.length, 4);
+      const out = Buffer.concat([buffer, chunkHead, junkPayload]);
+      out.writeUInt32LE(out.length - 8, 4);
+      return out;
+    }
+
+    // 5) OGG/Opus ('OggS'): mutate vendor string ASCII bytes inside page 1 (OpusTags) & recompute exact Ogg Page CRC32
+    if (buffer.subarray(0, 4).toString('ascii') === 'OggS') {
+      // Locate second 'OggS' page (OpusTags header page)
+      const secondPageIdx = buffer.indexOf(Buffer.from('OggS', 'ascii'), 28);
+      if (secondPageIdx > 0 && secondPageIdx + 28 < buffer.length) {
+        const segCount = buffer[secondPageIdx + 26];
+        const headerEnd = secondPageIdx + 27 + segCount;
+        let bodyLen = 0;
+        for (let s = 0; s < segCount && secondPageIdx + 27 + s < buffer.length; s++) {
+          bodyLen += buffer[secondPageIdx + 27 + s];
+        }
+        const pageEnd = headerEnd + bodyLen;
+        if (pageEnd <= buffer.length && buffer.subarray(headerEnd, headerEnd + 8).toString('ascii') === 'OpusTags') {
+          const vendorLen = buffer.readUInt32LE(headerEnd + 8);
+          const vendorStart = headerEnd + 12;
+          if (vendorLen >= 4 && vendorStart + vendorLen <= pageEnd) {
+            const out = Buffer.from(buffer);
+            // Replace vendor bytes in-place with same-length ASCII tag so segment table stays 100% untouched
+            const replacement = `D${crypto.randomBytes(Math.max(4, vendorLen)).toString('hex')}`.slice(0, vendorLen);
+            out.write(replacement, vendorStart, vendorLen, 'ascii');
+            // Zero checksum field at offset +22..+25, recompute Ogg CRC32 over exact page slice
+            out.writeUInt32LE(0, secondPageIdx + 22);
+            const pageCrc = computeOggCrc32(out.subarray(secondPageIdx, pageEnd));
+            out.writeUInt32LE(pageCrc, secondPageIdx + 22);
+            return out;
+          }
+        }
+      }
+    }
+
+    // 6) MP3 ('ID3' or MPEG audio frame sync 0xFF 0xE0): append/update valid 128-byte ID3v1 TAG block
+    if (
+      buffer.subarray(0, 3).toString('ascii') === 'ID3' ||
+      (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0) ||
+      String(mimetype).includes('mpeg')
+    ) {
+      const hasId3v1 = buffer.length > 128 && buffer.subarray(buffer.length - 128, buffer.length - 125).toString('ascii') === 'TAG';
+      const baseSlice = hasId3v1 ? buffer.subarray(0, buffer.length - 128) : buffer;
+      const tag = Buffer.alloc(128, 0);
+      tag.write('TAG', 0, 'ascii');
+      tag.write(`dsp-${nonce}`, 97, 'ascii'); // ID3v1 comment field (offset 97..126)
+      tag[127] = 255; // Genre: unknown
+      return Buffer.concat([baseSlice, tag]);
+    }
+
+    // 7) PDF (%PDF-): append harmless PDF comment line after EOF
+    if (buffer.subarray(0, 5).toString('ascii') === '%PDF-' || String(mimetype).includes('pdf') || kind === 'document') {
+      if (buffer.subarray(0, 5).toString('ascii') === '%PDF-') {
+        return Buffer.concat([buffer, Buffer.from(`\n% dsp-${nonce}\n`, 'ascii')]);
+      }
+    }
+  } catch {}
+
+  return buffer;
+}
+

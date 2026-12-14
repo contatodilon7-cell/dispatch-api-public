@@ -1468,19 +1468,34 @@
     setStatus(statusEl, '', '');
   });
 
-  // ===== Media & Live Voice PTT Recorder (Disparo + Fila + Biblioteca) =====
+  // ===== Media, Visual Attachments (Image / Video MP4 / PDF), Combo Funnel & Smart Live Voice Recorder (v4.1.0) =====
+  function mediaIconForKind(kind) {
+    if (kind === 'audio') return '🎤';
+    if (kind === 'image') return '🖼';
+    if (kind === 'video') return '🎬';
+    return '📄';
+  }
+
+  function mediaLabelForKind(kind) {
+    if (kind === 'audio') return '🎤 Áudio PTT Blindado';
+    if (kind === 'image') return '🖼 Imagem';
+    if (kind === 'video') return '🎬 Vídeo MP4';
+    return '📄 Documento PDF';
+  }
+
   function populateAllMediaSelects() {
-    const opts = '<option value="">Usar mídia salva...</option>' + mediaLibrary.map((m) => {
-      const ico = m.kind === 'audio' ? '🎤' : m.kind === 'image' ? '🖼' : '📄';
+    const opts = '<option value="">Cofre de mídias salvas...</option>' + mediaLibrary.map((m) => {
+      const ico = mediaIconForKind(m.kind);
       const kb = Math.max(1, Math.round((m.sizeBytes || 0) / 1024));
-      return `<option value="${escapeHtml(m.id)}">${ico} ${escapeHtml(m.filename)} (${kb} KB)</option>`;
+      const secTxt = m.seconds ? ` · ${m.seconds}s` : '';
+      return `<option value="${escapeHtml(m.id)}">${ico} ${escapeHtml(m.filename)} (${kb} KB${secTxt})</option>`;
     }).join('');
     ['directMediaLibSelect', 'campMediaLibSelect'].forEach((id) => {
       const sel = $(id);
       if (sel) sel.innerHTML = opts;
     });
     const cadOpts = '<option value="">Sem mídia</option>' + mediaLibrary.map((m) => {
-      const ico = m.kind === 'audio' ? '🎤' : m.kind === 'image' ? '🖼' : '📄';
+      const ico = mediaIconForKind(m.kind);
       return `<option value="${escapeHtml(m.id)}">${ico} ${escapeHtml(m.filename)}</option>`;
     }).join('');
     ['cadMedia0', 'cadMedia1', 'cadMedia2'].forEach((id) => {
@@ -1506,10 +1521,33 @@
     } catch {}
   }
 
+  function updateComboFunnelBanner(target) {
+    const isDirect = target === 'direct';
+    const banner = $(isDirect ? 'directComboBanner' : 'campComboBanner');
+    if (!banner) return;
+    const mediaId = isDirect ? directMediaId : campMediaId;
+    const voiceOn = Boolean($(isDirect ? 'directVoiceToggle' : 'campVoiceToggle')?.checked);
+    const asset = mediaId ? mediaLibrary.find((m) => m.id === mediaId) : null;
+    if (asset && asset.kind !== 'audio' && voiceOn) {
+      const visualName = asset.kind === 'video' ? 'o Vídeo MP4' : asset.kind === 'image' ? 'a Imagem' : 'o PDF';
+      const vName = window.DispatchVoice?.getSelectedVoiceLabel?.(target) || 'Voz Gerada';
+      banner.style.display = '';
+      banner.innerHTML = `🔥 <strong>Combo Funil Ativo:</strong> envia ${visualName} primeiro (c/ anti-hash) e logo em seguida entra <strong>"gravando áudio..."</strong> com o PTT na voz <strong>${escapeHtml(vName)}</strong>.`;
+    } else {
+      banner.style.display = 'none';
+      banner.innerHTML = '';
+    }
+  }
+
   function renderMediaAttachmentUI(target) {
     const isDirect = target === 'direct';
     const mediaId = isDirect ? directMediaId : campMediaId;
     const chip = $(isDirect ? 'directMediaChip' : 'campMediaChip');
+    updateComboFunnelBanner(target);
+    if (!isDirect) {
+      updateQualityRadar?.();
+      if ($('focusEditorModal')?.classList.contains('open')) updateFocusLivePreview?.();
+    }
     if (!chip) return;
     if (!mediaId) {
       chip.style.display = 'none';
@@ -1517,16 +1555,36 @@
       return;
     }
     const asset = mediaLibrary.find((m) => m.id === mediaId);
-    const ico = asset?.kind === 'audio' ? '🎤 Áudio PTT' : asset?.kind === 'image' ? '🖼 Imagem' : '📄 Arquivo';
+    const kind = asset?.kind || 'document';
+    const fileUrl = `/v1/media/${encodeURIComponent(mediaId)}/file`;
     const kb = asset ? Math.max(1, Math.round((asset.sizeBytes || 0) / 1024)) + ' KB' : '';
-    const audioPrev = asset?.kind === 'audio'
-      ? `<audio controls preload="none" src="/v1/media/${encodeURIComponent(mediaId)}/file"></audio>`
-      : '';
+    const secBadge = asset?.seconds ? `<span class="mini-tag">${asset.seconds}s</span>` : '';
+    const voiceBadge = asset?.voiceLabel ? `<span class="mini-tag ok">${escapeHtml(asset.voiceLabel)}</span>` : '';
+
+    let visualPrev = '';
+    if (kind === 'image') {
+      visualPrev = `<img class="media-thumb-preview" src="${fileUrl}" alt="Prévia da imagem" />`;
+    } else if (kind === 'video') {
+      visualPrev = `<video class="media-video-preview" src="${fileUrl}" muted playsinline controls preload="metadata"></video>`;
+    } else if (kind === 'audio') {
+      visualPrev = `<audio controls preload="none" src="${fileUrl}" style="height:30px;max-width:220px"></audio>`;
+    }
+
     chip.style.display = 'flex';
     chip.innerHTML = `
-      <span>${ico}: <strong>${escapeHtml(asset?.filename || mediaId)}</strong> ${kb ? `(${kb})` : ''}</span>
-      ${audioPrev}
-      <button class="link-btn is-danger" type="button" data-clear-media="${target}">Remover</button>
+      <div class="media-attached-card">
+        ${visualPrev}
+        <div class="media-attached-info">
+          <div><span>${mediaLabelForKind(kind)}:</span> <strong>${escapeHtml(asset?.filename || mediaId)}</strong> ${kb ? `<span class="mono" style="font-size:0.7rem;color:var(--ink-3)">(${kb})</span>` : ''}</div>
+          <div class="media-attached-badges">
+            <span class="mini-tag ok">🔒 Cofre AES-256</span>
+            <span class="mini-tag ok">Anti-Hash Único</span>
+            ${secBadge}
+            ${voiceBadge}
+          </div>
+        </div>
+        <button class="link-btn is-danger" type="button" data-clear-media="${target}">Remover</button>
+      </div>
     `;
     chip.querySelector('[data-clear-media]')?.addEventListener('click', () => {
       if (isDirect) directMediaId = '';
@@ -1535,37 +1593,73 @@
     });
   }
 
-  async function uploadMediaBase64(target, { kind, filename, mimetype, dataBase64, ptt = true }) {
+  async function uploadMediaBase64(target, { kind, filename, mimetype, dataBase64, ptt = true, voiceLabel = '' }) {
     const stEl = $(target === 'direct' ? 'directMediaStatus' : 'campMediaStatus');
-    setStatus(stEl, 'Enviando mídia para VPS...', 'warn');
+    setStatus(stEl, 'Criptografando (AES-256) e preparando mídia na VPS...', 'warn');
     try {
       const r = await fetch('/v1/media/upload', {
         method: 'POST',
         headers: tokenHeaders(),
         credentials: 'same-origin',
-        body: JSON.stringify({ kind, filename, mimetype, dataBase64, ptt }),
+        body: JSON.stringify({ kind, filename, mimetype, dataBase64, ptt, voiceLabel }),
       });
       const data = await r.json();
       if (!r.ok || !data.ok || !data.media) {
         setStatus(stEl, data.error || 'Falha ao subir arquivo.', 'err');
-        return;
+        return null;
       }
       mediaLibrary = [data.media, ...mediaLibrary.filter((m) => m.id !== data.media.id)];
       populateAllMediaSelects();
       if (target === 'direct') directMediaId = data.media.id;
       else campMediaId = data.media.id;
       renderMediaAttachmentUI(target);
-      setStatus(stEl, `Anexado: ${data.media.filename}`, 'ok');
-      showToast(`Mídia anexada (${data.media.kind}).`, 'ok');
+      setStatus(stEl, `✓ Blindado em AES-256: ${data.media.filename}`, 'ok');
+      showToast(`Mídia anexada e criptografada (${data.media.kind}).`, 'ok');
+      return data.media;
     } catch {
       setStatus(stEl, 'Erro de rede ao subir mídia.', 'err');
+      return null;
     }
+  }
+
+  function handleMediaFileSelection(target, file) {
+    const stEl = $(target === 'direct' ? 'directMediaStatus' : 'campMediaStatus');
+    if (!file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      setStatus(stEl, 'Arquivo acima do limite de 20 MB.', 'err');
+      showToast('Arquivo acima de 20 MB.', 'err');
+      return;
+    }
+    const dock = $(target === 'direct' ? 'directMediaDock' : 'campMediaDock');
+    if (dock && dock.style.display === 'none') dock.style.display = '';
+    const reader = new FileReader();
+    reader.onload = () => {
+      const mime = file.type || 'application/octet-stream';
+      const extLow = String(file.name || '').toLowerCase();
+      const kind = mime.startsWith('image/')
+        ? 'image'
+        : (mime.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(extLow) && !mime.startsWith('audio/'))
+          ? 'video'
+          : mime.startsWith('audio/')
+            ? 'audio'
+            : 'document';
+      uploadMediaBase64(target, {
+        kind,
+        filename: file.name,
+        mimetype: mime,
+        dataBase64: String(reader.result || ''),
+        ptt: kind === 'audio',
+      });
+    };
+    reader.readAsDataURL(file);
   }
 
   function wireMediaDock(target) {
     const isDirect = target === 'direct';
     const toggleBtn = $(isDirect ? 'btnDirectMediaToggle' : 'btnCampMediaToggle');
     const dock = $(isDirect ? 'directMediaDock' : 'campMediaDock');
+    const dropzone = $(isDirect ? 'directMediaDropzone' : 'campMediaDropzone');
+    const mainTa = $(isDirect ? 'message' : 'campMessage');
     const fileInp = $(isDirect ? 'directMediaFile' : 'campMediaFile');
     const libSel = $(isDirect ? 'directMediaLibSelect' : 'campMediaLibSelect');
     const recBtn = $(isDirect ? 'btnDirectRecPtt' : 'btnCampRecPtt');
@@ -1590,20 +1684,30 @@
 
     fileInp?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
-      if (!file) return;
-      if (file.size > 12 * 1024 * 1024) {
-        setStatus(stEl, 'Arquivo acima de 12 MB.', 'err');
-        e.target.value = '';
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const mime = file.type || 'application/octet-stream';
-        const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('audio/') ? 'audio' : 'document';
-        uploadMediaBase64(target, { kind, filename: file.name, mimetype: mime, dataBase64: String(reader.result || ''), ptt: kind === 'audio' });
-      };
-      reader.readAsDataURL(file);
+      if (file) handleMediaFileSelection(target, file);
       e.target.value = '';
+    });
+
+    // Drag & Drop support on media dropzone and textarea
+    [dropzone, mainTa].filter(Boolean).forEach((zone) => {
+      zone.addEventListener('dragover', (e) => {
+        if (e.dataTransfer?.types && [...e.dataTransfer.types].includes('Files')) {
+          e.preventDefault();
+          dropzone?.classList.add('is-dragover');
+        }
+      });
+      zone.addEventListener('dragleave', () => dropzone?.classList.remove('is-dragover'));
+      zone.addEventListener('drop', (e) => {
+        dropzone?.classList.remove('is-dragover');
+        const file = e.dataTransfer?.files?.[0];
+        if (!file) return;
+        // Let CSV/TXT files dropped onto phones list go to contacts, but media files go to media uploader
+        if (/\.(csv|txt)$/i.test(file.name || '') && !file.type.startsWith('image/') && !file.type.startsWith('video/') && !file.type.startsWith('audio/')) {
+          return;
+        }
+        e.preventDefault();
+        handleMediaFileSelection(target, file);
+      });
     });
 
     let recorder = null;
@@ -1637,7 +1741,7 @@
           recMonitor = null;
           if (recTimer) recTimer.style.display = 'none';
           recBtn.classList.remove('is-recording');
-          recBtn.textContent = '● Gravar áudio PTT';
+          recBtn.textContent = '● Gravar PTT direto';
           recStream?.getTracks().forEach((t) => t.stop());
           const finalMime = chosenMime || recorder.mimeType || 'audio/ogg; codecs=opus';
           const ext = finalMime.includes('ogg') ? '.ogg' : '.webm';
@@ -1653,10 +1757,11 @@
           rd.onload = () => {
             uploadMediaBase64(target, {
               kind: 'audio',
-              filename: `audio-ptt-${Date.now().toString().slice(-5)}${ext}`,
+              filename: `voz-direta-${Date.now().toString().slice(-5)}${ext}`,
               mimetype: finalMime.split(';')[0].trim(),
               dataBase64: String(rd.result || ''),
               ptt: true,
+              voiceLabel: 'Minha Voz Direta (OGG AES-256)',
             });
           };
           rd.readAsDataURL(blob);
@@ -1666,7 +1771,7 @@
         recBtn.textContent = '■ Parar gravação';
         if (recTimer) { recTimer.style.display = ''; recTimer.textContent = '00:00'; }
         recMonitor = createMicMonitor(recMonitorEl, recStream);
-        setStatus(stEl, 'Gravando áudio PTT ao vivo...', 'warn');
+        setStatus(stEl, 'Gravando sua voz direta (será convertida p/ OGG nativo + criptografada em AES-256)...', 'warn');
         recInterval = setInterval(() => {
           recSec++;
           const mm = String(Math.floor(recSec / 60)).padStart(2, '0');
@@ -1680,6 +1785,438 @@
   }
   wireMediaDock('direct');
   wireMediaDock('camp');
+
+  // ===== Smart Live Voice Recorder: Speak Once -> Choose Output in Generated Encrypted Voice, Text X1, Audio+Text, or Blindada Direct Voice =====
+  function setCampaignCopyText(newText) {
+    const clean = String(newText ?? '');
+    if ($('campMessage')) $('campMessage').value = clean;
+    if ($('focusEditorTa') && $('focusEditorModal')?.classList.contains('open')) {
+      $('focusEditorTa').value = clean;
+    }
+    syncActiveOccasionText?.();
+    if ($('flowStepCopy')) $('flowStepCopy').classList.toggle('is-done', Boolean(clean.trim()));
+    renderOccasionBar?.();
+    markPreviewStaleIfNeeded?.();
+    updateCampMsgMeter?.();
+    updateQualityRadar?.();
+    if ($('focusEditorModal')?.classList.contains('open')) updateFocusLivePreview?.();
+  }
+
+  function setTargetCopyText(target, newText) {
+    if (target === 'direct') {
+      if ($('message')) {
+        $('message').value = String(newText ?? '');
+        $('message').dispatchEvent(new Event('input'));
+      }
+    } else {
+      setCampaignCopyText(newText);
+    }
+  }
+
+  function wireLiveVoiceStudio(target) {
+    const isDirect = target === 'direct';
+    const prefix = isDirect ? 'directLive' : 'campLive';
+    const toggleBtn = $(isDirect ? 'btnDirectLiveVoiceToggle' : 'btnCampLiveVoiceToggle');
+    const closeBtn = $(isDirect ? 'btnDirectLiveVoiceClose' : 'btnCampLiveVoiceClose');
+    const dock = $(`${prefix}VoiceDock`);
+    const recBtn = $(`btn${isDirect ? 'Direct' : 'Camp'}LiveRec`);
+    const timerEl = $(`${prefix}RecTimer`);
+    const audioFileInp = $(`${prefix}AudioFile`);
+    const voiceSel = $(`${prefix}VoiceId`);
+    const addNameChk = $('campLiveAddName');
+    const micMonitorEl = $(`${prefix}MicMonitor`);
+    const stEl = $(`${prefix}Status`);
+    const resBox = $(`${prefix}ResultBox`);
+    const transcriptTa = $(`${prefix}TranscriptTa`);
+    const audioWrap = $(`${prefix}AudioWrap`);
+    const audioMeta = $(`${prefix}AudioMeta`);
+    const audioPlayer = $(`${prefix}AudioPlayer`);
+
+    const state = {
+      rawTranscript: '',
+      spokenTemplate: '',
+      textTemplate: '',
+      directBlindadaMedia: null,
+      generatedVoice: null,
+      activeMode: 'voice_generated',
+      lastSynthesizedKey: '',
+    };
+
+    function highlightModeCards(mode) {
+      state.activeMode = mode;
+      dock?.querySelectorAll('[data-live-mode]').forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.liveMode === mode);
+      });
+    }
+
+    function activeDestUrl() {
+      if (isDirect) return '';
+      return normalizeClientUrl($('quickLinkInput')?.value || $('copyGenDestUrl')?.value || $('copyGenUrl')?.value || '');
+    }
+
+    function clearRawAudioMediaIfAttached() {
+      const curId = isDirect ? directMediaId : campMediaId;
+      if (!curId) return;
+      const asset = mediaLibrary.find((m) => m.id === curId);
+      if (!asset || asset.kind === 'audio') {
+        if (isDirect) directMediaId = '';
+        else campMediaId = '';
+        renderMediaAttachmentUI(target);
+      }
+    }
+
+    function toggleTargetGeneratedVoice(on, deliveryMode = 'audio_plus_links') {
+      const mainToggle = $(isDirect ? 'directVoiceToggle' : 'campVoiceToggle');
+      const mainBox = $(isDirect ? 'directVoiceOptionsBox' : 'campVoiceOptionsBox');
+      const mainVoiceSel = $(isDirect ? 'directVoiceId' : 'campVoiceId');
+      const mainDelivery = $(isDirect ? 'directVoiceDelivery' : 'campVoiceDelivery');
+      if (voiceSel?.value && mainVoiceSel) mainVoiceSel.value = voiceSel.value;
+      if (mainDelivery && deliveryMode) mainDelivery.value = deliveryMode;
+      if (mainToggle) {
+        mainToggle.checked = Boolean(on);
+        if (mainBox) mainBox.style.display = on ? '' : 'none';
+      }
+      window.DispatchVoice?.updateVoiceSummaryBadges?.();
+      updateComboFunnelBanner(target);
+      if (!isDirect) {
+        updateQualityRadar?.();
+        if ($('focusEditorModal')?.classList.contains('open')) updateFocusLivePreview?.();
+      }
+    }
+
+    async function ensureGeneratedPreviewForCurrentScript() {
+      const curScript = String(transcriptTa?.value || state.spokenTemplate || state.rawTranscript || '').trim();
+      if (!curScript) return null;
+      const vid = voiceSel?.value || $(isDirect ? 'directVoiceId' : 'campVoiceId')?.value || 'edge:pt-BR-AntonioNeural';
+      const cacheKey = `${vid}::${curScript}`;
+      if (state.generatedVoice && state.lastSynthesizedKey === cacheKey) {
+        return state.generatedVoice;
+      }
+      setStatus(stEl, 'Gerando áudio na Voz Criptografada selecionada...', 'warn');
+      try {
+        const r = await fetch('/v1/voices/live-record', {
+          method: 'POST',
+          headers: tokenHeaders(),
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            overrideTranscript: curScript,
+            addFirstName: false,
+            isCampaign: !isDirect,
+            synthesizePreview: true,
+            voiceId: vid,
+          }),
+        });
+        const data = await r.json();
+        if (r.ok && data.ok && data.generatedVoice) {
+          state.generatedVoice = data.generatedVoice;
+          state.lastSynthesizedKey = cacheKey;
+          setStatus(stEl, `✓ Pronto na voz "${data.generatedVoice.voiceName}" (${data.generatedVoice.seconds}s · Cofre AES-256)`, 'ok');
+          return data.generatedVoice;
+        }
+        setStatus(stEl, data.error || 'Falha ao gerar prévia na voz selecionada.', 'err');
+      } catch {
+        setStatus(stEl, 'Erro de conexão ao gerar voz.', 'err');
+      }
+      return null;
+    }
+
+    async function applyLiveOutputMode(mode, { autoPlay = true } = {}) {
+      const editedText = String(transcriptTa?.value || '').trim();
+      if (!editedText && mode !== 'voice_direct') {
+        setStatus(stEl, 'Grave sua fala ou digite o roteiro acima primeiro.', 'warn');
+        return;
+      }
+      highlightModeCards(mode);
+
+      if (mode === 'text_only') {
+        // Pure written WhatsApp X1 message (digitando...)
+        const writtenCopy = (editedText === state.spokenTemplate && state.textTemplate)
+          ? state.textTemplate
+          : editedText;
+        clearRawAudioMediaIfAttached();
+        toggleTargetGeneratedVoice(false);
+        setTargetCopyText(target, writtenCopy);
+        if (audioWrap) audioWrap.style.display = 'none';
+        setStatus(stEl, '✓ Modo TEXTO ativado: sua fala vai sair escrita como conversa X1 (com "digitando...").', 'ok');
+        showToast('Saída definida para Texto Escrito X1!', 'ok');
+        return;
+      }
+
+      if (mode === 'voice_direct') {
+        // User's own recorded timbre converted to native OGG/Opus + encrypted AES-256 + Anti-Hash
+        if (!state.directBlindadaMedia?.id) {
+          setStatus(stEl, 'Grave pelo microfone ou suba um áudio para usar sua Voz Direta Blindada.', 'warn');
+          return;
+        }
+        toggleTargetGeneratedVoice(false);
+        mediaLibrary = [state.directBlindadaMedia, ...mediaLibrary.filter((m) => m.id !== state.directBlindadaMedia.id)];
+        populateAllMediaSelects();
+        if (isDirect) directMediaId = state.directBlindadaMedia.id;
+        else campMediaId = state.directBlindadaMedia.id;
+        renderMediaAttachmentUI(target);
+        // Keep only destination URL in companion text if present so PTT doesn't duplicate full spoken text
+        const dUrl = activeDestUrl();
+        if (dUrl) setTargetCopyText(target, dUrl);
+        if (audioWrap && audioPlayer) {
+          audioWrap.style.display = 'flex';
+          if (audioMeta) audioMeta.textContent = `🔒 Minha Voz Direta (${state.directBlindadaMedia.seconds || 0}s · OGG AES-256)`;
+          audioPlayer.src = `/v1/media/${encodeURIComponent(state.directBlindadaMedia.id)}/file`;
+          if (autoPlay) audioPlayer.play().catch(() => {});
+        }
+        setStatus(stEl, '✓ Minha Voz Direta Blindada (OGG/Opus AES-256 + Anti-Hash) anexada e pronta!', 'ok');
+        showToast('Saída definida: Minha Voz Direta Blindada (AES-256)!', 'ok');
+        return;
+      }
+
+      // voice_generated OR voice_and_text
+      const delivery = mode === 'voice_and_text' ? 'audio_plus_text' : 'audio_plus_links';
+      clearRawAudioMediaIfAttached();
+      setTargetCopyText(target, editedText);
+      toggleTargetGeneratedVoice(true, delivery);
+
+      const gen = await ensureGeneratedPreviewForCurrentScript();
+      if (gen && audioWrap && audioPlayer) {
+        audioWrap.style.display = 'flex';
+        if (audioMeta) {
+          audioMeta.textContent = `🔒 ${gen.cloned ? 'Minha Voz Clonada' : 'Voz Gerada'}: ${gen.voiceName} (${gen.seconds}s · AES-256)`;
+        }
+        audioPlayer.src = `data:${gen.mimetype || 'audio/ogg'};base64,${gen.audioBase64}`;
+        if (autoPlay) audioPlayer.play().catch(() => {});
+      }
+      const modeDesc = mode === 'voice_and_text'
+        ? '✓ Modo ÁUDIO + TEXTO ativado: envia PTT na Voz Gerada Criptografada + mensagem escrita abaixo!'
+        : '✓ Modo ÁUDIO (Voz Gerada Criptografada) ativado: envia PTT c/ "gravando áudio..."!';
+      setStatus(stEl, modeDesc, 'ok');
+      showToast(mode === 'voice_and_text' ? 'Saída definida: Voz Gerada + Texto!' : 'Saída definida: Áudio na Voz Gerada Criptografada!', 'ok');
+    }
+
+    async function processRecordedAudioPayload({ dataBase64, mimetype, filename, browserHint = '' }) {
+      setStatus(stEl, 'Transcrevendo sua fala e gerando na Voz Criptografada...', 'warn');
+      if (resBox) resBox.style.display = '';
+      try {
+        const vid = voiceSel?.value || $(isDirect ? 'directVoiceId' : 'campVoiceId')?.value || 'edge:pt-BR-AntonioNeural';
+        const r = await fetch('/v1/voices/live-record', {
+          method: 'POST',
+          headers: tokenHeaders(),
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            dataBase64,
+            mimetype,
+            filename,
+            browserTranscriptHint: browserHint,
+            addFirstName: !isDirect && Boolean(addNameChk?.checked),
+            destUrl: activeDestUrl(),
+            isCampaign: !isDirect,
+            saveDirectBlindada: true,
+            synthesizePreview: true,
+            voiceId: vid,
+          }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) {
+          setStatus(stEl, data.error || 'Não foi possível capturar a fala.', 'err');
+          return;
+        }
+        state.rawTranscript = data.transcript || '';
+        state.spokenTemplate = data.spokenTemplate || data.transcript || '';
+        state.textTemplate = data.textTemplate || data.transcript || '';
+        state.directBlindadaMedia = data.directBlindadaMedia || null;
+        state.generatedVoice = data.generatedVoice || null;
+        state.lastSynthesizedKey = data.generatedVoice
+          ? `${vid}::${state.spokenTemplate}`
+          : '';
+
+        if (state.directBlindadaMedia) {
+          mediaLibrary = [state.directBlindadaMedia, ...mediaLibrary.filter((m) => m.id !== state.directBlindadaMedia.id)];
+          populateAllMediaSelects();
+        }
+        if (transcriptTa) {
+          transcriptTa.value = state.activeMode === 'text_only' ? state.textTemplate : state.spokenTemplate;
+        }
+        await applyLiveOutputMode(state.activeMode || 'voice_generated', { autoPlay: true });
+      } catch {
+        setStatus(stEl, 'Erro de rede ao processar gravação.', 'err');
+      }
+    }
+
+    toggleBtn?.addEventListener('click', () => {
+      if (!dock) return;
+      const open = dock.style.display === 'none';
+      dock.style.display = open ? '' : 'none';
+      toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        window.DispatchVoice?.loadAll?.();
+      }
+    });
+    closeBtn?.addEventListener('click', () => {
+      if (dock) dock.style.display = 'none';
+      toggleBtn?.setAttribute('aria-expanded', 'false');
+    });
+
+    dock?.querySelectorAll('[data-live-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyLiveOutputMode(btn.dataset.liveMode, { autoPlay: true });
+      });
+    });
+
+    voiceSel?.addEventListener('change', () => {
+      if (state.activeMode === 'voice_generated' || state.activeMode === 'voice_and_text') {
+        if (String(transcriptTa?.value || '').trim()) {
+          applyLiveOutputMode(state.activeMode, { autoPlay: true });
+        }
+      }
+    });
+
+    addNameChk?.addEventListener('change', async () => {
+      if (!state.rawTranscript) return;
+      const r = await fetch('/v1/voices/live-record', {
+        method: 'POST',
+        headers: tokenHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          overrideTranscript: state.rawTranscript,
+          addFirstName: Boolean(addNameChk.checked),
+          destUrl: activeDestUrl(),
+          isCampaign: !isDirect,
+          synthesizePreview: false,
+        }),
+      }).catch(() => null);
+      const data = r ? await r.json().catch(() => ({})) : {};
+      if (data?.ok) {
+        state.spokenTemplate = data.spokenTemplate;
+        state.textTemplate = data.textTemplate;
+        if (transcriptTa) {
+          transcriptTa.value = state.activeMode === 'text_only' ? state.textTemplate : state.spokenTemplate;
+        }
+        applyLiveOutputMode(state.activeMode, { autoPlay: false });
+      }
+    });
+
+    transcriptTa?.addEventListener('input', () => {
+      const val = transcriptTa.value;
+      if (state.activeMode !== 'voice_direct') {
+        setTargetCopyText(target, val);
+      }
+    });
+
+    audioFileInp?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 18 * 1024 * 1024) {
+        setStatus(stEl, 'Áudio acima de 18 MB.', 'err');
+        e.target.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        processRecordedAudioPayload({
+          dataBase64: String(reader.result || ''),
+          mimetype: file.type || 'audio/ogg',
+          filename: file.name || 'speech.ogg',
+          browserHint: '',
+        });
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    });
+
+    let liveRec = null;
+    let liveStream = null;
+    let liveChunks = [];
+    let liveTimerInt = null;
+    let liveMonitor = null;
+    let liveSpeechRec = null;
+    let liveSpeechHint = '';
+
+    recBtn?.addEventListener('click', async () => {
+      if (liveRec && liveRec.state === 'recording') {
+        liveRec.stop();
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        setStatus(stEl, 'Microfone indisponível neste navegador — use o botão "📁 Subir fala" ao lado.', 'err');
+        return;
+      }
+      try {
+        liveStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mimes = ['audio/webm; codecs=opus', 'audio/ogg; codecs=opus', 'audio/webm'];
+        const chosen = mimes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        liveRec = chosen ? new MediaRecorder(liveStream, { mimeType: chosen }) : new MediaRecorder(liveStream);
+        liveChunks = [];
+        liveSpeechHint = '';
+
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SpeechRec) {
+          try {
+            liveSpeechRec = new SpeechRec();
+            liveSpeechRec.lang = 'pt-BR';
+            liveSpeechRec.continuous = true;
+            liveSpeechRec.interimResults = true;
+            liveSpeechRec.onresult = (ev) => {
+              let full = '';
+              for (let i = 0; i < ev.results.length; i++) {
+                full += ev.results[i][0].transcript + ' ';
+              }
+              liveSpeechHint = full.trim();
+              if (liveSpeechHint) {
+                if (resBox) resBox.style.display = '';
+                if (transcriptTa) transcriptTa.value = liveSpeechHint;
+              }
+            };
+            liveSpeechRec.start();
+          } catch {}
+        }
+
+        let sec = 0;
+        liveRec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) liveChunks.push(ev.data); };
+        liveRec.onstop = () => {
+          clearInterval(liveTimerInt);
+          try { liveSpeechRec?.stop(); } catch {}
+          liveSpeechRec = null;
+          if (liveMonitor) { liveMonitor.stop(); liveMonitor = null; }
+          if (timerEl) timerEl.style.display = 'none';
+          recBtn.classList.remove('is-recording');
+          recBtn.textContent = isDirect ? '● Gravar minha fala' : '● Gravar minha fala agora';
+          liveStream?.getTracks().forEach((t) => t.stop());
+
+          const finalMime = chosen || liveRec.mimeType || 'audio/webm';
+          const ext = finalMime.includes('ogg') ? '.ogg' : '.webm';
+          const blob = new Blob(liveChunks, { type: finalMime });
+          if (blob.size < 250 && !liveSpeechHint) {
+            setStatus(stEl, 'Gravação muito curta. Fale por pelo menos 2 segundos.', 'warn');
+            return;
+          }
+          const rd = new FileReader();
+          rd.onload = () => {
+            processRecordedAudioPayload({
+              dataBase64: String(rd.result || ''),
+              mimetype: finalMime.split(';')[0].trim(),
+              filename: `live-speech-${Date.now().toString().slice(-5)}${ext}`,
+              browserHint: liveSpeechHint,
+            });
+          };
+          rd.readAsDataURL(blob);
+        };
+
+        liveRec.start(250);
+        recBtn.classList.add('is-recording');
+        recBtn.textContent = '■ Parar e escolher saída';
+        if (timerEl) { timerEl.style.display = ''; timerEl.textContent = '00:00'; }
+        liveMonitor = createMicMonitor(micMonitorEl, liveStream);
+        setStatus(stEl, '🎙 Ouvindo sua fala... fale normalmente e clique em "■ Parar" para escolher se sai em Áudio ou Texto.', 'warn');
+        liveTimerInt = setInterval(() => {
+          sec++;
+          if (timerEl) timerEl.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+        }, 1000);
+      } catch {
+        setStatus(stEl, 'Permissão de microfone negada. Use HTTPS ou clique em "📁 Subir fala".', 'err');
+      }
+    });
+  }
+  wireLiveVoiceStudio('direct');
+  wireLiveVoiceStudio('camp');
+  $('directVoiceToggle')?.addEventListener('change', () => setTimeout(() => updateComboFunnelBanner('direct'), 15));
+  $('campVoiceToggle')?.addEventListener('change', () => setTimeout(() => updateComboFunnelBanner('camp'), 15));
 
   // ===== Schedule input helper =====
   $('campScheduleAt')?.addEventListener('change', () => {
@@ -4917,23 +5454,124 @@
 
     const prev = renderClientWhatsAppPreview(txt, activeLead);
     const chatBg = $('focusWaChatBg');
+    const attachedAsset = campMediaId ? mediaLibrary.find((m) => m.id === campMediaId) : null;
+    const attachedKind = attachedAsset?.kind || '';
+    const attachedUrl = campMediaId ? `/v1/media/${encodeURIComponent(campMediaId)}/file` : '';
+    const voiceDelivery = $('campVoiceDelivery')?.value || 'audio_plus_links';
+    const voiceLabel = window.DispatchVoice?.getSelectedVoiceLabel?.('camp') || 'Voz Gerada';
+    const urlMatches = prev.text.match(/https?:\/\/[^\s<>"')]+/gi) || [];
+    const spokenClean = prev.text.replace(/https?:\/\/[^\s<>"')]+/gi, '').trim();
+    const estVoiceSec = attachedKind === 'audio' && attachedAsset?.seconds
+      ? attachedAsset.seconds
+      : Math.max(4, Math.min(48, Math.round((spokenClean.length || 30) / 14)));
+
+    function buildPttBubbleHtml(labelTxt, secs) {
+      const bars = Array.from({ length: 32 }, (_, i) => {
+        const h = 24 + ((i * 29 + (spokenClean.length % 17)) % 72);
+        return `<i style="height:${h}%"></i>`;
+      }).join('');
+      return `
+        <div class="focus-wa-bubble">
+          <div class="focus-wa-ptt-row">
+            <span class="focus-wa-ptt-play">▶</span>
+            <div class="focus-wa-ptt-bars">${bars}</div>
+          </div>
+          <div class="focus-wa-ptt-sub">
+            <span>0:${String(secs).padStart(2, '0')} · 🔒 ${escapeHtml(labelTxt)}</span>
+            <span>${timeStr} <span class="focus-wa-checks">✓✓</span></span>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildVisualHeaderHtml() {
+      if (!attachedAsset || attachedKind === 'audio') return '';
+      if (attachedKind === 'image') {
+        return `<img class="focus-wa-media-img" src="${attachedUrl}" alt="${escapeHtml(attachedAsset.filename)}" />`;
+      }
+      if (attachedKind === 'video') {
+        return `<video class="focus-wa-media-video" src="${attachedUrl}" muted playsinline controls preload="metadata"></video>`;
+      }
+      return `<div class="focus-wa-media-doc">📄 <strong>${escapeHtml(attachedAsset.filename)}</strong></div>`;
+    }
+
     if (chatBg) {
-      const bubbles = splitBubblesClient(prev.text, isSplitOn);
-      if (bubbles.length > 1) {
-        chatBg.innerHTML = bubbles.map((bText) => `
+      const renderedBubblesHtml = [];
+      const visualHtml = buildVisualHeaderHtml();
+
+      if (attachedKind === 'audio') {
+        // Direct Blindada Audio PTT + optional text/link below
+        renderedBubblesHtml.push(buildPttBubbleHtml(attachedAsset?.voiceLabel || 'Minha Voz Blindada AES-256', estVoiceSec));
+        if (prev.text.trim()) {
+          renderedBubblesHtml.push(`
+            <div class="focus-wa-bubble">
+              <div class="focus-wa-bubble-text">${formatWhatsAppHtml(prev.text)}</div>
+              <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+            </div>
+          `);
+        }
+      } else if (visualHtml && isVoiceOn) {
+        // COMBO FUNNEL: Visual (with link/full caption) -> Voice Note PTT
+        const capTxt = voiceDelivery === 'audio_only'
+          ? ''
+          : voiceDelivery === 'audio_plus_text'
+            ? prev.text
+            : urlMatches.join('\n');
+        renderedBubblesHtml.push(`
           <div class="focus-wa-bubble">
-            <div class="focus-wa-bubble-text">${formatWhatsAppHtml(bText)}</div>
+            ${visualHtml}
+            ${capTxt ? `<div class="focus-wa-bubble-text">${formatWhatsAppHtml(capTxt)}</div>` : ''}
             <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
           </div>
-        `).join('');
-      } else {
-        chatBg.innerHTML = `
+        `);
+        renderedBubblesHtml.push(buildPttBubbleHtml(voiceLabel, estVoiceSec));
+      } else if (isVoiceOn) {
+        // Pure Generated Encrypted Voice Note PTT (+ optional link or full text bubble below)
+        renderedBubblesHtml.push(buildPttBubbleHtml(voiceLabel, estVoiceSec));
+        const afterTxt = voiceDelivery === 'audio_plus_text'
+          ? prev.text
+          : voiceDelivery === 'audio_plus_links'
+            ? urlMatches.join('\n')
+            : '';
+        if (afterTxt.trim()) {
+          renderedBubblesHtml.push(`
+            <div class="focus-wa-bubble">
+              <div class="focus-wa-bubble-text">${formatWhatsAppHtml(afterTxt)}</div>
+              <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+            </div>
+          `);
+        }
+      } else if (visualHtml) {
+        // Visual (Image / Video / PDF) + Caption
+        renderedBubblesHtml.push(`
           <div class="focus-wa-bubble">
-            <div id="focusWaBubbleText" class="focus-wa-bubble-text">${formatWhatsAppHtml(prev.text)}</div>
-            <div class="focus-wa-bubble-meta"><span id="focusWaTime">${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+            ${visualHtml}
+            ${prev.text.trim() ? `<div class="focus-wa-bubble-text">${formatWhatsAppHtml(prev.text)}</div>` : ''}
+            <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
           </div>
-        `;
+        `);
+      } else {
+        // Text / Multi-Bubble X1
+        const bubbles = splitBubblesClient(prev.text, isSplitOn);
+        if (bubbles.length > 1) {
+          bubbles.forEach((bText) => {
+            renderedBubblesHtml.push(`
+              <div class="focus-wa-bubble">
+                <div class="focus-wa-bubble-text">${formatWhatsAppHtml(bText)}</div>
+                <div class="focus-wa-bubble-meta"><span>${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+              </div>
+            `);
+          });
+        } else {
+          renderedBubblesHtml.push(`
+            <div class="focus-wa-bubble">
+              <div id="focusWaBubbleText" class="focus-wa-bubble-text">${formatWhatsAppHtml(prev.text)}</div>
+              <div class="focus-wa-bubble-meta"><span id="focusWaTime">${timeStr}</span> <span class="focus-wa-checks">✓✓</span></div>
+            </div>
+          `);
+        }
       }
+      chatBg.innerHTML = renderedBubblesHtml.join('');
     } else if ($('focusWaBubbleText')) {
       $('focusWaBubbleText').innerHTML = formatWhatsAppHtml(prev.text);
     }
@@ -5059,6 +5697,20 @@
     updateFocusLivePreview();
   });
   $('btnFocusSaveTpls')?.addEventListener('click', () => $('btnSaveTemplates')?.click());
+  $('btnFocusJumpLiveVoice')?.addEventListener('click', () => {
+    closeFocusEditorModal();
+    const dock = $('campLiveVoiceDock');
+    if (dock) dock.style.display = '';
+    window.DispatchVoice?.loadAll?.();
+    $('btnCampLiveRec')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+  $('btnFocusJumpMedia')?.addEventListener('click', () => {
+    closeFocusEditorModal();
+    const dock = $('campMediaDock');
+    if (dock) dock.style.display = '';
+    if (!mediaLibrary.length) loadMediaLibrary();
+    $('campMediaDropzone')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
   $('btnFocusPrevLead')?.addEventListener('click', () => {
     if (!focusLeadsCache.length) return;
     focusLeadIdx = (focusLeadIdx - 1 + focusLeadsCache.length) % focusLeadsCache.length;
@@ -5169,15 +5821,26 @@
 
     const checks = [];
     let score = 100;
+    const attachedAsset = campMediaId ? mediaLibrary.find((m) => m.id === campMediaId) : null;
+    const hasAudioAsset = attachedAsset?.kind === 'audio';
+    const hasVisualAsset = Boolean(attachedAsset && attachedAsset.kind !== 'audio');
 
     if (isPres) {
-      checks.push({ ok: true, text: isVoice ? '✓ Gravando áudio... ativo' : '✓ Digitando... ativo' });
+      checks.push({ ok: true, text: (isVoice || hasAudioAsset) ? '✓ Gravando áudio... ativo' : '✓ Digitando... ativo' });
     } else {
       score -= 20;
       checks.push({ ok: false, text: '⚠ Presença humana desligada' });
     }
 
-    if (isSplit && !isVoice) {
+    if (hasVisualAsset && isVoice) {
+      checks.push({ ok: true, text: `✓ Combo ${attachedAsset.kind === 'video' ? 'Vídeo' : 'Imagem'} + Voz PTT` });
+    } else if (hasVisualAsset) {
+      checks.push({ ok: true, text: `✓ ${attachedAsset.kind === 'video' ? 'Vídeo MP4' : 'Mídia'} + Anti-Hash` });
+    } else if (isVoice || hasAudioAsset) {
+      checks.push({ ok: true, text: '✓ Voz AES-256 + Anti-Hash' });
+    }
+
+    if (isSplit && !isVoice && !hasVisualAsset && !hasAudioAsset) {
       checks.push({ ok: true, text: '✓ Conversa X1 (multi-bolhas)' });
     }
 
@@ -5430,6 +6093,7 @@
     setStatus,
     tokenHeaders,
     createMicMonitor,
+    setCampaignCopyText,
     loadCsvIntoQueue(csvText, sourceLabel = 'Base') {
       if (!csvText) return;
       $('phones').value = csvText;
