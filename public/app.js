@@ -1521,17 +1521,17 @@
 
   // ===== Media, Visual Attachments (Image / Video MP4 / PDF), Combo Funnel & Smart Live Voice Recorder (v4.1.0) =====
   function mediaIconForKind(kind) {
-    if (kind === 'audio') return '🎤';
-    if (kind === 'image') return '🖼';
-    if (kind === 'video') return '🎬';
-    return '📄';
+    if (kind === 'audio') return '[ÁUDIO]';
+    if (kind === 'image') return '[IMG]';
+    if (kind === 'video') return '[MP4]';
+    return '[PDF]';
   }
 
   function mediaLabelForKind(kind) {
-    if (kind === 'audio') return '🎤 Áudio PTT Blindado';
-    if (kind === 'image') return '🖼 Imagem';
-    if (kind === 'video') return '🎬 Vídeo MP4';
-    return '📄 Documento PDF';
+    if (kind === 'audio') return 'Áudio PTT Blindado';
+    if (kind === 'image') return 'Imagem';
+    if (kind === 'video') return 'Vídeo MP4';
+    return 'Documento PDF';
   }
 
   function populateAllMediaSelects() {
@@ -1583,7 +1583,7 @@
       const visualName = asset.kind === 'video' ? 'o Vídeo MP4' : asset.kind === 'image' ? 'a Imagem' : 'o PDF';
       const vName = window.DispatchVoice?.getSelectedVoiceLabel?.(target) || 'Voz Gerada';
       banner.style.display = '';
-      banner.innerHTML = `🔥 <strong>Combo Funil Ativo:</strong> envia ${visualName} primeiro (c/ anti-hash) e logo em seguida entra <strong>"gravando áudio..."</strong> com o PTT na voz <strong>${escapeHtml(vName)}</strong>.`;
+      banner.innerHTML = `<strong>Combo Funil Ativo:</strong> envia ${visualName} primeiro (c/ anti-hash) e logo em seguida entra <strong>"gravando áudio..."</strong> com o PTT na voz <strong>${escapeHtml(vName)}</strong>.`;
     } else {
       banner.style.display = 'none';
       banner.innerHTML = '';
@@ -1628,7 +1628,7 @@
         <div class="media-attached-info">
           <div><span>${mediaLabelForKind(kind)}:</span> <strong>${escapeHtml(asset?.filename || mediaId)}</strong> ${kb ? `<span class="mono" style="font-size:0.7rem;color:var(--ink-3)">(${kb})</span>` : ''}</div>
           <div class="media-attached-badges">
-            <span class="mini-tag ok">🔒 Cofre AES-256</span>
+            <span class="mini-tag ok">Cofre AES-256</span>
             <span class="mini-tag ok">Anti-Hash Único</span>
             ${secBadge}
             ${voiceBadge}
@@ -2026,7 +2026,7 @@
         setTargetCopyText(target, linksOnly || '');
         if (audioWrap && audioPlayer) {
           audioWrap.style.display = 'flex';
-          if (audioMeta) audioMeta.textContent = `🔒 Minha Voz Direta (${state.directBlindadaMedia.seconds || 0}s · OGG AES-256)`;
+          if (audioMeta) audioMeta.textContent = `Minha Voz Direta (${state.directBlindadaMedia.seconds || 0}s · OGG AES-256)`;
           audioPlayer.src = `/v1/media/${encodeURIComponent(state.directBlindadaMedia.id)}/file`;
           if (autoPlay) audioPlayer.play().catch(() => {});
         }
@@ -2045,7 +2045,7 @@
       if (gen && audioWrap && audioPlayer) {
         audioWrap.style.display = 'flex';
         if (audioMeta) {
-          audioMeta.textContent = `🔒 ${gen.cloned ? 'Minha Voz Clonada' : 'Voz Gerada'}: ${gen.voiceName} (${gen.seconds}s · AES-256)`;
+          audioMeta.textContent = `${gen.cloned ? 'Minha Voz Clonada' : 'Voz Gerada'}: ${gen.voiceName} (${gen.seconds}s · AES-256)`;
         }
         audioPlayer.src = `data:${gen.mimetype || 'audio/ogg'};base64,${gen.audioBase64}`;
         if (autoPlay) audioPlayer.play().catch(() => {});
@@ -2199,7 +2199,7 @@
         return;
       }
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-        setStatus(stEl, 'Microfone indisponível neste navegador — use o botão "📁 Subir fala" ao lado.', 'err');
+        setStatus(stEl, 'Microfone indisponível neste navegador — use o botão "Subir fala" ao lado.', 'err');
         return;
       }
       try {
@@ -2268,13 +2268,13 @@
         recBtn.textContent = '■ Parar e escolher saída';
         if (timerEl) { timerEl.style.display = ''; timerEl.textContent = '00:00'; }
         liveMonitor = createMicMonitor(micMonitorEl, liveStream);
-        setStatus(stEl, '🎙 Ouvindo sua fala... fale normalmente e clique em "■ Parar" para escolher se sai em Áudio ou Texto.', 'warn');
+        setStatus(stEl, 'Ouvindo sua fala... fale normalmente e clique em "Parar" para escolher se sai em Áudio ou Texto.', 'warn');
         liveTimerInt = setInterval(() => {
           sec++;
           if (timerEl) timerEl.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
         }, 1000);
       } catch {
-        setStatus(stEl, 'Permissão de microfone negada. Use HTTPS ou clique em "📁 Subir fala".', 'err');
+        setStatus(stEl, 'Permissão de microfone negada. Use HTTPS ou clique em "Subir fala".', 'err');
       }
     });
   }
@@ -3403,7 +3403,7 @@
       const closeBraces = (txt.match(/\}/g) || []).length;
       if (openBraces !== closeBraces) {
         pillEl.className = 'msg-meter-pill warn';
-        pillEl.textContent = '⚠ chave { } aberta';
+        pillEl.textContent = 'chave { } aberta';
       } else if (hasUrl) {
         pillEl.className = 'msg-meter-pill ok';
         pillEl.textContent = 'link fixo ✓';
@@ -3858,7 +3858,11 @@
     }
     panel.classList.toggle('is-fullscreen', open);
     if (fbar) fbar.style.display = open ? '' : 'none';
-    if (btn) btn.textContent = open ? '✕ Sair tela cheia' : '⛶ Tela cheia';
+    if (btn) {
+      btn.innerHTML = open
+        ? '✕ Sair tela cheia'
+        : '<svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>Tela cheia';
+    }
     if (!open && $('previewSearchInput')) {
       $('previewSearchInput').value = '';
       filterPreviewCards('');
@@ -3959,9 +3963,9 @@
     const campVoiceLabel = isCampVoiceOn ? (window.DispatchVoice?.getSelectedVoiceLabel?.('camp') || 'Voz Gerada') : '';
     let deliveryFormatPill = '';
     if (attachedCampAsset && attachedCampAsset.kind !== 'audio' && isCampVoiceOn) {
-      deliveryFormatPill = `<div class="preview-media-pill">🔥 Combo ${mediaLabelForKind(attachedCampAsset.kind)} + 🎤 PTT (${escapeHtml(campVoiceLabel)})</div>`;
+      deliveryFormatPill = `<div class="preview-media-pill">Combo ${mediaLabelForKind(attachedCampAsset.kind)} + PTT (${escapeHtml(campVoiceLabel)})</div>`;
     } else if (isCampVoiceOn) {
-      deliveryFormatPill = `<div class="preview-media-pill">🎤 Saída em Áudio PTT (${escapeHtml(campVoiceLabel)} · Cofre AES-256)</div>`;
+      deliveryFormatPill = `<div class="preview-media-pill">Saída em Áudio PTT (${escapeHtml(campVoiceLabel)} · Cofre AES-256)</div>`;
     } else if (attachedCampAsset) {
       deliveryFormatPill = `<div class="preview-media-pill">${mediaLabelForKind(attachedCampAsset.kind)}: ${escapeHtml(attachedCampAsset.filename)} (AES-256 · Anti-Hash)</div>`;
     }
@@ -5485,7 +5489,7 @@
         `<span>${txt.length} chars · ${lines} ${lines === 1 ? 'linha' : 'linhas'}</span>`,
         `<span class="msg-meter-pill ${hasUrl || hasLinkVar ? 'ok' : ''}">${hasUrl ? 'link fixo ✓' : hasLinkVar ? '{{link}} dinâmico ✓' : 'sem link'}</span>`,
         spinCount ? `<span class="msg-meter-pill ok">${spinCount} spintax</span>` : '',
-        openB !== closeB ? `<span class="msg-meter-pill warn">⚠ chave { } sem fechar</span>` : '',
+        openB !== closeB ? `<span class="msg-meter-pill warn">chave { } sem fechar</span>` : '',
       ].filter(Boolean);
       statsEl.innerHTML = pills.join('');
     }
@@ -5564,7 +5568,7 @@
             <div class="focus-wa-ptt-bars">${bars}</div>
           </div>
           <div class="focus-wa-ptt-sub">
-            <span>0:${String(secs).padStart(2, '0')} · 🔒 ${escapeHtml(labelTxt)}</span>
+            <span>0:${String(secs).padStart(2, '0')} · ${escapeHtml(labelTxt)}</span>
             <span>${timeStr} <span class="focus-wa-checks">✓✓</span></span>
           </div>
         </div>
@@ -5579,7 +5583,7 @@
       if (attachedKind === 'video') {
         return `<video class="focus-wa-media-video" src="${attachedUrl}" muted playsinline controls preload="metadata"></video>`;
       }
-      return `<div class="focus-wa-media-doc">📄 <strong>${escapeHtml(attachedAsset.filename)}</strong></div>`;
+      return `<div class="focus-wa-media-doc">[PDF] <strong>${escapeHtml(attachedAsset.filename)}</strong></div>`;
     }
 
     if (chatBg) {
@@ -5664,7 +5668,7 @@
     }
     if ($('focusVarsAudit')) {
       const routeWarn = (occRoutingMode === 'multi' && effectiveOccForLead !== activeOccKey)
-        ? `<button type="button" class="focus-var-badge is-missing" data-jump-focus-occ="${escapeHtml(effectiveOccForLead)}" style="cursor:pointer">⚠ Este cliente receberá a aba "${escapeHtml(effectiveOccForLead)}" — clique p/ ver</button>`
+        ? `<button type="button" class="focus-var-badge is-missing" data-jump-focus-occ="${escapeHtml(effectiveOccForLead)}" style="cursor:pointer">Este cliente receberá a aba "${escapeHtml(effectiveOccForLead)}" — clique p/ ver</button>`
         : '';
       if (!prev.audit.length && !routeWarn) {
         $('focusVarsAudit').innerHTML = '<span style="color:var(--ink-3)">Nenhuma variável {{...}} usada nesta mensagem.</span>';
@@ -5935,7 +5939,7 @@
       checks.push({ ok: true, text: (isVoice || hasAudioAsset) ? '✓ Gravando áudio... ativo' : '✓ Digitando... ativo' });
     } else {
       score -= 20;
-      checks.push({ ok: false, text: '⚠ Presença humana desligada' });
+      checks.push({ ok: false, text: 'Presença humana desligada' });
     }
 
     if (hasVisualAsset && isVoice) {
@@ -5955,7 +5959,7 @@
       const closeB = (txt.match(/\}/g) || []).length;
       if (openB !== closeB) {
         score -= 35;
-        checks.push({ ok: false, text: '⚠ Chave { } sem fechar na copy' });
+        checks.push({ ok: false, text: 'Chave { } sem fechar na copy' });
       }
 
       // Check if any {{var}} without static fallback is missing across sample leads
@@ -5966,8 +5970,8 @@
           score -= 25;
           const firstMissing = missingVars[0];
           const hint = (firstMissing === 'link' || firstMissing === 'checkout')
-            ? '⚠ {{link}} vazia na lista (use 🔗 + Link fixo)'
-            : `⚠ {{${firstMissing}}} vazia nesta lista`;
+            ? '{{link}} vazia na lista (use + Link fixo)'
+            : `{{${firstMissing}}} vazia nesta lista`;
           checks.push({ ok: false, text: hint });
         } else if (prev0.audit.length) {
           checks.push({ ok: true, text: `✓ ${prev0.audit.length} variável(is) preenchida(s)` });
@@ -5978,7 +5982,7 @@
       const hasVars = /\{\{[^}]+\}\}/.test(txt);
       if (info.count >= 5 && !hasSpintax && !hasVars && !isAi && !isVoice) {
         score -= 20;
-        checks.push({ ok: false, text: '⚠ Texto 100% igual (adicione {Oi|Olá} ou {{primeiro_nome}})' });
+        checks.push({ ok: false, text: 'Texto 100% igual (adicione {Oi|Olá} ou {{primeiro_nome}})' });
       } else {
         checks.push({ ok: true, text: isAi ? '✓ Reescrita IA única' : '✓ Variação anti-spam' });
       }
@@ -6120,7 +6124,10 @@
       showToast('Erro de conexão ao enviar teste.', 'err');
     } finally {
       if (btnRun) btnRun.disabled = false;
-      if (btnFocus) { btnFocus.disabled = false; btnFocus.textContent = '📱 Testar no meu WhatsApp'; }
+      if (btnFocus) {
+        btnFocus.disabled = false;
+        btnFocus.innerHTML = '<svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>Testar no WhatsApp';
+      }
     }
   }
 

@@ -2650,7 +2650,7 @@ app.post('/v1/auth/forgot-password', async (req, res) => {
 
   try {
     const waRes = await waManager.sendSelfTest(user.workspace_id, {
-      text: `🔐 Código de recuperação Dispatch: *${reset.code}*\nVálido por 30 minutos.${resetUrl ? `\nLink direto: ${resetUrl}` : ''}`,
+      text: `*DISPATCH* · Código de recuperação: *${reset.code}*\nVálido por 30 minutos.${resetUrl ? `\nLink direto: ${resetUrl}` : ''}`,
     });
     if (waRes.ok) deliveredVia = 'whatsapp';
   } catch {}

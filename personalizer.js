@@ -2385,8 +2385,9 @@ export async function generateCampaignCopyWithAI({
     '3. USE as variáveis dinâmicas da lista SEMPRE com CHAVES DUPLAS {{...}} de forma ORGÂNICA dentro da frase (ex.: {{primeiro_nome}}, {{saudacao}}, {{valor_simulado|seu valor}}, {{valor_pedido|seu pedido}}). NUNCA use chave simples em variáveis e NUNCA empilhe variáveis soltas no final.',
     '4. INCLUA spintax leve e natural com chave simples (ex.: {Oi|Olá|Fala} ou {agora|hoje}) em 2 ou 3 pontos da mensagem para variar cada disparo sem quebrar a leitura.',
     '5. NÃO invente preços, descontos, porcentagens, prazos ou bônus que não estejam na página/briefing ou nas variáveis da lista.',
-    '6. Formate em 2 a 4 blocos curtos de WhatsApp real (1 a 2 frases por bloco, fáceis de ler no celular), exceto se o estilo for Roteiro p/ Áudio PTT (texto corrido falado, sem emojis e sem asteriscos).',
-    '7. Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown em volta, sem comentários).',
+    '6. Formate em 2 a 4 blocos curtos de WhatsApp real (1 a 2 frases por bloco, fáceis de ler no celular), exceto se o estilo for Roteiro p/ Áudio PTT (texto corrido falado, sem asteriscos).',
+    '7. ZERO EMOJIS: NUNCA use emojis (foguete, fogo, brilho, check verde, celular, seta, etc.), a menos que o operador peça explicitamente no briefing. Conversa X1 humana real é texto limpo, sem cara de IA.',
+    '8. Retorne EXCLUSIVAMENTE um objeto JSON válido (sem markdown em volta, sem comentários).',
     linkRule,
   ].join('\n');
 
@@ -2437,15 +2438,26 @@ export async function generateCampaignCopyWithAI({
 
   if (!aiRes.ok) return { ok: false, error: aiRes.error };
 
+  const wantsEmojis = /\bemoji/i.test(String(context || '')) || /[\u{1F300}-\u{1FAFF}]/u.test(String(context || ''));
+  const cleanCopyOut = (s) => {
+    const raw = String(s || '');
+    if (wantsEmojis) return raw;
+    return raw
+      .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/^[ \t]+/gm, '')
+      .trim();
+  };
+
   try {
     const parsed = parseJsonLoose(aiRes.text);
-    const summary = String(parsed?.summary || '').trim();
+    const summary = cleanCopyOut(parsed?.summary || '');
     if (isAll) {
       const t = parsed?.templates || parsed || {};
       const templates = {};
       for (const k of ['default', 'simulou', 'pendente', 'expirou', 'pos_venda']) {
         const val = ensureDestinationLinkInCopy(
-          normalizeMustacheVars(stripWrappingQuotes(t[k] || ''), cleanVars),
+          normalizeMustacheVars(cleanCopyOut(stripWrappingQuotes(t[k] || '')), cleanVars),
           effectiveLink,
           { occasion: k, language: targetLang, style }
         );
@@ -2472,7 +2484,7 @@ export async function generateCampaignCopyWithAI({
     }
 
     const copy = ensureDestinationLinkInCopy(
-      normalizeMustacheVars(stripWrappingQuotes(parsed?.copy || parsed?.message || parsed?.text || ''), cleanVars),
+      normalizeMustacheVars(cleanCopyOut(stripWrappingQuotes(parsed?.copy || parsed?.message || parsed?.text || '')), cleanVars),
       effectiveLink,
       { occasion: occKey, language: targetLang, style }
     );
@@ -2497,7 +2509,7 @@ export async function generateCampaignCopyWithAI({
     // Graceful fallback if provider returned plain text instead of JSON in single mode
     const rawClean = ensureDestinationLinkInCopy(
       normalizeMustacheVars(
-        stripWrappingQuotes(aiRes.text.replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?/gi, '').replace(/```/g, ''))),
+        cleanCopyOut(stripWrappingQuotes(aiRes.text.replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?/gi, '').replace(/```/g, '')))),
         cleanVars
       ),
       effectiveLink,
@@ -2570,6 +2582,7 @@ export async function rewriteWithAI({
     '5. NUNCA invente valores, descontos, datas, prazos ou links que não foram informados.',
     '6. Integre os dados do cliente (nome, etapa, oferta, valor, observação) com naturalidade; não jogue rótulos crus como "Ocasião:" nem empilhe dados soltos.',
     '7. Mantenha no idioma da mensagem-base (padrão português do Brasil) e com estrutura limpa de WhatsApp.',
+    '8. NUNCA adicione emojis (foguete, fogo, brilho, check, etc.) que não estejam presentes na mensagem-base.',
     instruction ? `Instrução extra do operador: ${String(instruction).trim()}` : '',
   ]
     .filter(Boolean)
@@ -2607,7 +2620,15 @@ export async function rewriteWithAI({
   if (!res.ok) {
     return { ok: false, error: res.error, fallbackMessage: baseMessage };
   }
-  const cleaned = preserveUrlsInRewrite(baseMessage, cleanRenderedText(stripWrappingQuotes(res.text)));
+  const baseHasEmoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(String(baseMessage || '') + ' ' + String(instruction || '')) || /\bemoji/i.test(String(instruction || ''));
+  let rewrittenRaw = stripWrappingQuotes(res.text);
+  if (!baseHasEmoji) {
+    rewrittenRaw = rewrittenRaw
+      .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/^[ \t]+/gm, '');
+  }
+  const cleaned = preserveUrlsInRewrite(baseMessage, cleanRenderedText(rewrittenRaw));
   if (!cleaned) {
     return { ok: false, error: 'IA retornou resposta vazia', fallbackMessage: baseMessage };
   }

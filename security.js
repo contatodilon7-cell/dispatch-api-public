@@ -476,7 +476,7 @@ export function createSecurityEngine({ store, waManager }) {
 
     const geoStr = [event.country, event.city, event.isp].filter(Boolean).join(' · ') || (isPrivateOrLocalIp(event.ip) ? 'Rede local' : 'Resolvendo geo...');
     const text = [
-      `🚨 *DISPATCH · ALERTA DE SEGURANÇA*`,
+      `*[DISPATCH · ALERTA DE SEGURANÇA]*`,
       `• Severidade: *${String(event.severity || 'high').toUpperCase()}* (${event.ruleId})`,
       `• IP: \`${event.ip}\` (${geoStr})`,
       `• Alvo: ${event.method || 'GET'} ${event.path || '/'}`,
@@ -525,7 +525,7 @@ export function createSecurityEngine({ store, waManager }) {
     }
     if (throttleKey) alertThrottle.set(throttleKey, now);
 
-    const text = `🚨 *DISPATCH · ${title}*\n${body}`.trim();
+    const text = `*[DISPATCH · ${title}]*\n${body}`.trim();
     const results = { whatsapp: null, webhook: null };
 
     if (cfg.alertWhatsappPhone && waManager) {

@@ -279,7 +279,7 @@ export function createOpsAlertEngine({ store, sec, waManager, adminWorkspaceId }
       throttle.set(throttleKey, now);
     }
 
-    const cleanText = `⚡ *DISPATCH · ${String(title || 'Alerta')}*\n${String(body || '').trim()}`.trim();
+    const cleanText = `*DISPATCH · ${String(title || 'Alerta')}*\n${String(body || '').trim()}`.trim();
     const results = { telegram: null, webhook: null, whatsapp: null };
     let anyChannel = false;
 

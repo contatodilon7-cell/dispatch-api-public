@@ -93,16 +93,16 @@
     }
     if (genderFilter !== 'cloned' && genderFilter !== 'female' && malePresets.length) {
       groups.push(`<optgroup label="Vozes Masculinas (Grátis · Instantâneas)">${malePresets.map((v) =>
-        `<option value="${esc(v.id)}"${v.id === selectedId ? ' selected' : ''}>♂ ${esc(v.name)} · ${esc(v.tag)}</option>`
+        `<option value="${esc(v.id)}"${v.id === selectedId ? ' selected' : ''}>[M] ${esc(v.name)} · ${esc(v.tag)}</option>`
       ).join('')}</optgroup>`);
     }
     if (genderFilter !== 'cloned' && genderFilter !== 'male' && femalePresets.length) {
       groups.push(`<optgroup label="Vozes Femininas (Grátis · Instantâneas)">${femalePresets.map((v) =>
-        `<option value="${esc(v.id)}"${v.id === selectedId ? ' selected' : ''}>♀ ${esc(v.name)} · ${esc(v.tag)}</option>`
+        `<option value="${esc(v.id)}"${v.id === selectedId ? ' selected' : ''}>[F] ${esc(v.name)} · ${esc(v.tag)}</option>`
       ).join('')}</optgroup>`);
     }
     if (!groups.length) {
-      return '<option value="edge:pt-BR-AntonioNeural">♂ Antônio · BR (Natural)</option>';
+      return '<option value="edge:pt-BR-AntonioNeural">[M] Antônio · BR (Natural)</option>';
     }
     return groups.join('');
   }
@@ -314,7 +314,7 @@
       <div class="item-row">
         <div class="item-row-main">
           <div class="item-row-title">
-            <span>${v.gender === 'female' ? '♀' : '♂'} ${esc(v.name)}</span>
+            <span>${esc(v.name)}</span>
             <span class="mini-tag">${esc(v.lang)}</span>
             ${v.multilingual ? '<span class="mini-tag ok">MULTILÍNGUE</span>' : ''}
             <span class="mini-tag">${esc(genderLabel(v.gender))}</span>
@@ -473,7 +473,7 @@
       cBadge.style.display = '';
       if (data.isFallback) {
         cBadge.className = 'mini-tag err';
-        cBadge.textContent = '⚠ FALLBACK NEURAL (NÃO É SUA VOZ)';
+        cBadge.textContent = 'FALLBACK NEURAL (NÃO É SUA VOZ)';
       } else if (data.cloned) {
         cBadge.className = 'mini-tag ok';
         cBadge.textContent = `VOZ CLONADA REAL · ${data.engineLabel || data.engine || ''}`.trim();
@@ -677,7 +677,7 @@
         vsDictateStream?.getTracks().forEach((t) => t.stop());
         if (timerEl) timerEl.style.display = 'none';
         btn.classList.remove('is-recording');
-        btn.textContent = '🎙 Falar no microfone → Gerar Voz';
+        btn.innerHTML = '<svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Falar no microfone → Gerar Voz';
 
         const finalMime = chosen || vsDictateRec.mimeType || 'audio/webm';
         const blob = new Blob(vsDictateChunks, { type: finalMime });
@@ -856,7 +856,7 @@
           mimetype: effectiveMime,
         };
         if (summary && !summary.hadSpeech) {
-          setSt($('vsCloneStatus'), `⚠ Gravado (${cloneRecSec}s), mas quase sem som captado (${summary.peakDb} dB). Teste no player abaixo ou troque o microfone ao lado!`, 'err');
+          setSt($('vsCloneStatus'), `Gravado (${cloneRecSec}s), mas quase sem som captado (${summary.peakDb} dB). Teste no player abaixo ou troque o microfone ao lado.`, 'err');
         } else {
           const sigNote = summary ? ` · voz captada (${summary.peakDb} dB)` : '';
           setSt($('vsCloneStatus'), `Gravação pronta (${cloneRecSec}s${sigNote}). Ouça abaixo e clique em "Salvar & Criptografar Voz".`, 'ok');

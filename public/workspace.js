@@ -3533,7 +3533,7 @@
     if (alertBar) {
       const alerts = Number(t.openDivergencesCount || 0);
       alertBar.style.display = alerts > 0 ? '' : 'none';
-      if ($('spAlertText')) $('spAlertText').textContent = `⚠️ ${alerts} lead(s) afirmaram pagamento/comprovante no WA sem confirmação na gateway!`;
+      if ($('spAlertText')) $('spAlertText').textContent = `${alerts} lead(s) afirmaram pagamento/comprovante no WA sem confirmação na gateway.`;
     }
 
     const silBar = $('spSilenceBanner');
@@ -3615,7 +3615,7 @@
           const isDiv = c.status === 'divergence';
           const isPend = c.status === 'pending';
           const tag = isDiv
-            ? '<span class="mini-tag err">⚠️ DIVERGÊNCIA</span>'
+            ? '<span class="mini-tag err">DIVERGÊNCIA</span>'
             : isPend
               ? '<span class="mini-tag warn">AGUARDANDO GATEWAY</span>'
               : c.status === 'matched'

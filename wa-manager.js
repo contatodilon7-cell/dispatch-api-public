@@ -316,7 +316,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
     const ownDigits = st.me?.id ? String(st.me.id).split(':')[0].split('@')[0].replace(/\D/g, '') : '';
     const dest = cleanPhone || ownDigits;
     if (!dest) return { ok: false, status: 400, response: 'Não foi possível identificar o número do chip conectado.' };
-    const msg = String(text || '').trim() || `✅ Teste Dispatch OK — chip "${target.label}" conectado e pronto para disparar (${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' })}).`;
+    const msg = String(text || '').trim() || `*Dispatch OK* — chip "${target.label}" conectado e pronto para disparar (${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' })}).`;
     const result = await inst.sendText(dest, msg, { allowSelf: true });
     return { ...result, channelId: target.id, channelLabel: target.label, phone: dest };
   }
