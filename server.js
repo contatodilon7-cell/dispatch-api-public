@@ -945,7 +945,11 @@ const CLIENT_ARTS = [
   '/assets/dispatch-art-duo.webp',
   '/assets/dispatch-art-par.webp',
   '/assets/dispatch-art-oficial.webp',
-  ...Array.from({ length: 18 }, (_, i) => `/assets/dispatch-art-q${String(i + 1).padStart(2, '0')}.webp`),
+  ...Array.from({ length: 18 }, (_, i) => {
+    const n = String(i + 1).padStart(2, '0');
+    const prefix = (n === '07' || n === '08' || n === '09' || n === '10') ? 'r' : 'q';
+    return `/assets/dispatch-art-${prefix}${n}.webp`;
+  }),
 ];
 
 const OFFICIAL_ART = {
@@ -964,7 +968,7 @@ const OFFICIAL_ART = {
 
 function lockClientPanelTheme(cfg) {
   const base = cfg && typeof cfg === 'object' && !Array.isArray(cfg) ? cfg : {};
-  const savedBg = String(base.bgSrc || '').replace(/\/assets\/dispatch-art-(?:p)?(\d{2})\.webp(?:\?[^#]*)?$/, '/assets/dispatch-art-q$1.webp');
+  const savedBg = String(base.bgSrc || '').replace(/\/assets\/dispatch-art-(?:[pqr])?(\d{2})\.webp(?:\?[^#]*)?$/, (_, n) => `/assets/dispatch-art-${n === '07' || n === '08' || n === '09' || n === '10' ? 'r' : 'q'}${n}.webp`);
   const bg = CLIENT_ARTS.includes(savedBg) ? savedBg : OFFICIAL_ART.bgSrc;
   const layout = base.layout === 'full' || base.layout === 'wide' || base.layout === 'split' ? base.layout : 'split';
   let consoleWidth = Number(base.consoleWidth);
@@ -2104,7 +2108,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.1.12',
+    version: '4.1.13',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),

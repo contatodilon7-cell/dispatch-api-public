@@ -7,7 +7,7 @@
     '/assets/mask-br.jpg': 1,
   };
   function pick(bg) {
-    bg = String(bg || '').trim().replace(/\/assets\/dispatch-art-(?:p)?(\d{2})\.webp(?:\?[^#]*)?$/, '/assets/dispatch-art-q$1.webp');
+    bg = String(bg || '').trim().replace(/\/assets\/dispatch-art-(?:[pqr])?(\d{2})\.webp(?:\?[^#]*)?$/, (_, n) => `/assets/dispatch-art-${n === '07' || n === '08' || n === '09' || n === '10' ? 'r' : 'q'}${n}.webp`);
     if (!bg || bg === 'none' || dead[bg]) return '';
     return bg;
   }
