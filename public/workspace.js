@@ -4992,7 +4992,9 @@
 
   async function loadLiveChatVoices(force = false) {
     const sel = $('liveChatVoiceSelect');
-    if (!sel || (liveChatVoicesLoaded && !force && sel.options.length > 0)) return;
+    const botSel = $('chatbotVoiceId');
+    if (!sel && !botSel) return;
+    if (liveChatVoicesLoaded && !force && sel && sel.options.length > 0 && (!botSel || botSel.options.length > 1)) return;
     try {
       const { res, data } = await apiFetch('/v1/voices');
       if (!res.ok || !data.ok) return;
@@ -5000,15 +5002,28 @@
       const presets = Array.isArray(data.presets) ? data.presets : [];
       const opts = [];
       if (clones.length) {
-        opts.push(`<optgroup label="Suas Vozes Clonadas">${clones.map((c) => `<option value="${esc(c.id)}">🎙 ${esc(c.name || c.id)} (Clonada)</option>`).join('')}</optgroup>`);
+        opts.push(`<optgroup label="Suas Vozes Clonadas">${clones.map((c) => {
+          const vid = c.voiceId || (String(c.id || '').startsWith('clone:') ? c.id : `clone:${c.id}`);
+          return `<option value="${esc(vid)}">🎙 ${esc(c.name || c.id)} (Clonada)</option>`;
+        }).join('')}</optgroup>`);
       }
       if (presets.length) {
         opts.push(`<optgroup label="Vozes Prontas (Grátis)">${presets.map((p) => `<option value="${esc(p.id)}">${esc(p.label || p.name || p.id)}</option>`).join('')}</optgroup>`);
       }
       if (!opts.length) {
-        opts.push('<option value="">Voz padrão do painel</option>');
+        opts.push('<option value="edge:pt-BR-AntonioNeural">Voz padrão do painel</option>');
       }
-      sel.innerHTML = opts.join('');
+      const html = opts.join('');
+      for (const target of [sel, botSel]) {
+        if (!target) continue;
+        const prev = target.value;
+        target.innerHTML = html;
+        if (prev && [...target.options].some((o) => o.value === prev)) {
+          target.value = prev;
+        } else if (target === botSel && lastChatbotCfg?.voiceId && [...target.options].some((o) => o.value === lastChatbotCfg.voiceId)) {
+          target.value = lastChatbotCfg.voiceId;
+        }
+      }
       liveChatVoicesLoaded = true;
     } catch {}
   }
@@ -5207,7 +5222,14 @@
         stopLiveChatRecorder({ discard: true });
         if ($('liveChatVoiceTray')) $('liveChatVoiceTray').style.display = 'none';
         syncLiveChatComposerButtons();
-        toast(mode === 'voice_clone' ? 'Áudio PTT enviado na voz escolhida!' : 'Áudio PTT blindado enviado!', 'ok');
+        const vm = data.voiceMeta || null;
+        if (mode === 'voice_clone' && vm?.isFallback) {
+          toast(`Aviso: motor de clonagem falhou (${vm.fallbackNote || 'indisponível'}) — enviado com voz reserva.`, 'warn');
+        } else if (mode === 'voice_clone' && vm?.voiceName) {
+          toast(`Áudio PTT enviado na voz "${vm.voiceName}" (${vm.engineLabel || 'Clonada'})!`, 'ok');
+        } else {
+          toast(mode === 'voice_clone' ? 'Áudio PTT enviado na voz escolhida!' : 'Áudio PTT blindado enviado!', 'ok');
+        }
         await loadChatbotConversations({ silent: true });
         renderLiveChat({ forceScrollBottom: true });
       } else {
@@ -5354,7 +5376,7 @@
       maxRepliesPerContact24h: Number($('chatbotMaxReplies')?.value || 4),
       destinationUrl: ($('chatbotDestUrl')?.value || '').trim(),
       instructions: ($('chatbotInstructions')?.value || '').trim(),
-      voiceId: $('voiceSelect')?.value || '',
+      voiceId: $('chatbotVoiceId')?.value || $('vsVoiceSelect')?.value || '',
     };
   }
 
@@ -5370,6 +5392,11 @@
     if ($('chatbotNiche')) $('chatbotNiche').value = cfg.niche || 'auto';
     if ($('chatbotScope')) $('chatbotScope').value = cfg.scope || 'recent_leads';
     if ($('chatbotReplyMode')) $('chatbotReplyMode').value = cfg.replyMode || 'text_bubbles';
+    if ($('chatbotVoiceId') && cfg.voiceId && [...$('chatbotVoiceId').options].some((o) => o.value === cfg.voiceId)) {
+      $('chatbotVoiceId').value = cfg.voiceId;
+    } else if ($('chatbotVoiceId') && $('chatbotVoiceId').options.length <= 1) {
+      loadLiveChatVoices(true);
+    }
     if ($('chatbotAgentName') && !$('chatbotAgentName').matches(':focus')) $('chatbotAgentName').value = cfg.agentName || '';
     if ($('chatbotMaxReplies') && !$('chatbotMaxReplies').matches(':focus')) $('chatbotMaxReplies').value = String(cfg.maxRepliesPerContact24h || 4);
     if ($('chatbotDestUrl') && !$('chatbotDestUrl').matches(':focus')) $('chatbotDestUrl').value = cfg.destinationUrl || '';

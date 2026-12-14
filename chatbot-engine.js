@@ -43,7 +43,10 @@ export function normalizeChatbotConfig(raw = {}, prev = null) {
     instructions: String(base.instructions || '').trim().slice(0, 2400),
     scope,
     replyMode,
-    voiceId: String(base.voiceId || '').trim().slice(0, 80),
+    voiceId: (() => {
+      const v = String(base.voiceId || '').trim().slice(0, 80);
+      return v.startsWith('vc_') ? `clone:${v}` : v;
+    })(),
     maxRepliesPerContact24h,
     delayMinSec,
     delayMaxSec,
@@ -347,13 +350,16 @@ export function createChatbotEngine({
         });
 
         const sysCfg = readConfig();
-        const useVoice = freshCfg.replyMode === 'voice_ptt' && freshCfg.voiceId;
+        const useVoice = freshCfg.replyMode === 'voice_ptt';
+        const effectiveVoiceId = useVoice
+          ? (freshCfg.voiceId || store.listVoiceProfiles?.(workspaceId)?.[0]?.voiceId || 'edge:pt-BR-AntonioNeural')
+          : '';
         const result = await dispatchForWorkspace(
           workspaceId,
           cleanPhone,
           {
             text: wrapped.text,
-            voice: useVoice ? { enabled: true, voiceId: freshCfg.voiceId, sendMode: 'audio_plus_links' } : null,
+            voice: useVoice ? { enabled: true, voiceId: effectiveVoiceId, deliveryMode: 'audio_plus_links' } : null,
             humanPresence: true,
             splitBubbles: freshCfg.replyMode === 'text_bubbles',
           },

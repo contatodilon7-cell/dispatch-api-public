@@ -1010,13 +1010,20 @@ async function getWorkspaceVoiceEnginePublicStatus(workspaceId) {
   };
 }
 
+function normalizeVoiceId(raw, fallback = 'edge:pt-BR-AntonioNeural') {
+  const s = String(raw || '').trim().slice(0, 80);
+  if (!s) return fallback;
+  if (s.startsWith('vc_')) return `clone:${s}`;
+  return s;
+}
+
 function normalizeVoiceDispatchOptions(raw, engineCfg = DEFAULT_VOICE_ENGINE_CONFIG) {
   if (!raw || typeof raw !== 'object' || !raw.enabled) {
     return { enabled: false };
   }
   return {
     enabled: true,
-    voiceId: String(raw.voiceId || 'edge:pt-BR-AntonioNeural').trim().slice(0, 80) || 'edge:pt-BR-AntonioNeural',
+    voiceId: normalizeVoiceId(raw.voiceId, 'edge:pt-BR-AntonioNeural'),
     targetLang: String(raw.targetLang || engineCfg.defaultLang || 'auto').trim().slice(0, 20) || 'auto',
     style: VOICE_STYLES[raw.style] ? raw.style : (engineCfg.defaultStyle || 'natural'),
     micProfile: MIC_PROFILES[raw.micProfile] ? raw.micProfile : (engineCfg.defaultMicProfile || 'celular_limpo'),
@@ -1220,12 +1227,13 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
   if (isPureGeneratedVoice || isComboVisualWithVoice) {
     try {
       const engineConfig = getWorkspaceVoiceEngineConfig(workspaceId);
-      const voiceProfile = voiceReq.voiceId.startsWith('clone:')
-        ? store.getVoiceProfile(workspaceId, voiceReq.voiceId, { includeBuffer: true })
+      const resolvedVoiceId = normalizeVoiceId(voiceReq.voiceId, 'edge:pt-BR-AntonioNeural');
+      const voiceProfile = resolvedVoiceId.startsWith('clone:')
+        ? store.getVoiceProfile(workspaceId, resolvedVoiceId, { includeBuffer: true })
         : null;
       const synth = await synthesizeVoiceMessage({
         text,
-        voiceId: voiceReq.voiceId,
+        voiceId: resolvedVoiceId,
         voiceProfile,
         targetLang: voiceReq.targetLang,
         style: voiceReq.style,
@@ -1244,6 +1252,8 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
         voiceId: synth.voiceId,
         voiceName: synth.voiceName,
         cloned: synth.cloned,
+        isFallback: Boolean(synth.isFallback),
+        fallbackNote: synth.fallbackNote || '',
         engine: synth.engine,
         engineLabel: synth.engineLabel,
         lang: synth.lang,
@@ -3346,13 +3356,19 @@ app.post('/v1/chatbot/conversations/:phone/reply', requireAuth, async (req, res)
     let savedMediaFile = '';
 
     if (replyType === 'voice_clone') {
-      const voiceId = String(req.body?.voiceId || '').trim();
+      const voiceId = normalizeVoiceId(req.body?.voiceId, '');
+      const engineConfig = getWorkspaceVoiceEngineConfig(ws.id);
+      const voiceProfileMeta = voiceId.startsWith('clone:')
+        ? store.getVoiceProfile(ws.id, voiceId, { includeBuffer: false })
+        : null;
+      if (voiceId.startsWith('clone:') && !voiceProfileMeta) {
+        return res.status(404).json({ ok: false, error: 'A voz clonada selecionada não foi encontrada nesta conta.' });
+      }
       const rawAudioB64 = String(req.body?.audioBase64 || '').trim();
       if (!text && rawAudioB64) {
         const mime = String(req.body?.audioMimetype || 'audio/webm').split(';')[0].trim();
         const decoded = decodeBase64DataPayload(rawAudioB64, mime);
         const inExt = mime.includes('ogg') ? '.ogg' : mime.includes('mp4') || mime.includes('m4a') ? '.m4a' : mime.includes('mpeg') || mime.includes('mp3') ? '.mp3' : mime.includes('wav') ? '.wav' : '.webm';
-        const engineConfig = getWorkspaceVoiceEngineConfig(ws.id);
         const aiCfg = resolveWorkspaceAi(ws.id);
         const stt = await transcribeSpeechBuffer(decoded.buffer, {
           inputExt: inExt,
@@ -3375,8 +3391,10 @@ app.post('/v1/chatbot/conversations/:phone/reply', requireAuth, async (req, res)
           voice: {
             enabled: true,
             voiceId: voiceId || undefined,
+            targetLang: voiceProfileMeta?.baseLang || engineConfig?.defaultLang || 'auto',
+            style: voiceProfileMeta?.defaultStyle || engineConfig?.defaultStyle || 'natural',
+            micProfile: voiceProfileMeta?.micProfile || engineConfig?.defaultMicProfile || 'celular_limpo',
             deliveryMode: 'audio_only',
-            micProfile: 'whatsapp_real',
           },
           humanPresence: true,
           splitBubbles: false,
@@ -3530,6 +3548,7 @@ app.post('/v1/chatbot/conversations/:phone/reply', requireAuth, async (req, res)
       paused: pauseState.paused,
       pausedUntil: pauseState.pausedUntil,
       transcript: loggedText,
+      voiceMeta: result.voiceMeta || null,
       result: { ok: result.ok, channelId: result.channelId, mediaKind: loggedMediaKind || result.mediaKind || '' },
     });
   } catch (err) {

@@ -2397,9 +2397,16 @@
                   <select id="chatbotReplyMode">
                     <option value="text_bubbles">Texto em bolhas humanas</option>
                     <option value="text_single">Texto em 1 mensagem</option>
-                    <option value="voice_ptt">Áudio PTT (voz do painel)</option>
+                    <option value="voice_ptt">Áudio PTT (voz clonada / escolhida)</option>
                   </select>
                 </div>
+              </div>
+
+              <div class="field" style="margin-bottom:8px">
+                <label for="chatbotVoiceId">Voz do Chatbot (quando responder em áudio PTT)</label>
+                <select id="chatbotVoiceId">
+                  <option value="">Carregando vozes...</option>
+                </select>
               </div>
 
               <div class="field" style="margin-bottom:10px">
@@ -4476,7 +4483,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=60" defer></script>
-  <script src="/workspace.js?v=36" defer></script>
-  <script src="/voice-studio.js?v=11" defer></script>
+  <script src="/workspace.js?v=37" defer></script>
+  <script src="/voice-studio.js?v=12" defer></script>
 </body>
 </html>

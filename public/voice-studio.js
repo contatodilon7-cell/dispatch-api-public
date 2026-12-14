@@ -115,6 +115,8 @@
       { id: 'directLiveVoiceId', filter: 'all' },
       { id: 'campLiveVoiceId', filter: 'all' },
       { id: 'whVoiceId', filter: 'all' },
+      { id: 'chatbotVoiceId', filter: 'all' },
+      { id: 'liveChatVoiceSelect', filter: 'all' },
     ];
     const preferredClone = (voiceState.profiles || []).find((p) => String(p.voiceId || '').startsWith('clone:'))?.voiceId
       || (voiceState.profiles || [])[0]?.voiceId
