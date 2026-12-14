@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp" />
   <link rel="stylesheet" href="/styles.css?v=21" />
-  <link rel="stylesheet" href="/hybrid.css?v=59" />
+  <link rel="stylesheet" href="/hybrid.css?v=60" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -2409,6 +2409,28 @@
                 </select>
               </div>
 
+              <div class="chatbot-pacing-box" style="margin-bottom:10px">
+                <div class="chatbot-pacing-head">
+                  <label class="toggle-wrap" for="chatbotQueueSerial">
+                    <input id="chatbotQueueSerial" type="checkbox" checked />
+                    <span class="toggle-track"><i></i></span>
+                    <span class="toggle-label">Ritmo humano anti-ban · 1 conversa por vez</span>
+                  </label>
+                  <span id="chatbotQueueBadge" class="mini-tag">Fila livre</span>
+                </div>
+                <div class="grid-2" style="margin-top:8px">
+                  <div class="field" style="margin-bottom:0">
+                    <label for="chatbotIntervalMin">Intervalo mín. entre chats (min)</label>
+                    <input id="chatbotIntervalMin" class="mono" type="number" min="0.25" max="15" step="0.5" value="2" />
+                  </div>
+                  <div class="field" style="margin-bottom:0">
+                    <label for="chatbotIntervalMax">Intervalo máx. entre chats (min)</label>
+                    <input id="chatbotIntervalMax" class="mono" type="number" min="0.5" max="20" step="0.5" value="3" />
+                  </div>
+                </div>
+                <div class="thermo-subnote" style="margin-top:6px">Se chegarem 20 leads ao mesmo tempo, o bot resolve um chat primeiro e aguarda esse tempo (com variação aleatória e pausa extra a cada 5 chats) antes de ir pro próximo — evitando ban.</div>
+              </div>
+
               <div class="field" style="margin-bottom:10px">
                 <label for="chatbotInstructions">4. Regras rápidas (preço, Pix, garantia ou objeções)</label>
                 <textarea id="chatbotInstructions" style="min-height:68px" placeholder="Ex.: Garantia de 7 dias, acesso imediato após o Pix. Se pedirem humano, avise que já vai chamar."></textarea>
@@ -2552,6 +2574,13 @@
                             <strong>WhatsApp ao vivo</strong>
                             <span>Selecione um cliente à esquerda para acompanhar as mensagens e áudios em tempo real.</span>
                           </div>
+                        </div>
+
+                        <div id="liveChatActivityBar" class="ip18-activity-bar" style="display:none" role="status" aria-live="polite">
+                          <span id="liveChatActivityIcon" class="ip18-act-ico" aria-hidden="true"></span>
+                          <span id="liveChatActivityText" class="ip18-act-text"></span>
+                          <span id="liveChatActivityTimer" class="ip18-act-timer mono" style="display:none"></span>
+                          <button id="btnCloseLiveChatActivity" class="ip18-act-x" type="button" aria-label="Fechar aviso">&times;</button>
                         </div>
 
                         <div id="liveChatMediaPreviewBar" class="ip18-media-tray" style="display:none">
@@ -4483,7 +4512,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=60" defer></script>
-  <script src="/workspace.js?v=37" defer></script>
+  <script src="/workspace.js?v=38" defer></script>
   <script src="/voice-studio.js?v=12" defer></script>
 </body>
 </html>

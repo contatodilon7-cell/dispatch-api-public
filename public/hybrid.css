@@ -6927,29 +6927,132 @@ html[data-layout="wide"] .tab-sep {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 2px 4px;
+  padding: 2px;
   background: transparent;
   overflow-x: auto;
   scroll-behavior: smooth;
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+  scrollbar-width: none;
 }
 .ip18-quick-bar.is-dragging {
   cursor: grabbing;
   scroll-behavior: auto;
 }
 .ip18-quick-bar::-webkit-scrollbar {
-  height: 3px;
+  display: none;
 }
-.ip18-quick-bar::-webkit-scrollbar-track {
-  background: transparent;
+
+/* iPhone Live Activity Status Banner (Gerando / Enviando / Enviado / Erro) */
+.ip18-activity-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  background: rgba(16, 28, 36, 0.96);
+  border-top: 1px solid rgba(83, 189, 235, 0.35);
+  color: #e2f1f8;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.25;
+  flex-shrink: 0;
+  animation: ip18ActIn 0.16s ease-out;
 }
-.ip18-quick-bar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
+@keyframes ip18ActIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.ip18-activity-bar.is-busy {
+  background: linear-gradient(90deg, rgba(14, 34, 48, 0.96), rgba(16, 28, 36, 0.96));
+  border-top-color: rgba(83, 189, 235, 0.45);
+  color: #bae6fd;
+}
+.ip18-activity-bar.is-ok {
+  background: linear-gradient(90deg, rgba(6, 46, 31, 0.96), rgba(10, 34, 24, 0.96));
+  border-top-color: rgba(37, 211, 102, 0.55);
+  color: #bbf7d0;
+}
+.ip18-activity-bar.is-warn {
+  background: rgba(54, 38, 10, 0.96);
+  border-top-color: rgba(245, 200, 20, 0.5);
+  color: #fde68a;
+}
+.ip18-activity-bar.is-err {
+  background: rgba(62, 16, 20, 0.96);
+  border-top-color: rgba(239, 68, 68, 0.55);
+  color: #fecaca;
+}
+.ip18-act-ico {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+.ip18-activity-bar.is-busy .ip18-act-ico {
+  border: 2px solid rgba(186, 230, 253, 0.25);
+  border-top-color: #38bdf8;
+  border-radius: 50%;
+  animation: ip18Spin 0.75s linear infinite;
+}
+@keyframes ip18Spin {
+  to { transform: rotate(360deg); }
+}
+.ip18-act-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ip18-act-timer {
+  font-size: 0.66rem;
+  color: #7dd3fc;
+  flex-shrink: 0;
+  padding: 1px 5px;
   border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+}
+.ip18-act-x {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+.ip18-act-x:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+/* Chatbot Anti-Ban Human Serial Queue Box & Sidebar Queue Badge */
+.chatbot-pacing-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(37, 211, 102, 0.24);
+  background: rgba(37, 211, 102, 0.05);
+}
+.chatbot-pacing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lc-side-pill.is-queue {
+  background: rgba(245, 200, 20, 0.16);
+  border: 1px solid rgba(245, 200, 20, 0.42);
+  color: #fde68a;
+  font-weight: 700;
 }
 .ip18-qchip {
   display: inline-flex;

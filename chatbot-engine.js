@@ -17,8 +17,11 @@ const DEFAULT_CHATBOT_CONFIG = Object.freeze({
   replyMode: 'text_bubbles', // 'text_single' | 'text_bubbles' | 'voice_ptt'
   voiceId: '',
   maxRepliesPerContact24h: 4,
-  delayMinSec: 6,
-  delayMaxSec: 13,
+  delayMinSec: 10,
+  delayMaxSec: 18,
+  queueSerial: true,
+  chatIntervalMinSec: 120,
+  chatIntervalMaxSec: 180,
   handoverKeywords: 'atendente,humano,gerente,suporte humano,procon',
   pageBrief: null,
   updatedAt: '',
@@ -32,8 +35,11 @@ export function normalizeChatbotConfig(raw = {}, prev = null) {
     ? base.replyMode
     : 'text_bubbles';
   const maxRepliesPerContact24h = Math.max(1, Math.min(15, Math.round(Number(base.maxRepliesPerContact24h) || 4)));
-  const delayMinSec = Math.max(3, Math.min(45, Math.round(Number(base.delayMinSec) || 6)));
-  const delayMaxSec = Math.max(delayMinSec, Math.min(90, Math.round(Number(base.delayMaxSec) || 13)));
+  const delayMinSec = Math.max(3, Math.min(60, Math.round(Number(base.delayMinSec) || 10)));
+  const delayMaxSec = Math.max(delayMinSec, Math.min(120, Math.round(Number(base.delayMaxSec) || 18)));
+  const queueSerial = base.queueSerial !== false;
+  const chatIntervalMinSec = Math.max(15, Math.min(900, Math.round(Number(base.chatIntervalMinSec ?? 120) || 120)));
+  const chatIntervalMaxSec = Math.max(chatIntervalMinSec, Math.min(1200, Math.round(Number(base.chatIntervalMaxSec ?? 180) || 180)));
   return {
     enabled: Boolean(base.enabled),
     niche,
@@ -50,6 +56,9 @@ export function normalizeChatbotConfig(raw = {}, prev = null) {
     maxRepliesPerContact24h,
     delayMinSec,
     delayMaxSec,
+    queueSerial,
+    chatIntervalMinSec,
+    chatIntervalMaxSec,
     handoverKeywords: String(base.handoverKeywords ?? DEFAULT_CHATBOT_CONFIG.handoverKeywords).trim().slice(0, 260),
     pageBrief: base.pageBrief && typeof base.pageBrief === 'object' ? base.pageBrief : null,
     updatedAt: base.updatedAt || new Date().toISOString(),
@@ -76,8 +85,108 @@ export function createChatbotEngine({
   maybeWrapRecoveryLinks,
   phoneMatchKeys,
 }) {
-  // Coalesce rapid multi-bubble incoming messages from the same lead (e.g. "Oi" + "Quanto custa?" within 6s)
+  // Coalesce rapid multi-bubble incoming messages from the same lead (e.g. "Oi" + "Quanto custa?" within 10-18s)
   const pendingBuffers = new Map(); // `${wsId}:${phone}` -> { timer, texts: [], pushName, channelId }
+  // Serialized 1-by-1 human anti-ban queue per workspace (resolves one lead completely, then waits 2-3 min w/ organic jitter)
+  const wsQueues = new Map(); // wsId -> { queue: [], running: false, activePhone: '', activeKey: '', nextAllowedAt: 0, timer: null, handledStreak: 0 }
+
+  function canonicalGroupKey(rawPhone) {
+    const d = String(rawPhone || '').replace(/\D/g, '');
+    if (!d) return '';
+    return d.length >= 10 ? d.slice(-8) : d;
+  }
+
+  function getWsQueue(workspaceId) {
+    let st = wsQueues.get(workspaceId);
+    if (!st) {
+      st = { queue: [], running: false, activePhone: '', activeKey: '', nextAllowedAt: 0, timer: null, handledStreak: 0 };
+      wsQueues.set(workspaceId, st);
+    }
+    return st;
+  }
+
+  function computeHumanChatCooldownMs(cfg, streak = 0) {
+    const minSec = Math.max(15, Number(cfg?.chatIntervalMinSec) || 120);
+    const maxSec = Math.max(minSec, Number(cfg?.chatIntervalMaxSec) || 180);
+    // Triangular distribution + organic jitter so gaps never look robotic/metronomic
+    const tri = (Math.random() + Math.random()) / 2;
+    let baseSec = minSec + tri * (maxSec - minSec);
+    const jitter = 0.9 + Math.random() * 0.22; // -10% .. +12%
+    baseSec = Math.max(minSec * 0.85, Math.min(maxSec * 1.15, baseSec * jitter));
+    // Every 5th consecutive lead, add a natural brief human breather (+20s..45s)
+    if (streak > 0 && streak % 5 === 0) {
+      baseSec += 20 + Math.random() * 25;
+    }
+    return Math.round(baseSec * 1000);
+  }
+
+  function dropQueuedContact(workspaceId, cleanPhone) {
+    const gk = canonicalGroupKey(cleanPhone);
+    if (!gk) return;
+    // Cancel any active debounce buffer for this contact
+    for (const [bKey, bVal] of pendingBuffers.entries()) {
+      if (bKey.startsWith(`${workspaceId}:`)) {
+        const p = bKey.slice(workspaceId.length + 1);
+        if (canonicalGroupKey(p) === gk) {
+          clearTimeout(bVal.timer);
+          pendingBuffers.delete(bKey);
+        }
+      }
+    }
+    const st = wsQueues.get(workspaceId);
+    if (st && st.queue.length) {
+      st.queue = st.queue.filter((item) => item.groupKey !== gk);
+    }
+  }
+
+  function getQueueState(workspaceId) {
+    const st = wsQueues.get(workspaceId);
+    const cfg = getConfig(workspaceId);
+    const avgSec = Math.round(((cfg.chatIntervalMinSec || 120) + (cfg.chatIntervalMaxSec || 180)) / 2);
+    const debouncingKeys = [];
+    for (const bKey of pendingBuffers.keys()) {
+      if (bKey.startsWith(`${workspaceId}:`)) {
+        const p = bKey.slice(workspaceId.length + 1);
+        const gk = canonicalGroupKey(p);
+        if (gk && !debouncingKeys.includes(gk)) debouncingKeys.push(gk);
+      }
+    }
+    if (!st) {
+      return {
+        serial: cfg.queueSerial !== false,
+        intervalMinSec: cfg.chatIntervalMinSec,
+        intervalMaxSec: cfg.chatIntervalMaxSec,
+        running: false,
+        activePhone: '',
+        activeKey: '',
+        queuedCount: debouncingKeys.length,
+        nextInSec: 0,
+        queueKeys: debouncingKeys,
+        avgSec,
+      };
+    }
+    const now = Date.now();
+    const nextInSec = st.running
+      ? 0
+      : (st.queue.length > 0 && st.nextAllowedAt > now ? Math.max(1, Math.ceil((st.nextAllowedAt - now) / 1000)) : 0);
+    const queueKeys = st.queue.map((x) => x.groupKey);
+    for (const dk of debouncingKeys) {
+      if (dk !== st.activeKey && !queueKeys.includes(dk)) queueKeys.push(dk);
+    }
+    return {
+      serial: cfg.queueSerial !== false,
+      intervalMinSec: cfg.chatIntervalMinSec,
+      intervalMaxSec: cfg.chatIntervalMaxSec,
+      running: Boolean(st.running),
+      activePhone: st.activePhone || '',
+      activeKey: st.activeKey || '',
+      queuedCount: queueKeys.length + (st.running ? 1 : 0),
+      waitingCount: queueKeys.length,
+      nextInSec,
+      queueKeys,
+      avgSec,
+    };
+  }
 
   function readPausedMap(workspaceId) {
     const saved = store.kvGet(workspaceId, 'chatbot_paused_contacts')?.value;
@@ -118,6 +227,7 @@ export function createChatbotEngine({
   function pauseContact(workspaceId, cleanPhone, hours = 24) {
     const digits = String(cleanPhone || '').replace(/\D/g, '');
     if (!digits) return { paused: false, pausedUntil: '' };
+    dropQueuedContact(workspaceId, digits);
     const clampedHours = Math.max(1, Math.min(720, Number(hours) || 24));
     const untilMs = Date.now() + clampedHours * 3600_000;
     const map = readPausedMap(workspaceId);
@@ -261,6 +371,146 @@ export function createChatbotEngine({
     });
   }
 
+  async function processSingleChatJob(workspaceId, job) {
+    const freshCfg = getConfig(workspaceId);
+    if (!freshCfg.enabled) return { sent: false, reason: 'disabled' };
+    if (isContactPaused(workspaceId, job.cleanPhone)) return { sent: false, reason: 'paused' };
+    const freshQuota = checkWorkspaceCanDispatch(workspaceId);
+    if (!freshQuota.allowed) return { sent: false, reason: 'no_quota' };
+    if (store.isBlacklisted(workspaceId, job.cleanPhone, phoneMatchKeys)) return { sent: false, reason: 'blacklisted' };
+
+    const combinedLeadMsg = job.texts.join('\n').slice(0, 900);
+    const ctx = buildRecentTranscript(workspaceId, job.cleanPhone);
+    if (ctx.botReplies24h >= freshCfg.maxRepliesPerContact24h) return { sent: false, reason: 'max_replies' };
+
+    const gen = await synthesizeReply(workspaceId, {
+      leadName: job.pushName,
+      leadMessage: combinedLeadMsg,
+      timeline: ctx.timeline,
+      overrideConfig: freshCfg,
+    });
+    if (!gen.ok || !gen.reply) return { sent: false, reason: 'ai_empty' };
+
+    const wrapped = maybeWrapRecoveryLinks(workspaceId, {
+      text: gen.reply,
+      phone: job.cleanPhone,
+      name: job.pushName,
+      offerName: freshCfg.pageBrief?.title || '',
+    });
+
+    const sysCfg = readConfig();
+    const useVoice = freshCfg.replyMode === 'voice_ptt';
+    const effectiveVoiceId = useVoice
+      ? (freshCfg.voiceId || store.listVoiceProfiles?.(workspaceId)?.[0]?.voiceId || 'edge:pt-BR-AntonioNeural')
+      : '';
+    const result = await dispatchForWorkspace(
+      workspaceId,
+      job.cleanPhone,
+      {
+        text: wrapped.text,
+        voice: useVoice ? { enabled: true, voiceId: effectiveVoiceId, deliveryMode: 'audio_plus_links' } : null,
+        humanPresence: true,
+        splitBubbles: freshCfg.replyMode === 'text_bubbles',
+      },
+      sysCfg,
+      job.channelId || ''
+    );
+
+    store.appendSendLog(workspaceId, {
+      channelId: result.channelId || job.channelId || '',
+      at: new Date().toISOString(),
+      phone: job.cleanPhone,
+      name: job.pushName || '',
+      occasion: 'chatbot',
+      message: wrapped.text,
+      source: 'chatbot',
+      ok: Boolean(result.ok),
+      status: result.status || 200,
+      response: result.ok ? 'Auto-resposta Chatbot IA' : String(result.response || ''),
+      mode: 'chatbot',
+      provider: result.provider || sysCfg.transport,
+      mediaKind: result.mediaKind || '',
+    });
+    return { sent: Boolean(result.ok), reason: result.ok ? 'ok' : 'dispatch_failed' };
+  }
+
+  function scheduleQueueDrain(workspaceId, delayMs) {
+    const st = getWsQueue(workspaceId);
+    if (st.timer) {
+      clearTimeout(st.timer);
+      st.timer = null;
+    }
+    const ms = Math.max(250, Math.round(delayMs));
+    st.timer = setTimeout(() => {
+      st.timer = null;
+      drainWorkspaceQueue(workspaceId);
+    }, ms);
+    if (typeof st.timer.unref === 'function') st.timer.unref();
+  }
+
+  async function drainWorkspaceQueue(workspaceId) {
+    const st = getWsQueue(workspaceId);
+    if (st.running) return;
+    const cfg = getConfig(workspaceId);
+    if (!cfg.enabled) {
+      st.queue = [];
+      if (st.timer) {
+        clearTimeout(st.timer);
+        st.timer = null;
+      }
+      return;
+    }
+    if (!st.queue.length) return;
+
+    const now = Date.now();
+    if (cfg.queueSerial !== false && st.nextAllowedAt > now) {
+      scheduleQueueDrain(workspaceId, st.nextAllowedAt - now);
+      return;
+    }
+
+    const job = st.queue.shift();
+    if (!job) return;
+    st.running = true;
+    st.activePhone = job.cleanPhone;
+    st.activeKey = job.groupKey;
+    let dispatched = false;
+    try {
+      const out = await processSingleChatJob(workspaceId, job);
+      dispatched = Boolean(out?.sent);
+    } catch (err) {
+      console.error('[chatbot-reply]', err?.message || err);
+    } finally {
+      st.running = false;
+      st.activePhone = '';
+      st.activeKey = '';
+      if (dispatched) {
+        st.handledStreak += 1;
+        const freshCfg = getConfig(workspaceId);
+        const cooldownMs = freshCfg.queueSerial !== false
+          ? computeHumanChatCooldownMs(freshCfg, st.handledStreak)
+          : 4000;
+        st.nextAllowedAt = Date.now() + cooldownMs;
+      }
+      if (st.queue.length > 0) {
+        const waitMs = Math.max(300, st.nextAllowedAt - Date.now());
+        scheduleQueueDrain(workspaceId, waitMs);
+      }
+    }
+  }
+
+  function enqueueChatJob(workspaceId, job) {
+    const st = getWsQueue(workspaceId);
+    const existing = st.queue.find((q) => q.groupKey === job.groupKey);
+    if (existing) {
+      existing.texts.push(...job.texts);
+      if (job.pushName) existing.pushName = job.pushName;
+      if (job.channelId) existing.channelId = job.channelId;
+    } else {
+      st.queue.push(job);
+    }
+    drainWorkspaceQueue(workspaceId);
+  }
+
   function scheduleAutoReply({
     workspaceId,
     channelId,
@@ -302,6 +552,18 @@ export function createChatbotEngine({
     const incomingPiece = trimmed
       ? (isTranscribedAudio ? `[Cliente enviou áudio de voz]: ${trimmed}` : trimmed)
       : '[Cliente enviou um áudio sem fala audível — avise em 1 frase curta e natural que o áudio saiu baixinho ou cortou e peça para mandar de novo ou escrever rapidinho]';
+
+    // If this contact is already waiting in the serialized queue, merge the new bubble directly into their queued slot
+    const gk = canonicalGroupKey(cleanPhone);
+    const st = getWsQueue(workspaceId);
+    const alreadyQueued = st.queue.find((q) => q.groupKey === gk);
+    if (alreadyQueued) {
+      alreadyQueued.texts.push(incomingPiece);
+      if (pushName) alreadyQueued.pushName = pushName;
+      if (channelId) alreadyQueued.channelId = channelId;
+      return { scheduled: true, queued: true, position: st.queue.indexOf(alreadyQueued) + 1 };
+    }
+
     const existing = pendingBuffers.get(key);
     if (existing) {
       existing.texts.push(incomingPiece);
@@ -319,71 +581,16 @@ export function createChatbotEngine({
 
     const entry = pendingBuffers.get(key);
     const delaySec = cfg.delayMinSec + Math.floor(Math.random() * (cfg.delayMaxSec - cfg.delayMinSec + 1));
-    entry.timer = setTimeout(async () => {
+    entry.timer = setTimeout(() => {
       pendingBuffers.delete(key);
-      try {
-        const freshCfg = getConfig(workspaceId);
-        if (!freshCfg.enabled) return;
-        if (isContactPaused(workspaceId, cleanPhone)) return;
-        const freshQuota = checkWorkspaceCanDispatch(workspaceId);
-        if (!freshQuota.allowed) return;
-        const keys = phoneMatchKeys(cleanPhone);
-        if (store.isBlacklisted(workspaceId, cleanPhone, phoneMatchKeys)) return;
-
-        const combinedLeadMsg = entry.texts.join('\n').slice(0, 900);
-        const ctx = buildRecentTranscript(workspaceId, cleanPhone);
-        if (ctx.botReplies24h >= freshCfg.maxRepliesPerContact24h) return;
-
-        const gen = await synthesizeReply(workspaceId, {
-          leadName: entry.pushName,
-          leadMessage: combinedLeadMsg,
-          timeline: ctx.timeline,
-          overrideConfig: freshCfg,
-        });
-        if (!gen.ok || !gen.reply) return;
-
-        const wrapped = maybeWrapRecoveryLinks(workspaceId, {
-          text: gen.reply,
-          phone: cleanPhone,
-          name: entry.pushName,
-          offerName: freshCfg.pageBrief?.title || '',
-        });
-
-        const sysCfg = readConfig();
-        const useVoice = freshCfg.replyMode === 'voice_ptt';
-        const effectiveVoiceId = useVoice
-          ? (freshCfg.voiceId || store.listVoiceProfiles?.(workspaceId)?.[0]?.voiceId || 'edge:pt-BR-AntonioNeural')
-          : '';
-        const result = await dispatchForWorkspace(
-          workspaceId,
-          cleanPhone,
-          {
-            text: wrapped.text,
-            voice: useVoice ? { enabled: true, voiceId: effectiveVoiceId, deliveryMode: 'audio_plus_links' } : null,
-            humanPresence: true,
-            splitBubbles: freshCfg.replyMode === 'text_bubbles',
-          },
-          sysCfg,
-          entry.channelId || ''
-        );
-
-        store.appendSendLog(workspaceId, {
-          channelId: result.channelId || entry.channelId || '',
-          at: new Date().toISOString(),
-          phone: cleanPhone,
-          name: entry.pushName || '',
-          occasion: 'chatbot',
-          message: wrapped.text,
-          source: 'chatbot',
-          ok: Boolean(result.ok),
-          status: result.status || 200,
-          response: result.ok ? 'Auto-resposta Chatbot IA' : String(result.response || ''),
-          mode: 'chatbot',
-          provider: result.provider || sysCfg.transport,
-        });
-      } catch (err) {
-        console.error('[chatbot-reply]', err?.message || err);
-      }
+      enqueueChatJob(workspaceId, {
+        cleanPhone,
+        groupKey: gk,
+        texts: entry.texts,
+        pushName: entry.pushName,
+        channelId: entry.channelId,
+        enqueuedAt: Date.now(),
+      });
     }, delaySec * 1000);
     if (typeof entry.timer.unref === 'function') entry.timer.unref();
 
@@ -397,7 +604,7 @@ export function createChatbotEngine({
     for (const l of logs) {
       if (l.mode === 'chatbot' && l.ok && Date.parse(l.at || '') >= cutoff) sent24h += 1;
     }
-    return { sent24h };
+    return { sent24h, queue: getQueueState(workspaceId) };
   }
 
   function listConversations(workspaceId, { limit = 40 } = {}) {
@@ -478,15 +685,10 @@ export function createChatbotEngine({
       });
     }
 
-    // Active buffered pending replies (typing/waiting 6-13s window)
-    const pendingKeys = new Set();
-    for (const bufKey of pendingBuffers.keys()) {
-      if (bufKey.startsWith(`${workspaceId}:`)) {
-        const p = bufKey.slice(workspaceId.length + 1);
-        const gk = groupKeyOf(p);
-        if (gk) pendingKeys.add(gk);
-      }
-    }
+    // Active buffered + serialized queue positions
+    const qState = getQueueState(workspaceId);
+    const pendingKeys = new Set(qState.queueKeys);
+    if (qState.activeKey) pendingKeys.add(qState.activeKey);
 
     const threads = [];
     for (const t of threadMap.values()) {
@@ -503,6 +705,12 @@ export function createChatbotEngine({
           : last.mediaType === 'audio' && (!rawLastText || rawLastText === '[audio]')
             ? '🎤 Mensagem de voz'
             : rawLastText.slice(0, 120);
+      const isAnsweringNow = qState.running && qState.activeKey === t.key;
+      const qIdx = qState.queueKeys.indexOf(t.key);
+      const queuePos = isAnsweringNow ? 0 : (qIdx >= 0 ? qIdx + 1 : -1);
+      const etaSec = queuePos === 0
+        ? 0
+        : (queuePos > 0 ? Math.max(10, qState.nextInSec + (queuePos - 1) * qState.avgSec) : -1);
       threads.push({
         phone: t.phone,
         name: t.name || 'Lead',
@@ -511,6 +719,8 @@ export function createChatbotEngine({
         paused: pauseUntilMs > Date.now(),
         pausedUntil: pauseUntilMs > Date.now() ? new Date(pauseUntilMs).toISOString() : '',
         pending: pendingKeys.has(t.key),
+        queuePos,
+        etaSec,
         botReplies24h: t.botReplies24h,
         totalMessages: t.messages.length,
         lastAt: last.at,
@@ -522,13 +732,15 @@ export function createChatbotEngine({
 
     threads.sort((a, b) => (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : 0));
     const sliced = threads.slice(0, maxThreads);
+    const stats24 = countStats24h(workspaceId);
     return {
       threads: sliced,
       stats: {
         totalThreads: threads.length,
         activePending: pendingKeys.size,
         pausedCount: Object.keys(pausedMap).length,
-        sent24h: countStats24h(workspaceId).sent24h,
+        sent24h: stats24.sent24h,
+        queue: qState,
       },
     };
   }
@@ -540,6 +752,7 @@ export function createChatbotEngine({
     synthesizeReply,
     scheduleAutoReply,
     countStats24h,
+    getQueueState,
     listConversations,
     pauseContact,
     resumeContact,

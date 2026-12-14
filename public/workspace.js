@@ -4643,15 +4643,26 @@
         const isLastOut = t.lastDirection && t.lastDirection !== 'in';
         const previewPrefix = isLastOut ? '<span class="lc-wa-checks is-mini" aria-hidden="true"></span> ' : '';
         const showUnread = t.lastDirection === 'in' && !isSelected;
-        const statusDot = t.pending
-          ? '<span class="lc-side-pill is-typing">digitando...</span>'
-          : showUnread
-            ? '<span class="lc-unread-dot" title="Cliente aguardando">1</span>'
-            : t.paused
-              ? '<span class="lc-side-pill is-paused">Pausado</span>'
-              : t.botReplies24h > 0
-                ? `<span class="lc-side-pill is-bot">IA · ${t.botReplies24h}</span>`
-                : '';
+        const fmtEta = (sec) => {
+          if (!Number.isFinite(sec) || sec <= 0) return '';
+          if (sec < 60) return `${Math.round(sec)}s`;
+          const m = Math.floor(sec / 60);
+          const s = Math.round(sec % 60);
+          return s >= 10 ? `${m}m${s}s` : `${m}m`;
+        };
+        const statusDot = t.queuePos === 0
+          ? '<span class="lc-side-pill is-typing">respondendo...</span>'
+          : t.queuePos > 0
+            ? `<span class="lc-side-pill is-queue" title="Na fila anti-ban do Chatbot (1 chat por vez)">Fila #${t.queuePos}${t.etaSec > 0 ? ` · ~${fmtEta(t.etaSec)}` : ''}</span>`
+            : t.pending
+              ? '<span class="lc-side-pill is-typing">digitando...</span>'
+              : showUnread
+                ? '<span class="lc-unread-dot" title="Cliente aguardando">1</span>'
+                : t.paused
+                  ? '<span class="lc-side-pill is-paused">Pausado</span>'
+                  : t.botReplies24h > 0
+                    ? `<span class="lc-side-pill is-bot">IA · ${t.botReplies24h}</span>`
+                    : '';
         return `
           <button class="livechat-thread${activeCls}" type="button" data-lc-phone="${esc(t.phone)}">
             ${renderAvatarHtml(initials, hue, t.avatarUrl || '', 'lc-thread-av')}
@@ -4885,6 +4896,21 @@
         statusPill.className = data.enabled ? 'mini-tag ok' : 'mini-tag warn';
         statusPill.textContent = data.enabled ? `AO VIVO · ${total}` : `BOT OFF · ${total}`;
       }
+      const metaNote = $('liveChatMetaNote');
+      const qInfo = data.stats?.queue || null;
+      if (metaNote) {
+        if (qInfo?.running) {
+          const waitTxt = qInfo.waitingCount > 0 ? ` · +${qInfo.waitingCount} na fila` : '';
+          metaNote.textContent = `Bot respondendo 1/1${waitTxt}`;
+        } else if (qInfo?.waitingCount > 0) {
+          const m = Math.floor((qInfo.nextInSec || 0) / 60);
+          const s = (qInfo.nextInSec || 0) % 60;
+          const eta = qInfo.nextInSec > 0 ? (m > 0 ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`) : 'agora';
+          metaNote.textContent = `Fila ${qInfo.waitingCount} · próx. ${eta}`;
+        } else {
+          metaNote.textContent = 'Atualiza 5s';
+        }
+      }
       renderLiveChat();
     } catch {
       if (!silent) toast('Falha ao atualizar conversas do Chatbot.', 'err');
@@ -4934,7 +4960,7 @@
     if (inp) {
       inp.value = resolveQuickReplyText(item.text);
       inp.focus();
-      syncLiveChatComposerBtns();
+      syncLiveChatComposerButtons();
     }
   });
   $('btnLcQuickCancel')?.addEventListener('click', () => {
@@ -5070,6 +5096,77 @@
     }
   }
 
+  let liveChatActTimerInt = null;
+  let liveChatActHideInt = null;
+  let liveChatActStartMs = 0;
+
+  function hideLiveChatActivity() {
+    if (liveChatActTimerInt) {
+      clearInterval(liveChatActTimerInt);
+      liveChatActTimerInt = null;
+    }
+    if (liveChatActHideInt) {
+      clearTimeout(liveChatActHideInt);
+      liveChatActHideInt = null;
+    }
+    const bar = $('liveChatActivityBar');
+    if (bar) {
+      bar.style.display = 'none';
+      bar.className = 'ip18-activity-bar';
+    }
+    const island = $('liveChatIsland');
+    if (island) island.classList.remove('is-typing');
+  }
+
+  function setLiveChatActivity(kind, text, { autoHideMs = 0, showTimer = false } = {}) {
+    const bar = $('liveChatActivityBar');
+    const ico = $('liveChatActivityIcon');
+    const txt = $('liveChatActivityText');
+    const tmr = $('liveChatActivityTimer');
+    const island = $('liveChatIsland');
+    if (!bar) return;
+
+    if (liveChatActTimerInt) {
+      clearInterval(liveChatActTimerInt);
+      liveChatActTimerInt = null;
+    }
+    if (liveChatActHideInt) {
+      clearTimeout(liveChatActHideInt);
+      liveChatActHideInt = null;
+    }
+
+    bar.className = `ip18-activity-bar is-${kind}`;
+    bar.style.display = 'flex';
+    if (txt) {
+      txt.textContent = text;
+      txt.title = text;
+    }
+    if (ico) {
+      ico.textContent = kind === 'ok' ? '✓' : kind === 'warn' ? '!' : kind === 'err' ? '✕' : '';
+    }
+    if (island) {
+      island.classList.toggle('is-typing', kind === 'busy');
+    }
+    if (tmr) {
+      if (showTimer && kind === 'busy') {
+        liveChatActStartMs = Date.now();
+        tmr.textContent = '0s';
+        tmr.style.display = '';
+        liveChatActTimerInt = setInterval(() => {
+          const sec = Math.floor((Date.now() - liveChatActStartMs) / 1000);
+          tmr.textContent = `${sec}s`;
+        }, 500);
+      } else {
+        tmr.style.display = 'none';
+        tmr.textContent = '';
+      }
+    }
+    if (autoHideMs > 0) {
+      liveChatActHideInt = setTimeout(() => hideLiveChatActivity(), autoHideMs);
+    }
+  }
+  $('btnCloseLiveChatActivity')?.addEventListener('click', hideLiveChatActivity);
+
   function setLiveChatVoiceStatus(msg, isErr = false) {
     const el = $('liveChatVoiceStatus');
     if (!el) return;
@@ -5196,12 +5293,16 @@
     }
 
     const mode = fromText ? 'voice_clone' : liveChatVoiceMode;
+    const selEl = $('liveChatVoiceSelect');
+    const pickedVoiceName = selEl && selEl.options[selEl.selectedIndex]
+      ? selEl.options[selEl.selectedIndex].text.replace(/^🎙\s*/, '').replace(/\s*\(Clonada\)$/, '').trim()
+      : 'voz escolhida';
     if (sendBtn) sendBtn.disabled = true;
-    setLiveChatVoiceStatus(
-      mode === 'voice_clone'
-        ? 'Gerando nota de voz PTT criptografada na voz escolhida e enviando...'
-        : 'Blindando sua voz em OGG/Opus PTT e enviando no WhatsApp...'
-    );
+    const busyMsg = mode === 'voice_clone'
+      ? `Gerando áudio na voz "${pickedVoiceName}" e enviando...`
+      : 'Processando sua voz e enviando áudio PTT...';
+    setLiveChatVoiceStatus(busyMsg);
+    setLiveChatActivity('busy', busyMsg, { showTimer: true });
     try {
       const payload = {
         replyType: mode,
@@ -5224,17 +5325,30 @@
         syncLiveChatComposerButtons();
         const vm = data.voiceMeta || null;
         if (mode === 'voice_clone' && vm?.isFallback) {
-          toast(`Aviso: motor de clonagem falhou (${vm.fallbackNote || 'indisponível'}) — enviado com voz reserva.`, 'warn');
+          const warnMsg = `Motor de clonagem falhou (${vm.fallbackNote || 'indisponível'}) — enviado com voz reserva.`;
+          toast(`Aviso: ${warnMsg}`, 'warn');
+          setLiveChatActivity('warn', warnMsg, { autoHideMs: 7500 });
         } else if (mode === 'voice_clone' && vm?.voiceName) {
-          toast(`Áudio PTT enviado na voz "${vm.voiceName}" (${vm.engineLabel || 'Clonada'})!`, 'ok');
+          const okMsg = `Áudio enviado na voz "${vm.voiceName}" (${vm.engineLabel || 'Clonada'})`;
+          toast(`${okMsg}!`, 'ok');
+          setLiveChatActivity('ok', okMsg, { autoHideMs: 5000 });
         } else {
-          toast(mode === 'voice_clone' ? 'Áudio PTT enviado na voz escolhida!' : 'Áudio PTT blindado enviado!', 'ok');
+          const okMsg = mode === 'voice_clone' ? 'Áudio PTT enviado na voz escolhida' : 'Áudio PTT blindado enviado no WhatsApp';
+          toast(`${okMsg}!`, 'ok');
+          setLiveChatActivity('ok', okMsg, { autoHideMs: 4500 });
         }
         await loadChatbotConversations({ silent: true });
         renderLiveChat({ forceScrollBottom: true });
       } else {
-        setLiveChatVoiceStatus(data.error || 'Falha ao enviar áudio PTT.', true);
+        const errMsg = data.error || 'Falha ao enviar áudio PTT.';
+        setLiveChatVoiceStatus(errMsg, true);
+        setLiveChatActivity('err', errMsg, { autoHideMs: 7500 });
+        toast(errMsg, 'err');
       }
+    } catch (err) {
+      const errMsg = err?.message || 'Erro de conexão ao gerar/enviar áudio.';
+      setLiveChatVoiceStatus(errMsg, true);
+      setLiveChatActivity('err', errMsg, { autoHideMs: 7500 });
     } finally {
       if (sendBtn) sendBtn.disabled = false;
     }
@@ -5290,6 +5404,7 @@
     if (!active || !btn) return;
     btn.disabled = true;
     btn.classList.add('is-busy');
+    setLiveChatActivity('busy', 'Gerando sugestão de resposta com IA...', { showTimer: true });
     try {
       const { res, data } = await apiFetch(`/v1/chatbot/conversations/${encodeURIComponent(active.phone)}/suggest`, {
         method: 'POST',
@@ -5301,10 +5416,15 @@
           input.focus();
         }
         syncLiveChatComposerButtons();
+        setLiveChatActivity('ok', 'Sugestão da IA pronta! Envie em texto ou no microfone.', { autoHideMs: 4500 });
         toast('Sugestão da IA pronta! Envie em texto ou abra o microfone para mandar em áudio clonado.', 'ok');
       } else {
-        toast(data.error || 'Não foi possível sugerir resposta agora.', 'err');
+        const errMsg = data.error || 'Não foi possível sugerir resposta agora.';
+        setLiveChatActivity('err', errMsg, { autoHideMs: 6000 });
+        toast(errMsg, 'err');
       }
+    } catch (err) {
+      setLiveChatActivity('err', err?.message || 'Erro ao gerar sugestão com IA.', { autoHideMs: 6000 });
     } finally {
       btn.disabled = false;
       btn.classList.remove('is-busy');
@@ -5318,6 +5438,12 @@
     const text = (input?.value || '').trim();
     if (!active || (!text && !liveChatPendingMedia)) return;
     if (btn) btn.disabled = true;
+    const isMedia = Boolean(liveChatPendingMedia);
+    setLiveChatActivity(
+      'busy',
+      isMedia ? `Enviando ${liveChatPendingMedia.filename || 'mídia'} no WhatsApp...` : 'Enviando mensagem no WhatsApp...',
+      { showTimer: isMedia }
+    );
     try {
       const payload = liveChatPendingMedia
         ? {
@@ -5345,12 +5471,20 @@
         if (input) input.value = '';
         clearLiveChatMedia();
         syncLiveChatComposerButtons();
-        toast(payload.replyType === 'media' ? 'Mídia enviada no WhatsApp!' : 'Mensagem enviada no WhatsApp!', 'ok');
+        const okMsg = payload.replyType === 'media' ? 'Mídia enviada no WhatsApp' : 'Mensagem enviada no WhatsApp';
+        setLiveChatActivity('ok', okMsg, { autoHideMs: 3500 });
+        toast(`${okMsg}!`, 'ok');
         await loadChatbotConversations({ silent: true });
         renderLiveChat({ forceScrollBottom: true });
       } else {
-        toast(data.error || 'Falha ao enviar resposta manual.', 'err');
+        const errMsg = data.error || 'Falha ao enviar resposta manual.';
+        setLiveChatActivity('err', errMsg, { autoHideMs: 6500 });
+        toast(errMsg, 'err');
       }
+    } catch (err) {
+      const errMsg = err?.message || 'Erro de conexão ao enviar.';
+      setLiveChatActivity('err', errMsg, { autoHideMs: 6500 });
+      toast(errMsg, 'err');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -5366,6 +5500,8 @@
   });
 
   function collectChatbotDraft() {
+    const minMin = Math.max(0.25, Math.min(15, Number($('chatbotIntervalMin')?.value || 2) || 2));
+    const maxMin = Math.max(minMin, Math.min(20, Number($('chatbotIntervalMax')?.value || 3) || 3));
     return {
       enabled: Boolean($('chatbotEnabled')?.checked),
       pageUrl: ($('chatbotPageUrl')?.value || '').trim(),
@@ -5377,6 +5513,9 @@
       destinationUrl: ($('chatbotDestUrl')?.value || '').trim(),
       instructions: ($('chatbotInstructions')?.value || '').trim(),
       voiceId: $('chatbotVoiceId')?.value || $('vsVoiceSelect')?.value || '',
+      queueSerial: $('chatbotQueueSerial') ? Boolean($('chatbotQueueSerial').checked) : true,
+      chatIntervalMinSec: Math.round(minMin * 60),
+      chatIntervalMaxSec: Math.round(maxMin * 60),
     };
   }
 
@@ -5397,12 +5536,39 @@
     } else if ($('chatbotVoiceId') && $('chatbotVoiceId').options.length <= 1) {
       loadLiveChatVoices(true);
     }
+    if ($('chatbotQueueSerial')) $('chatbotQueueSerial').checked = cfg.queueSerial !== false;
+    if ($('chatbotIntervalMin') && !$('chatbotIntervalMin').matches(':focus')) {
+      const vMin = Math.round(((Number(cfg.chatIntervalMinSec) || 120) / 60) * 100) / 100;
+      $('chatbotIntervalMin').value = String(vMin);
+    }
+    if ($('chatbotIntervalMax') && !$('chatbotIntervalMax').matches(':focus')) {
+      const vMax = Math.round(((Number(cfg.chatIntervalMaxSec) || 180) / 60) * 100) / 100;
+      $('chatbotIntervalMax').value = String(vMax);
+    }
+    const qBadge = $('chatbotQueueBadge');
+    const qSt = stats?.queue || null;
+    if (qBadge) {
+      if (qSt?.running) {
+        qBadge.className = 'mini-tag ok';
+        qBadge.textContent = qSt.waitingCount > 0 ? `Respondendo 1 · ${qSt.waitingCount} na fila` : 'Respondendo agora';
+      } else if (qSt?.waitingCount > 0) {
+        const m = Math.floor((qSt.nextInSec || 0) / 60);
+        const s = (qSt.nextInSec || 0) % 60;
+        const eta = m > 0 ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`;
+        qBadge.className = 'mini-tag warn';
+        qBadge.textContent = `${qSt.waitingCount} na fila · próx. em ${eta}`;
+      } else {
+        qBadge.className = 'mini-tag';
+        qBadge.textContent = cfg.queueSerial !== false ? 'Fila 1x1 ativa' : 'Paralelo';
+      }
+    }
     if ($('chatbotAgentName') && !$('chatbotAgentName').matches(':focus')) $('chatbotAgentName').value = cfg.agentName || '';
     if ($('chatbotMaxReplies') && !$('chatbotMaxReplies').matches(':focus')) $('chatbotMaxReplies').value = String(cfg.maxRepliesPerContact24h || 4);
     if ($('chatbotDestUrl') && !$('chatbotDestUrl').matches(':focus')) $('chatbotDestUrl').value = cfg.destinationUrl || '';
     if ($('chatbotInstructions') && !$('chatbotInstructions').matches(':focus')) $('chatbotInstructions').value = cfg.instructions || '';
     if ($('chatbotStatsPill')) {
-      $('chatbotStatsPill').textContent = `${stats?.sent24h || 0} auto-resposta(s) 24h`;
+      const qNote = qSt?.queuedCount > 0 ? ` · ${qSt.queuedCount} na fila` : '';
+      $('chatbotStatsPill').textContent = `${stats?.sent24h || 0} auto-resposta(s) 24h${qNote}`;
     }
     const sumEl = $('chatbotPageSummary');
     if (sumEl) {
