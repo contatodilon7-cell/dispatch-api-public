@@ -2701,6 +2701,7 @@ export async function generateChatbotReplyWithAI({
           ? `6. MODO ÁUDIO PTT: escreva a fala natural sem soletrar URL, e se precisar mandar o link coloque "${destinationUrl}" sozinho na última linha.`
           : `6. Quando o cliente demonstrar interesse, pedir link, preço ou como acessar/comprar, inclua o link exato: ${destinationUrl}`)
       : '6. Feche conduzindo a conversa com naturalidade.',
+    '7. Se a mensagem vier marcada como "[Cliente enviou áudio de voz]:", responda normalmente ao que ele falou como alguém que acabou de ouvir o áudio no WhatsApp (NUNCA mencione "transcrição", "texto convertido" ou "sistema").',
   ].join('\n');
 
   const userPrompt = [

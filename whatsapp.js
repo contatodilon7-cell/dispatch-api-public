@@ -5,6 +5,7 @@ import makeWASocket, {
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
   jidNormalizedUser,
+  downloadMediaMessage,
 } from '@whiskeysockets/baileys';
 import crypto from 'crypto';
 import qrcode from 'qrcode';
@@ -360,18 +361,41 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
               if (!phone) continue;
               const text = extractMessageText(msg.message).trim();
               const mediaType = detectIncomingMediaType(msg.message);
+              const unwrapped = unwrapMessage(msg.message);
+              const audMsg = mediaType === 'audio' ? unwrapped.audioMessage : null;
+              const audioSeconds = Number(audMsg?.seconds || 0);
+              const audioFileLength = Number(audMsg?.fileLength?.low ?? audMsg?.fileLength ?? 0);
+              const audioMimetype = String(audMsg?.mimetype || 'audio/ogg').split(';')[0].trim();
+              const downloadAudio = audMsg && audioSeconds <= 150 && (!audioFileLength || audioFileLength <= 4 * 1024 * 1024)
+                ? async () => {
+                    const dlOpts = proxyAgent ? { options: { agent: proxyAgent } } : {};
+                    const buf = await Promise.race([
+                      downloadMediaMessage(msg, 'buffer', dlOpts, {
+                        logger,
+                        reuploadRequest: sock.updateMediaMessage,
+                      }),
+                      new Promise((_, rej) => setTimeout(() => rej(new Error('wa_audio_download_timeout')), 15000)),
+                    ]);
+                    return Buffer.isBuffer(buf) && buf.length >= 250 ? buf : null;
+                  }
+                : null;
               const at = msg.messageTimestamp
                 ? new Date(Number(msg.messageTimestamp) * 1000).toISOString()
                 : new Date().toISOString();
-              onIncomingMessage({
-                phone,
-                jid: rjid,
-                text,
-                mediaType,
-                pushName: String(msg.pushName || '').trim(),
-                messageId: String(msg.key.id || ''),
-                at,
-              });
+              Promise.resolve(
+                onIncomingMessage({
+                  phone,
+                  jid: rjid,
+                  text,
+                  mediaType,
+                  audioSeconds,
+                  audioMimetype,
+                  downloadAudio,
+                  pushName: String(msg.pushName || '').trim(),
+                  messageId: String(msg.key.id || ''),
+                  at,
+                })
+              ).catch(() => {});
             } catch {}
           }
         });

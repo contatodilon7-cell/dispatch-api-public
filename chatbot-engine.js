@@ -185,12 +185,20 @@ export function createChatbotEngine({
     });
   }
 
-  function scheduleAutoReply({ workspaceId, channelId, cleanPhone, pushName = '', text = '', mediaType = '' }) {
+  function scheduleAutoReply({
+    workspaceId,
+    channelId,
+    cleanPhone,
+    pushName = '',
+    text = '',
+    mediaType = '',
+    isTranscribedAudio = false,
+  }) {
     const cfg = getConfig(workspaceId);
     if (!cfg.enabled) return { scheduled: false, reason: 'disabled' };
 
     const trimmed = String(text || '').trim();
-    // Require either readable text or audio/image question indicator
+    // Require either readable text or audio voice note
     if (!trimmed && mediaType !== 'audio') return { scheduled: false, reason: 'empty_non_text' };
 
     const key = `${workspaceId}:${cleanPhone}`;
@@ -216,7 +224,9 @@ export function createChatbotEngine({
       return { scheduled: false, reason: 'no_quota' };
     }
 
-    const incomingPiece = trimmed || '[Lead enviou um áudio no WhatsApp — peça em 1 frase curta para confirmar por texto ou responda com simpatia]';
+    const incomingPiece = trimmed
+      ? (isTranscribedAudio ? `[Cliente enviou áudio de voz]: ${trimmed}` : trimmed)
+      : '[Cliente enviou um áudio sem fala audível — avise em 1 frase curta e natural que o áudio saiu baixinho ou cortou e peça para mandar de novo ou escrever rapidinho]';
     const existing = pendingBuffers.get(key);
     if (existing) {
       existing.texts.push(incomingPiece);

@@ -4324,6 +4324,50 @@
     }
   });
 
+  $('chatbotSimAudioFile')?.addEventListener('change', async (ev) => {
+    const file = ev.target?.files?.[0];
+    if (!file) return;
+    ev.target.value = '';
+    if (file.size > 12 * 1024 * 1024) {
+      toast('Envie um áudio de até 12 MB.', 'warn');
+      return;
+    }
+    const outBox = $('chatbotSimOutput');
+    if (outBox) {
+      outBox.style.display = '';
+      outBox.textContent = 'Ouvindo áudio do cliente e gerando resposta...';
+    }
+    try {
+      const dataBase64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Falha ao ler arquivo de áudio.'));
+        reader.readAsDataURL(file);
+      });
+      const { res, data } = await apiFetch('/v1/chatbot/test-audio', {
+        method: 'POST',
+        body: JSON.stringify({
+          dataBase64,
+          filename: file.name,
+          mimetype: file.type || 'audio/ogg',
+          config: collectChatbotDraft(),
+        }),
+      });
+      if (res.ok && data.ok) {
+        if ($('chatbotSimQuestion') && data.transcript) {
+          $('chatbotSimQuestion').value = data.transcript;
+        }
+        if (outBox) {
+          outBox.textContent = `Áudio ouvido: "${data.transcript}"\n\nResposta enviada:\n${data.reply}`;
+        }
+      } else if (outBox) {
+        outBox.textContent = `Erro: ${data.error || 'não foi possível ouvir o áudio agora.'}`;
+      }
+    } catch (err) {
+      if (outBox) outBox.textContent = `Erro: ${err.message || 'falha ao processar áudio.'}`;
+    }
+  });
+
   // Boot!
   bootAuth();
 })();

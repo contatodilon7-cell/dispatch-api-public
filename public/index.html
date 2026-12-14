@@ -2316,6 +2316,7 @@
               <div class="panel-box-head">
                 <strong>Resposta automática por Nicho &amp; URL da Página</strong>
                 <div style="display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap">
+                  <span class="mini-tag ok">OUVE TEXTO E ÁUDIO · GRÁTIS</span>
                   <span id="chatbotStatsPill" class="mini-tag">0 hoje</span>
                   <label class="toggle-wrap" for="chatbotEnabled">
                     <input id="chatbotEnabled" type="checkbox" />
@@ -2324,7 +2325,7 @@
                   </label>
                 </div>
               </div>
-              <p class="helper" style="margin:0 0 10px 0">Lê a mensagem recebida, consulta o conteúdo da sua página e responde com atraso humano mantendo conversa bilateral (ajuda a aquecer o chip).</p>
+              <p class="helper" style="margin:0 0 10px 0">Lê texto e ouve áudios enviados pelos clientes no WhatsApp, consulta o conteúdo da sua página e responde com atraso humano mantendo conversa bilateral.</p>
 
               <div class="field" style="margin-bottom:8px">
                 <label for="chatbotPageUrl">URL da página / oferta que a IA vai estudar</label>
@@ -2397,7 +2398,11 @@
 
             <div class="panel-box">
               <div class="panel-box-head">
-                <strong>Simulador (teste como o bot vai responder antes de ativar)</strong>
+                <strong>Simulador (teste texto ou áudio antes de ativar)</strong>
+                <label class="link-btn is-accent file-link-btn" title="Envie um áudio (.ogg, .mp3, .wav, .m4a) para testar o bot ouvindo e respondendo">
+                  <input id="chatbotSimAudioFile" type="file" accept="audio/*" />
+                  Testar com áudio
+                </label>
               </div>
               <div class="chatbot-url-row" style="margin-bottom:8px">
                 <input id="chatbotSimQuestion" type="text" placeholder="Ex.: Oi, qual o valor e como funciona?" />
@@ -4218,7 +4223,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=58" defer></script>
-  <script src="/workspace.js?v=28" defer></script>
+  <script src="/workspace.js?v=29" defer></script>
   <script src="/voice-studio.js?v=11" defer></script>
 </body>
 </html>

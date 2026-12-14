@@ -1818,6 +1818,8 @@ function cleanWhisperArtifacts(raw) {
     .replace(/\[(?:música|musica|silêncio|silencio|aplausos|risos|ruído|music|silence|applause)\]/gi, '')
     .replace(/\((?:música|musica|silêncio|silencio|music|silence)\)/gi, '')
     .replace(/^(?:legendas?\s+pela\s+comunidade\s+amara\.org\.?|obrigado\s+por\s+assistir\.?|subtitles?\s+by\s+.*)$/gim, '')
+    .replace(/\b(no|por|via|chave|pelo|aceita|faz|fazer|pagar|paguei|mandei|mandar|enviar|fiz(?:\s+o)?|com(?:\s+o)?)\s+(?:picos|pics|piks|peaks)\b/gi, '$1 Pix')
+    .replace(/\b(?:picos|pics|piks|peaks)\s+(parcelado|copia\s+e\s+cola|à\s+vista|a\s+vista|agora|já|ja)\b/gi, 'Pix $1')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
   return s;
@@ -1971,10 +1973,185 @@ async function transcribeViaApiKeyProvider(audioBuf, mimetype, ext, langHint = '
   return null;
 }
 
+export function resolveWhisperLanguageName(langHint = 'pt-BR', phone = '') {
+  const clean = String(langHint || '').trim().toLowerCase();
+  if (clean && clean !== 'auto') {
+    if (clean.startsWith('es') || clean.includes('span')) return 'spanish';
+    if (clean.startsWith('en') || clean.includes('engl')) return 'english';
+    if (clean.startsWith('fr') || clean.includes('fren')) return 'french';
+    if (clean.startsWith('it') || clean.includes('ital')) return 'italian';
+    if (clean.startsWith('de') || clean.includes('germ')) return 'german';
+    if (clean.startsWith('pt') || clean.includes('port')) return 'portuguese';
+  }
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (/^(?:52|54|56|57|51|58|34|591|593|595|598|502|503|504|505|506|507)/.test(digits)) return 'spanish';
+  if (/^(?:44)/.test(digits) || (digits.length === 11 && digits.startsWith('1'))) return 'english';
+  if (/^33/.test(digits)) return 'french';
+  if (/^39/.test(digits)) return 'italian';
+  if (/^49/.test(digits)) return 'german';
+  return 'portuguese';
+}
+
+function decodeWavBufferTo16kFloat32(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 44) return null;
+  if (buf.subarray(0, 4).toString('ascii') !== 'RIFF' || buf.subarray(8, 12).toString('ascii') !== 'WAVE') {
+    return null;
+  }
+  let offset = 12;
+  let audioFormat = 1;
+  let numChannels = 1;
+  let sampleRate = 16000;
+  let bitsPerSample = 16;
+  let dataStart = -1;
+  let dataLen = 0;
+
+  while (offset + 8 <= buf.length) {
+    const id = buf.subarray(offset, offset + 4).toString('ascii');
+    const size = buf.readUInt32LE(offset + 4);
+    const bodyStart = offset + 8;
+    if (id === 'fmt ' && bodyStart + 16 <= buf.length) {
+      audioFormat = buf.readUInt16LE(bodyStart);
+      numChannels = Math.max(1, buf.readUInt16LE(bodyStart + 2));
+      sampleRate = Math.max(4000, buf.readUInt32LE(bodyStart + 4));
+      bitsPerSample = buf.readUInt16LE(bodyStart + 14);
+    } else if (id === 'data') {
+      dataStart = bodyStart;
+      dataLen = Math.min(size, buf.length - bodyStart);
+      break;
+    }
+    offset = bodyStart + size + (size % 2);
+  }
+  if (dataStart < 0 || dataLen < 64 || (audioFormat !== 1 && audioFormat !== 3)) return null;
+  const bytesPerSample = Math.max(2, Math.floor(bitsPerSample / 8));
+  const frameSize = bytesPerSample * numChannels;
+  const totalFrames = Math.floor(dataLen / frameSize);
+  if (totalFrames < 100) return null;
+
+  const mono = new Float32Array(totalFrames);
+  for (let i = 0; i < totalFrames; i++) {
+    let sum = 0;
+    const base = dataStart + i * frameSize;
+    for (let c = 0; c < numChannels; c++) {
+      const pos = base + c * bytesPerSample;
+      if (audioFormat === 3 && bitsPerSample === 32) {
+        sum += buf.readFloatLE(pos);
+      } else if (bitsPerSample === 16) {
+        sum += buf.readInt16LE(pos) / 32768.0;
+      } else if (bitsPerSample === 32) {
+        sum += buf.readInt32LE(pos) / 2147483648.0;
+      }
+    }
+    mono[i] = sum / numChannels;
+  }
+  if (sampleRate === 16000) return mono;
+
+  const targetLen = Math.max(1, Math.round((mono.length * 16000) / sampleRate));
+  const out = new Float32Array(targetLen);
+  const ratio = sampleRate / 16000;
+  for (let i = 0; i < targetLen; i++) {
+    const srcIdx = i * ratio;
+    const i0 = Math.floor(srcIdx);
+    const i1 = Math.min(mono.length - 1, i0 + 1);
+    const frac = srcIdx - i0;
+    out[i] = mono[i0] * (1 - frac) + mono[i1] * frac;
+  }
+  return out;
+}
+
+async function decodeAudioTo16kMonoFloat32(inputBuffer, originalExt = '.ogg') {
+  const ffOk = await hasFfmpeg();
+  if (ffOk) {
+    const tmp = makeTempDir('dsp-pcm-');
+    try {
+      const safeExt = /\.[a-z0-9]{2,5}$/i.test(originalExt) ? originalExt.toLowerCase() : '.ogg';
+      const inFile = path.join(tmp, `in${safeExt}`);
+      const outPcm = path.join(tmp, 'speech16k.pcm');
+      fs.writeFileSync(inFile, inputBuffer);
+      await runFfmpeg([
+        '-y', '-i', inFile,
+        '-t', '150',
+        '-af', 'highpass=f=75,lowpass=f=8000,loudnorm=I=-16:TP=-1.5:LRA=11',
+        '-ac', '1',
+        '-ar', '16000',
+        '-f', 's16le',
+        outPcm,
+      ], 28000);
+      if (fs.existsSync(outPcm)) {
+        const pcmBuf = fs.readFileSync(outPcm);
+        const samples = Math.floor(pcmBuf.byteLength / 2);
+        if (samples >= 400) {
+          const f32 = new Float32Array(samples);
+          for (let i = 0; i < samples; i++) {
+            f32[i] = pcmBuf.readInt16LE(i * 2) / 32768.0;
+          }
+          return f32;
+        }
+      }
+    } catch {} finally {
+      cleanupTempDir(tmp);
+    }
+  }
+  return decodeWavBufferTo16kFloat32(inputBuffer);
+}
+
+let localWhisperPipelinePromise = null;
+let localWhisperMutex = Promise.resolve();
+
+async function getLocalWhisperPipeline(dataDir = '') {
+  if (!localWhisperPipelinePromise) {
+    localWhisperPipelinePromise = (async () => {
+      const { pipeline, env } = await import('@huggingface/transformers');
+      const baseDir = dataDir || path.join(process.cwd(), 'data');
+      const cacheDir = path.join(baseDir, 'whisper-cache');
+      try { fs.mkdirSync(cacheDir, { recursive: true }); } catch {}
+      env.cacheDir = cacheDir;
+      env.allowLocalModels = true;
+      return pipeline('automatic-speech-recognition', 'Xenova/whisper-base', { dtype: 'q8' });
+    })().catch((err) => {
+      localWhisperPipelinePromise = null;
+      throw err;
+    });
+  }
+  return localWhisperPipelinePromise;
+}
+
+export function warmLocalWhisperModel(dataDir = '') {
+  return getLocalWhisperPipeline(dataDir).catch(() => null);
+}
+
+async function transcribeViaLocalWhisperOnnx(inputBuffer, originalExt = '.ogg', { langHint = 'pt-BR', phone = '', dataDir = '' } = {}) {
+  const audioFloat32 = await decodeAudioTo16kMonoFloat32(inputBuffer, originalExt);
+  if (!audioFloat32 || audioFloat32.length < 400) {
+    throw new Error('Decodificação PCM indisponível para este formato.');
+  }
+  const whisperLang = resolveWhisperLanguageName(langHint, phone);
+  const runJob = async () => {
+    const transcriber = await getLocalWhisperPipeline(dataDir);
+    const out = await transcriber(audioFloat32, {
+      language: whisperLang,
+      task: 'transcribe',
+      chunk_length_s: 30,
+      stride_length_s: 5,
+    });
+    const cleaned = cleanWhisperArtifacts(out?.text || '');
+    if (!cleaned) throw new Error('Áudio sem fala detectada.');
+    return {
+      text: cleaned,
+      engine: 'local_whisper_onnx',
+      engineLabel: 'Whisper Local ONNX (Grátis · Sem Chave)',
+    };
+  };
+  const next = localWhisperMutex.then(runJob, runJob);
+  localWhisperMutex = next.catch(() => {});
+  return next;
+}
+
 export async function transcribeSpeechBuffer(inputBuffer, {
   inputExt = '.webm',
   mimetype = 'audio/webm',
   langHint = 'pt-BR',
+  phone = '',
+  dataDir = '',
   browserTranscriptHint = '',
   aiConfig = null,
   hfToken = '',
@@ -2006,7 +2183,17 @@ export async function transcribeSpeechBuffer(inputBuffer, {
     errors.push(`API: ${err?.message || err}`);
   }
 
-  // 2) Free ZeroGPU Whisper V3 Turbo redundant pool (race top 2 in parallel for ~2-4s latency)
+  // 2) 100% Free Local On-Server Whisper ONNX (zero key, zero ZeroGPU quota, runs inside VPS CPU)
+  try {
+    const localHit = await transcribeViaLocalWhisperOnnx(inputBuffer, inputExt, { langHint, phone, dataDir });
+    if (localHit?.text) {
+      return { ...localHit, latencyMs: Date.now() - t0 };
+    }
+  } catch (err) {
+    errors.push(`LocalWhisper: ${err?.message || err}`);
+  }
+
+  // 3) Free ZeroGPU Whisper V3 Turbo redundant pool (when HF token is configured or non-datacenter IP)
   const fastTimeoutMs = cleanBrowserHint ? 9500 : 24000;
   const primaryBatch = WHISPER_GRADIO_SPACES.slice(0, 2);
   try {

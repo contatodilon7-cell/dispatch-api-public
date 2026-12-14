@@ -99,6 +99,7 @@ import {
   prepareVoiceReferenceWav,
   synthesizeVoiceMessage,
   transcribeSpeechBuffer,
+  warmLocalWhisperModel,
 } from './voice-engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -148,7 +149,18 @@ function matchesOptOutKeyword(text, keywordsCsv) {
   return false;
 }
 
-function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '', text = '', mediaType = '', at }) {
+async function handleIncomingWhatsAppReply({
+  workspaceId,
+  channel,
+  phone,
+  pushName = '',
+  text = '',
+  mediaType = '',
+  audioSeconds = 0,
+  audioMimetype = '',
+  downloadAudio = null,
+  at,
+}) {
   try {
     const ws = store.getWorkspaceById(workspaceId);
     if (!ws) return { actionTaken: 'ignored', canceled: 0, paymentClaim: false };
@@ -156,11 +168,63 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
     if (!cleanPhone) return { actionTaken: 'ignored', canceled: 0, paymentClaim: false };
     const keys = phoneMatchKeys(cleanPhone);
 
-    // Check Financial Honeypot (payment claim or receipt image/PDF from a recovered lead)
     const splitCfg = store.getSplitConfig(ws.id);
+    const attrHours = Math.max(72, Number(splitCfg.attributionHours || 72));
     const recentSend = store.findRecentSendForAttribution(ws.id, keys, splitCfg.attributionHours || 72);
+    const recentSend72h = recentSend || store.findRecentSendForAttribution(ws.id, keys, attrHours);
+    const botCfg = chatbot ? chatbot.getConfig(ws.id) : null;
+
+    // Auto-transcribe incoming WhatsApp voice notes (100% free via Local Whisper ONNX or Workspace AI key)
+    let effectiveText = String(text || '').trim();
+    let isTranscribedAudio = false;
+    if (mediaType === 'audio' && !effectiveText && typeof downloadAudio === 'function') {
+      const shouldTranscribe = Boolean(recentSend72h) || Boolean(botCfg?.enabled && botCfg.scope === 'all_private');
+      const notBlacklisted = !store.isBlacklisted(ws.id, cleanPhone, phoneMatchKeys);
+      if (shouldTranscribe && notBlacklisted) {
+        try {
+          const audioBuf = await downloadAudio();
+          if (audioBuf && audioBuf.length >= 250) {
+            const aiCfg = resolveWorkspaceAi(ws.id);
+            const vEngine = getWorkspaceVoiceEngineConfig(ws.id);
+            const mime = String(audioMimetype || 'audio/ogg').toLowerCase();
+            const inExt = mime.includes('mpeg') || mime.includes('mp3')
+              ? '.mp3'
+              : mime.includes('mp4') || mime.includes('m4a')
+                ? '.m4a'
+                : mime.includes('wav')
+                  ? '.wav'
+                  : mime.includes('webm')
+                    ? '.webm'
+                    : '.ogg';
+            const briefLang = String(botCfg?.pageBrief?.language || '').toLowerCase();
+            const langHint = briefLang === 'es' ? 'es-MX' : briefLang === 'en' ? 'en-US' : 'auto';
+            const stt = await transcribeSpeechBuffer(audioBuf, {
+              inputExt: inExt,
+              mimetype: mime,
+              langHint,
+              phone: cleanPhone,
+              dataDir: DATA_DIR,
+              aiConfig: aiCfg?.apiKey ? aiCfg : null,
+              hfToken: vEngine?.hfToken || '',
+            });
+            if (stt?.text) {
+              effectiveText = stt.text;
+              isTranscribedAudio = true;
+            }
+          }
+        } catch (sttErr) {
+          console.warn('[wa-audio-stt]', sttErr?.message || sttErr);
+        }
+      }
+    }
+
+    const displayReplyText = isTranscribedAudio
+      ? `[Áudio${audioSeconds ? ` ${audioSeconds}s` : ''}] ${effectiveText}`
+      : (effectiveText || (mediaType ? `[${mediaType}]` : ''));
+
+    // Check Financial Honeypot (payment claim or receipt image/PDF from a recovered lead)
     const claimCheck = splitCfg.enabled
-      ? detectPaymentClaim({ text, mediaType, hasRecentSend: Boolean(recentSend) })
+      ? detectPaymentClaim({ text: effectiveText, mediaType, hasRecentSend: Boolean(recentSend) })
       : { isClaim: false, reason: '' };
     let claimRecord = null;
     if (claimCheck.isClaim) {
@@ -168,7 +232,7 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
       claimRecord = store.createPaymentClaim(ws.id, {
         phone: cleanPhone,
         pushName,
-        replyText: text || (mediaType ? `[${mediaType} enviado no WhatsApp]` : ''),
+        replyText: displayReplyText || (mediaType ? `[${mediaType} enviado no WhatsApp]` : ''),
         mediaType: mediaType || 'text',
         sendLogId: recentSend?.id || 0,
         claimedAt: at || new Date().toISOString(),
@@ -178,18 +242,18 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
       });
     }
 
-    if (ws.autoOptoutEnabled && text && matchesOptOutKeyword(text, ws.autoOptoutKeywords)) {
-      store.addBlacklistPhones(ws.id, [cleanPhone], `Auto opt-out via WhatsApp: "${String(text).slice(0, 60)}"`);
+    if (ws.autoOptoutEnabled && effectiveText && matchesOptOutKeyword(effectiveText, ws.autoOptoutKeywords)) {
+      store.addBlacklistPhones(ws.id, [cleanPhone], `Auto opt-out via WhatsApp: "${String(effectiveText).slice(0, 60)}"`);
       const canceledWh = store.cancelPendingRecoveriesForPhone(ws.id, keys, {
         status: 'canceled_optout',
-        error: `Auto opt-out ("${String(text).slice(0, 40)}")`,
+        error: `Auto opt-out ("${String(effectiveText).slice(0, 40)}")`,
       });
       const canceledCamp = store.cancelQueuedCampaignItemsForPhone(ws.id, keys, 'Auto opt-out via WhatsApp');
       store.insertIncomingReply(ws.id, {
         channelId: channel?.id || '',
         phone: cleanPhone,
         pushName,
-        text: text || (mediaType ? `[${mediaType}]` : ''),
+        text: displayReplyText,
         mediaType,
         paymentClaim: Boolean(claimCheck.isClaim),
         actionTaken: 'auto_optout',
@@ -214,8 +278,9 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
           channelId: channel?.id || '',
           cleanPhone,
           pushName,
-          text,
+          text: effectiveText,
           mediaType,
+          isTranscribedAudio,
         })
       : { scheduled: false };
     const finalAction = botSched.scheduled && actionTaken === 'replied' ? 'chatbot_scheduled' : actionTaken;
@@ -223,13 +288,21 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
       channelId: channel?.id || '',
       phone: cleanPhone,
       pushName,
-      text: text || (mediaType ? `[${mediaType}]` : ''),
+      text: displayReplyText,
       mediaType,
       paymentClaim: Boolean(claimCheck.isClaim),
       actionTaken: finalAction,
       createdAt: at,
     });
-    return { actionTaken: finalAction, canceled: canceledWh, paymentClaim: Boolean(claimCheck.isClaim), claim: claimRecord, chatbotScheduled: Boolean(botSched.scheduled) };
+    return {
+      actionTaken: finalAction,
+      canceled: canceledWh,
+      paymentClaim: Boolean(claimCheck.isClaim),
+      claim: claimRecord,
+      chatbotScheduled: Boolean(botSched.scheduled),
+      audioTranscribed: isTranscribedAudio,
+      transcript: isTranscribedAudio ? effectiveText : '',
+    };
   } catch (err) {
     console.error('[reply-listener]', err?.message || err);
     return { actionTaken: 'error', canceled: 0, paymentClaim: false };
@@ -2218,7 +2291,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.2.0',
+    version: '4.2.1',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -3075,6 +3148,60 @@ app.post('/v1/chatbot/test', requireAuth, async (req, res) => {
   }
 });
 
+app.post('/v1/chatbot/test-audio', requireAuth, async (req, res) => {
+  try {
+    const ws = req.ctx.workspace;
+    const rawB64 = String(req.body?.dataBase64 || '').trim();
+    if (!rawB64) {
+      return res.status(400).json({ ok: false, error: 'Envie um arquivo de áudio (.ogg, .mp3, .wav, .m4a) para testar.' });
+    }
+    let mimetype = String(req.body?.mimetype || 'audio/ogg').split(';')[0].trim().toLowerCase();
+    const decoded = decodeBase64DataPayload(rawB64, mimetype);
+    const audioBuf = decoded.buffer;
+    mimetype = String(req.body?.mimetype || decoded.mimetype || 'audio/ogg').split(';')[0].trim().toLowerCase();
+    const origName = String(req.body?.filename || '');
+    const extMatch = /\.[a-z0-9]{2,5}$/i.exec(origName);
+    const inExt = extMatch
+      ? extMatch[0].toLowerCase()
+      : mimetype.includes('ogg') ? '.ogg' : mimetype.includes('wav') ? '.wav' : mimetype.includes('mpeg') ? '.mp3' : mimetype.includes('mp4') ? '.m4a' : '.webm';
+
+    const aiCfg = resolveWorkspaceAi(ws.id);
+    const vEngine = getWorkspaceVoiceEngineConfig(ws.id);
+    const stt = await transcribeSpeechBuffer(audioBuf, {
+      inputExt: inExt,
+      mimetype,
+      langHint: String(req.body?.langHint || 'pt-BR'),
+      dataDir: DATA_DIR,
+      aiConfig: aiCfg?.apiKey ? aiCfg : null,
+      hfToken: vEngine?.hfToken || '',
+    });
+
+    const leadName = String(req.body?.leadName || 'Carlos').trim().slice(0, 40);
+    const draftCfg = req.body?.config && typeof req.body.config === 'object' ? req.body.config : null;
+    const out = await chatbot.synthesizeReply(ws.id, {
+      leadName,
+      leadMessage: `[Cliente enviou áudio de voz]: ${stt.text}`,
+      timeline: [],
+      overrideConfig: draftCfg,
+    });
+    if (!out.ok) {
+      return res.status(422).json({ ok: false, transcript: stt.text, error: out.error || 'Não foi possível gerar a resposta.' });
+    }
+    return res.json({
+      ok: true,
+      transcript: stt.text,
+      sttEngine: stt.engineLabel || stt.engine,
+      sttLatencyMs: stt.latencyMs,
+      reply: out.reply,
+      provider: out.provider,
+      model: out.model,
+      latencyMs: out.latencyMs,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
 // Send 1 instant test message to the chip's own WhatsApp number (or custom phone)
 app.post('/v1/whatsapp/test-self', requireAuth, async (req, res) => {
   try {
@@ -3148,7 +3275,7 @@ app.get('/v1/replies', requireAuth, (req, res) => {
   return res.json({ ok: true, items: store.listIncomingReplies(req.ctx.workspace.id, limit) });
 });
 
-app.post('/v1/whatsapp/simulate-reply', requireAuth, (req, res) => {
+app.post('/v1/whatsapp/simulate-reply', requireAuth, async (req, res) => {
   const ws = req.ctx.workspace;
   const cfg = readConfig();
   const rawPhone = String(req.body?.phone || '').trim();
@@ -3160,7 +3287,7 @@ app.post('/v1/whatsapp/simulate-reply', requireAuth, (req, res) => {
     return res.status(400).json({ ok: false, error: 'Informe telefone e texto ou mídia da resposta simulada.' });
   }
   const phone = normalizePhone(rawPhone, ws.phonePrefix || cfg.phoneCountryPrefix);
-  const outcome = handleIncomingWhatsAppReply({
+  const outcome = await handleIncomingWhatsAppReply({
     workspaceId: ws.id,
     channel: store.getDefaultChannel(ws.id),
     phone,
@@ -3640,6 +3767,7 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
         inputExt: inExt,
         mimetype,
         langHint: String(req.body?.langHint || 'pt-BR'),
+        dataDir: DATA_DIR,
         browserTranscriptHint: browserHint,
         aiConfig: aiCfg?.apiKey ? aiCfg : null,
         hfToken: engineConfig.hfToken || '',
@@ -6703,7 +6831,7 @@ const port = Number(process.env.PORT || legacyCfg0.port || 8080);
 
 const server = app.listen(port, async () => {
   console.log('');
-  console.log('Dispatch API v3.2 (Voice Cloning Studio + Multilingual PTT Humanizer + Split 50/50 + Noctra + Cadences + 2FA + SaaS Admin) no ar');
+  console.log('Dispatch API v4.2.1 (Chatbot IA Texto + Audio Whisper + Termometro do Chip + Cofre Total + Voice Cloning Studio) no ar');
   console.log(`  Painel:  http://localhost:${port}/`);
   console.log(`  Health:  http://localhost:${port}/health`);
   console.log(`  DB:      ${store.dbPath}`);
@@ -6719,6 +6847,7 @@ const server = app.listen(port, async () => {
     });
   }
   bootResumeCampaigns();
+  setTimeout(() => { warmLocalWhisperModel(DATA_DIR); }, 12_000).unref();
 });
 
 // Automated pending-signup WhatsApp recovery (15 min after signup without Pix) + 7-day cleanup

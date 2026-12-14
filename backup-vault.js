@@ -152,7 +152,7 @@ export function createFullVaultBackup({ dataDir, backupDir, store, label = 'auto
     }
 
     const manifest = {
-      version: '4.2.0',
+      version: '4.2.1',
       createdAt: now.toISOString(),
       label: safeLabel,
       dbBytes: dbBuf.length,
