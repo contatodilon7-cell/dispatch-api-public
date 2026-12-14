@@ -682,6 +682,8 @@
     root.style.setProperty('--art-fit', themeCfg.fit);
     root.style.setProperty('--art-x', themeCfg.posX + '%');
     root.style.setProperty('--art-y', themeCfg.posY + '%');
+    root.style.setProperty('--art-x-num', String(Number.isFinite(Number(themeCfg.posX)) ? Number(themeCfg.posX) : 50));
+    root.style.setProperty('--art-y-num', String(Number.isFinite(Number(themeCfg.posY)) ? Number(themeCfg.posY) : 50));
     root.style.setProperty('--art-zoom', (themeCfg.zoom / 100).toFixed(2));
     root.style.setProperty('--art-bright', (themeCfg.bright / 100).toFixed(2));
     root.style.setProperty('--art-scrim', (themeCfg.scrim / 100).toFixed(2));
@@ -1991,10 +1993,10 @@
     }
 
     async function processRecordedAudioPayload({ dataBase64, mimetype, filename, browserHint = '' }) {
-      setStatus(stEl, 'Transcrevendo sua fala e gerando na Voz Criptografada...', 'warn');
+      setStatus(stEl, 'Transcrevendo sua fala...', 'warn');
       if (resBox) resBox.style.display = '';
       try {
-        const vid = voiceSel?.value || $(isDirect ? 'directVoiceId' : 'campVoiceId')?.value || 'edge:pt-BR-AntonioNeural';
+        // Step 1: Fast transcription + blindada OGG AES-256 vault save (~1-3s) so transcript & 4 output choices respond immediately
         const r = await fetch('/v1/voices/live-record', {
           method: 'POST',
           headers: tokenHeaders(),
@@ -2008,8 +2010,7 @@
             destUrl: activeDestUrl(),
             isCampaign: !isDirect,
             saveDirectBlindada: true,
-            synthesizePreview: true,
-            voiceId: vid,
+            synthesizePreview: false,
           }),
         });
         const data = await r.json();
@@ -2021,10 +2022,8 @@
         state.spokenTemplate = data.spokenTemplate || data.transcript || '';
         state.textTemplate = data.textTemplate || data.transcript || '';
         state.directBlindadaMedia = data.directBlindadaMedia || null;
-        state.generatedVoice = data.generatedVoice || null;
-        state.lastSynthesizedKey = data.generatedVoice
-          ? `${vid}::${state.spokenTemplate}`
-          : '';
+        state.generatedVoice = null;
+        state.lastSynthesizedKey = '';
 
         if (state.directBlindadaMedia) {
           mediaLibrary = [state.directBlindadaMedia, ...mediaLibrary.filter((m) => m.id !== state.directBlindadaMedia.id)];
@@ -2033,6 +2032,7 @@
         if (transcriptTa) {
           transcriptTa.value = state.activeMode === 'text_only' ? state.textTemplate : state.spokenTemplate;
         }
+        // Step 2: Apply chosen output mode (if voice_generated / voice_and_text, synthesizes encrypted preview asynchronously)
         await applyLiveOutputMode(state.activeMode || 'voice_generated', { autoPlay: true });
       } catch {
         setStatus(stEl, 'Erro de rede ao processar gravação.', 'err');

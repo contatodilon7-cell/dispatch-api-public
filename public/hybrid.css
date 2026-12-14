@@ -1006,9 +1006,9 @@ body.is-theme-owner .theme-client-only { display: none !important; }
 .console-pane {
   container-type: inline-size;
   container-name: pane;
-  background: #000;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: rgba(var(--surface-rgb), var(--panel-alpha));
+  backdrop-filter: blur(var(--panel-blur)) saturate(130%);
+  -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(130%);
   overflow: hidden;
   overflow: clip;
 }
@@ -2907,7 +2907,9 @@ html[data-font="brutal"] .panel-box-head strong {
 
 /* ===== Console Amplo (Sidebar à esquerda + 1 seção inteira por vez) ===== */
 html[data-layout="wide"] .console-pane {
-  background: rgba(var(--surface-rgb), 0.94);
+  background: rgba(var(--surface-rgb), var(--panel-alpha));
+  backdrop-filter: blur(var(--panel-blur)) saturate(130%);
+  -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(130%);
   overflow: hidden;
   overflow: clip;
 }
@@ -4230,14 +4232,14 @@ html[data-layout="wide"] .preview-list {
     padding: 8px 12px !important;
   }
 
-  /* Sticky touch-friendly tab bar right below the topbar */
+  /* Sticky touch-friendly tab bar right below the topbar (respecting console opacity & glass blur) */
   .tab-bar {
     position: sticky;
     top: var(--topbar-h, 58px);
     z-index: 48;
-    background: rgba(6, 9, 8, 0.96) !important;
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: rgba(var(--surface-rgb), clamp(0.55, var(--panel-alpha), 0.96)) !important;
+    backdrop-filter: blur(var(--panel-blur)) saturate(130%);
+    -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(130%);
     border-bottom: 1px solid var(--line-strong);
     display: grid !important;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -4308,8 +4310,8 @@ html[data-layout="wide"] .preview-list {
     min-width: 0;
   }
   .brand-mark {
-    width: 32px !important;
-    height: 32px !important;
+    width: clamp(26px, var(--logo-size), 38px) !important;
+    height: clamp(26px, var(--logo-size), 38px) !important;
   }
   .brand-name {
     font-size: 1.02rem !important;
@@ -4581,4 +4583,46 @@ html[data-layout="wide"] .preview-list {
   .fila-flow-strip {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* ===== v4.1.0 · LIVE CUSTOMIZER GLASS OPACITY, BLUR & ARTWORK X/Y PANNING IN ALL MODES ===== */
+.global-bg {
+  opacity: 1 !important;
+}
+html[data-layout="wide"] .global-bg-scrim {
+  background: rgba(0, 0, 0, var(--art-scrim));
+}
+@media (max-width: 960px) {
+  .global-bg-scrim {
+    background: rgba(0, 0, 0, var(--art-scrim));
+  }
+  html[data-layout="full"] .global-bg,
+  .global-bg {
+    opacity: 1 !important;
+  }
+}
+.topbar {
+  background: rgba(var(--surface-rgb), clamp(0.45, var(--panel-alpha), 0.96));
+  backdrop-filter: blur(var(--panel-blur)) saturate(135%);
+  -webkit-backdrop-filter: blur(var(--panel-blur)) saturate(135%);
+}
+.stage-img,
+.global-bg-img {
+  object-fit: var(--art-fit) !important;
+  object-position: var(--art-x) var(--art-y) !important;
+  transform: translate3d(
+    calc((var(--art-x-num, 50) - 50) * 0.75%),
+    calc((var(--art-y-num, 50) - 50) * 0.75%),
+    0
+  ) scale(var(--art-zoom)) !important;
+  transform-origin: center center;
+}
+html:not([data-symbols="limpo"]) .tab-btn .tab-ico {
+  display: inline-grid;
+  width: 12px;
+  height: 12px;
+}
+html:not([data-symbols="limpo"]) .tab-btn .tab-ico svg {
+  width: 12px;
+  height: 12px;
 }
