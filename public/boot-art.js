@@ -7,7 +7,7 @@
     '/assets/mask-br.jpg': 1,
   };
   function pick(bg) {
-    bg = String(bg || '').trim().replace(/\/assets\/dispatch-art-(\d{2})\.webp(?:\?[^#]*)?$/, '/assets/dispatch-art-p$1.webp');
+    bg = String(bg || '').trim().replace(/\/assets\/dispatch-art-(?:p)?(\d{2})\.webp(?:\?[^#]*)?$/, '/assets/dispatch-art-q$1.webp');
     if (!bg || bg === 'none' || dead[bg]) return '';
     return bg;
   }
