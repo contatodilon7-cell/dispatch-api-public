@@ -75,7 +75,80 @@ export function createChatbotEngine({
 }) {
   // Coalesce rapid multi-bubble incoming messages from the same lead (e.g. "Oi" + "Quanto custa?" within 6s)
   const pendingBuffers = new Map(); // `${wsId}:${phone}` -> { timer, texts: [], pushName, channelId }
-  const handoverPausedUntil = new Map(); // `${wsId}:${phone}` -> epochMs
+
+  function readPausedMap(workspaceId) {
+    const saved = store.kvGet(workspaceId, 'chatbot_paused_contacts')?.value;
+    const now = Date.now();
+    const out = {};
+    if (saved && typeof saved === 'object') {
+      for (const [phone, untilMs] of Object.entries(saved)) {
+        const ms = Number(untilMs || 0);
+        if (phone && Number.isFinite(ms) && ms > now) out[phone] = ms;
+      }
+    }
+    return out;
+  }
+
+  function writePausedMap(workspaceId, mapObj) {
+    store.kvSet(workspaceId, 'chatbot_paused_contacts', mapObj);
+  }
+
+  function getPauseExpiry(workspaceId, cleanPhone) {
+    const digits = String(cleanPhone || '').replace(/\D/g, '');
+    if (!digits) return 0;
+    const keys = phoneMatchKeys(digits);
+    const tail8 = digits.slice(-8);
+    const map = readPausedMap(workspaceId);
+    let maxUntil = 0;
+    for (const [p, until] of Object.entries(map)) {
+      if (p === digits || keys.includes(p) || (tail8.length === 8 && p.endsWith(tail8))) {
+        if (until > maxUntil) maxUntil = until;
+      }
+    }
+    return maxUntil > Date.now() ? maxUntil : 0;
+  }
+
+  function isContactPaused(workspaceId, cleanPhone) {
+    return getPauseExpiry(workspaceId, cleanPhone) > Date.now();
+  }
+
+  function pauseContact(workspaceId, cleanPhone, hours = 24) {
+    const digits = String(cleanPhone || '').replace(/\D/g, '');
+    if (!digits) return { paused: false, pausedUntil: '' };
+    const clampedHours = Math.max(1, Math.min(720, Number(hours) || 24));
+    const untilMs = Date.now() + clampedHours * 3600_000;
+    const map = readPausedMap(workspaceId);
+    map[digits] = untilMs;
+    writePausedMap(workspaceId, map);
+
+    // Cancel any buffered pending auto-reply for this contact immediately
+    const keys = phoneMatchKeys(digits);
+    const tail8 = digits.slice(-8);
+    for (const [bufKey, entry] of pendingBuffers.entries()) {
+      if (!bufKey.startsWith(`${workspaceId}:`)) continue;
+      const p = bufKey.slice(workspaceId.length + 1);
+      if (p === digits || keys.includes(p) || (tail8.length === 8 && p.endsWith(tail8))) {
+        if (entry?.timer) clearTimeout(entry.timer);
+        pendingBuffers.delete(bufKey);
+      }
+    }
+    return { paused: true, pausedUntil: new Date(untilMs).toISOString() };
+  }
+
+  function resumeContact(workspaceId, cleanPhone) {
+    const digits = String(cleanPhone || '').replace(/\D/g, '');
+    if (!digits) return { paused: false, pausedUntil: '' };
+    const keys = phoneMatchKeys(digits);
+    const tail8 = digits.slice(-8);
+    const map = readPausedMap(workspaceId);
+    for (const p of Object.keys(map)) {
+      if (p === digits || keys.includes(p) || (tail8.length === 8 && p.endsWith(tail8))) {
+        delete map[p];
+      }
+    }
+    writePausedMap(workspaceId, map);
+    return { paused: false, pausedUntil: '' };
+  }
 
   function getConfig(workspaceId) {
     const saved = store.kvGet(workspaceId, 'chatbot_config')?.value;
@@ -203,11 +276,10 @@ export function createChatbotEngine({
 
     const key = `${workspaceId}:${cleanPhone}`;
     if (matchesKeywordList(trimmed, cfg.handoverKeywords)) {
-      handoverPausedUntil.set(key, Date.now() + 24 * 3600_000);
+      pauseContact(workspaceId, cleanPhone, 24);
       return { scheduled: false, reason: 'handover_requested' };
     }
-    const pausedUntil = handoverPausedUntil.get(key) || 0;
-    if (pausedUntil > Date.now()) {
+    if (isContactPaused(workspaceId, cleanPhone)) {
       return { scheduled: false, reason: 'handover_paused' };
     }
 
@@ -249,6 +321,7 @@ export function createChatbotEngine({
       try {
         const freshCfg = getConfig(workspaceId);
         if (!freshCfg.enabled) return;
+        if (isContactPaused(workspaceId, cleanPhone)) return;
         const freshQuota = checkWorkspaceCanDispatch(workspaceId);
         if (!freshQuota.allowed) return;
         const keys = phoneMatchKeys(cleanPhone);
@@ -321,11 +394,134 @@ export function createChatbotEngine({
     return { sent24h };
   }
 
+  function listConversations(workspaceId, { limit = 40 } = {}) {
+    const maxThreads = Math.max(5, Math.min(80, Number(limit) || 40));
+    const incoming = store.listIncomingReplies(workspaceId, 120);
+    const outgoing = store.recentSendLogs(workspaceId, 300).filter((s) => s.ok);
+    const pausedMap = readPausedMap(workspaceId);
+    const cutoff24h = Date.now() - 24 * 3600_000;
+
+    // Group by canonical 8-digit tail (or full digits if shorter) to unify BR 9th-digit / DDI variants
+    const groupKeyOf = (rawPhone) => {
+      const d = String(rawPhone || '').replace(/\D/g, '');
+      if (!d) return '';
+      return d.length >= 10 ? d.slice(-8) : d;
+    };
+
+    const threadMap = new Map();
+    const ensureThread = (rawPhone, name = '', channelId = '') => {
+      const digits = String(rawPhone || '').replace(/\D/g, '');
+      const gk = groupKeyOf(digits);
+      if (!gk) return null;
+      let t = threadMap.get(gk);
+      if (!t) {
+        t = {
+          key: gk,
+          phone: digits,
+          name: String(name || '').trim(),
+          channelId: String(channelId || '').trim(),
+          hasConversation: false,
+          botReplies24h: 0,
+          messages: [],
+        };
+        threadMap.set(gk, t);
+      } else {
+        if (digits.length > t.phone.length) t.phone = digits;
+        if (!t.name && name) t.name = String(name).trim();
+        if (!t.channelId && channelId) t.channelId = String(channelId).trim();
+      }
+      return t;
+    };
+
+    for (const r of incoming) {
+      const t = ensureThread(r.phone, r.pushName, r.channelId);
+      if (!t) continue;
+      t.hasConversation = true;
+      t.messages.push({
+        id: `in:${r.id}`,
+        dir: 'in',
+        at: r.createdAt || '',
+        text: String(r.text || '').trim() || (r.mediaType ? `[${r.mediaType}]` : ''),
+        mediaType: r.mediaType || '',
+        actionTaken: r.actionTaken || '',
+      });
+    }
+
+    for (const s of outgoing) {
+      const gk = groupKeyOf(s.phone);
+      const isChatMsg = s.mode === 'chatbot' || s.mode === 'chatbot_manual';
+      if (!isChatMsg && !threadMap.has(gk)) continue;
+      const t = ensureThread(s.phone, s.name, s.channelId);
+      if (!t) continue;
+      if (isChatMsg) t.hasConversation = true;
+      if (s.mode === 'chatbot' && Date.parse(s.at || '') >= cutoff24h) {
+        t.botReplies24h += 1;
+      }
+      const dir = s.mode === 'chatbot' ? 'bot' : s.mode === 'chatbot_manual' ? 'manual' : 'campaign';
+      t.messages.push({
+        id: `out:${s.id}`,
+        dir,
+        at: s.at || '',
+        text: String(s.message || '').trim(),
+        mode: s.mode || '',
+      });
+    }
+
+    // Active buffered pending replies (typing/waiting 6-13s window)
+    const pendingKeys = new Set();
+    for (const bufKey of pendingBuffers.keys()) {
+      if (bufKey.startsWith(`${workspaceId}:`)) {
+        const p = bufKey.slice(workspaceId.length + 1);
+        const gk = groupKeyOf(p);
+        if (gk) pendingKeys.add(gk);
+      }
+    }
+
+    const threads = [];
+    for (const t of threadMap.values()) {
+      if (!t.hasConversation || !t.messages.length) continue;
+      t.messages.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+      if (t.messages.length > 45) t.messages = t.messages.slice(-45);
+      const last = t.messages[t.messages.length - 1];
+      const pauseUntilMs = getPauseExpiry(workspaceId, t.phone);
+      threads.push({
+        phone: t.phone,
+        name: t.name || 'Lead',
+        channelId: t.channelId,
+        paused: pauseUntilMs > Date.now(),
+        pausedUntil: pauseUntilMs > Date.now() ? new Date(pauseUntilMs).toISOString() : '',
+        pending: pendingKeys.has(t.key),
+        botReplies24h: t.botReplies24h,
+        totalMessages: t.messages.length,
+        lastAt: last.at,
+        lastPreview: String(last.text || '').slice(0, 120),
+        lastDirection: last.dir,
+        messages: t.messages,
+      });
+    }
+
+    threads.sort((a, b) => (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : 0));
+    const sliced = threads.slice(0, maxThreads);
+    return {
+      threads: sliced,
+      stats: {
+        totalThreads: threads.length,
+        activePending: pendingKeys.size,
+        pausedCount: Object.keys(pausedMap).length,
+        sent24h: countStats24h(workspaceId).sent24h,
+      },
+    };
+  }
+
   return {
     getConfig,
     saveConfig,
     synthesizeReply,
     scheduleAutoReply,
     countStats24h,
+    listConversations,
+    pauseContact,
+    resumeContact,
+    isContactPaused,
   };
 }

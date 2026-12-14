@@ -404,6 +404,7 @@
       loadWebhookConfig(),
       loadWebhookEvents(),
       loadChatbotConfig(),
+      loadChatbotConversations(),
       loadClientBillingCatalog(),
       isAdmin ? loadAdminWorkspaces() : Promise.resolve(),
       isAdmin ? loadAdminBackups() : Promise.resolve(),
@@ -1580,6 +1581,9 @@
     const actMap = {
       auto_optout: { txt: 'AUTO OPT-OUT', cls: 'err' },
       stopped_cadence: { txt: 'AUTO-STOP CADÊNCIA', cls: 'ok' },
+      chatbot_scheduled: { txt: 'CHATBOT IA', cls: 'ok' },
+      payment_claim: { txt: 'ALEGOU PAGO', cls: 'warn' },
+      payment_confirmed: { txt: 'PAGO CONFIRMADO', cls: 'ok' },
       replied: { txt: 'RESPONDEU', cls: '' },
     };
     box.innerHTML = items.map((r) => {
@@ -4210,14 +4214,245 @@
     }
   });
 
-  // ===== CHATBOT IA (AUTO-REPLY POR NICHO + URL DA PÁGINA) =====
-  document.querySelectorAll('[data-auto-pane]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const pane = btn.dataset.autoPane;
-      document.querySelectorAll('[data-auto-pane]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
-      if ($('autoChatbotPane')) $('autoChatbotPane').style.display = pane === 'chatbot' ? '' : 'none';
-      if ($('autoWebhookPane')) $('autoWebhookPane').style.display = pane === 'webhook' ? '' : 'none';
+  // ===== CHATBOT IA (AUTO-REPLY POR NICHO + URL DA PÁGINA + CONVERSAS AO VIVO) =====
+  let activeAutoPane = 'chatbot';
+  let liveChatThreads = [];
+  let selectedLivePhone = '';
+  let liveChatPollTimer = null;
+
+  function switchAutoPane(pane) {
+    activeAutoPane = pane || 'chatbot';
+    document.querySelectorAll('[data-auto-pane]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.autoPane === activeAutoPane));
     });
+    if ($('autoChatbotPane')) $('autoChatbotPane').style.display = activeAutoPane === 'chatbot' ? '' : 'none';
+    if ($('autoLiveChatPane')) $('autoLiveChatPane').style.display = activeAutoPane === 'livechat' ? '' : 'none';
+    if ($('autoWebhookPane')) $('autoWebhookPane').style.display = activeAutoPane === 'webhook' ? '' : 'none';
+    if (activeAutoPane === 'livechat') {
+      loadChatbotConversations();
+      startLiveChatPolling();
+    } else {
+      stopLiveChatPolling();
+    }
+  }
+
+  function startLiveChatPolling() {
+    if (liveChatPollTimer) return;
+    liveChatPollTimer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const viewEl = $('view-automacao');
+      if (!viewEl || !viewEl.classList.contains('is-active') || activeAutoPane !== 'livechat') return;
+      loadChatbotConversations({ silent: true });
+    }, 5000);
+  }
+
+  function stopLiveChatPolling() {
+    if (liveChatPollTimer) {
+      clearInterval(liveChatPollTimer);
+      liveChatPollTimer = null;
+    }
+  }
+
+  document.querySelectorAll('[data-auto-pane]').forEach((btn) => {
+    btn.addEventListener('click', () => switchAutoPane(btn.dataset.autoPane));
+  });
+  $('btnOpenLiveChatShortcut')?.addEventListener('click', () => switchAutoPane('livechat'));
+
+  function renderLiveChat({ forceScrollBottom = false } = {}) {
+    const listEl = $('liveChatThreadList');
+    const msgsEl = $('liveChatMessages');
+    const headEl = $('liveChatHeader');
+    const compEl = $('liveChatComposer');
+    if (!listEl || !msgsEl) return;
+
+    const q = ($('liveChatSearch')?.value || '').trim().toLowerCase();
+    const filtered = liveChatThreads.filter((t) => {
+      if (!q) return true;
+      return (
+        String(t.name || '').toLowerCase().includes(q) ||
+        String(t.phone || '').includes(q) ||
+        String(t.lastPreview || '').toLowerCase().includes(q)
+      );
+    });
+
+    if (!filtered.length) {
+      listEl.innerHTML = liveChatThreads.length
+        ? '<div class="stage-feed-empty">Nenhum contato encontrado para esse filtro.</div>'
+        : '<div class="stage-feed-empty">Nenhuma conversa registrada ainda. Assim que um cliente responder no WhatsApp, o bate-papo aparece aqui ao vivo.</div>';
+    } else {
+      if (!selectedLivePhone || !liveChatThreads.some((t) => t.phone === selectedLivePhone)) {
+        selectedLivePhone = filtered[0].phone;
+        forceScrollBottom = true;
+      }
+      listEl.innerHTML = filtered.map((t) => {
+        const activeCls = t.phone === selectedLivePhone ? ' is-active' : '';
+        const badges = [];
+        if (t.pending) badges.push('<span class="mini-tag ok">DIGITANDO...</span>');
+        else if (t.paused) badges.push('<span class="mini-tag warn">BOT PAUSADO</span>');
+        else if (t.botReplies24h > 0) badges.push(`<span class="mini-tag ok">BOT (${t.botReplies24h})</span>`);
+        if (t.lastDirection === 'in') badges.push('<span class="mini-tag">AGUARDANDO</span>');
+        return `
+          <button class="livechat-thread${activeCls}" type="button" data-lc-phone="${esc(t.phone)}">
+            <div class="livechat-thread-top">
+              <span class="livechat-thread-name">${esc(t.name || 'Lead')}</span>
+              <span class="livechat-thread-time">${esc(fmtT(t.lastAt))}</span>
+            </div>
+            <div class="livechat-thread-phone mono">+${esc(t.phone)}</div>
+            <div class="livechat-thread-preview">${esc(t.lastPreview || '')}</div>
+            ${badges.length ? `<div class="livechat-thread-badges">${badges.join('')}</div>` : ''}
+          </button>`;
+      }).join('');
+    }
+
+    const active = liveChatThreads.find((t) => t.phone === selectedLivePhone);
+    if (!active) {
+      if (headEl) headEl.style.display = 'none';
+      if (compEl) compEl.style.display = 'none';
+      msgsEl.innerHTML = '<div class="stage-feed-empty" style="margin:auto">Selecione um cliente à esquerda para acompanhar os balões de ida e volta entre o cliente e o Chatbot IA.</div>';
+      return;
+    }
+
+    if (headEl) headEl.style.display = '';
+    if (compEl) compEl.style.display = '';
+    if ($('liveChatPeerName')) $('liveChatPeerName').textContent = active.name || 'Lead';
+    if ($('liveChatPeerMeta')) $('liveChatPeerMeta').textContent = `+${active.phone} · ${active.totalMessages} msg(s)`;
+
+    const stateEl = $('liveChatPeerState');
+    const toggleBtn = $('btnToggleContactBot');
+    if (stateEl) {
+      if (active.pending) {
+        stateEl.className = 'mini-tag ok';
+        stateEl.textContent = 'BOT RESPONDENDO...';
+      } else if (active.paused) {
+        stateEl.className = 'mini-tag warn';
+        stateEl.textContent = 'BOT PAUSADO (HUMANO)';
+      } else {
+        stateEl.className = 'mini-tag ok';
+        stateEl.textContent = 'BOT ATIVO';
+      }
+    }
+    if (toggleBtn) {
+      toggleBtn.textContent = active.paused ? 'Reativar bot' : 'Pausar bot (assumir)';
+    }
+
+    const wasNearBottom = msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 90;
+    const labelMap = {
+      in: active.name || 'Cliente',
+      bot: 'Chatbot IA',
+      manual: 'Você (manual)',
+      campaign: 'Disparo inicial',
+    };
+    const bubblesHtml = (active.messages || []).map((m) => {
+      const cls = m.dir === 'in' ? 'is-in' : m.dir === 'bot' ? 'is-bot' : m.dir === 'manual' ? 'is-manual' : 'is-campaign';
+      const sender = labelMap[m.dir] || 'Mensagem';
+      return `
+        <div class="lc-bubble ${cls}">
+          <div class="lc-bubble-meta">
+            <strong>${esc(sender)}</strong>
+            <span>${esc(fmtT(m.at))}</span>
+          </div>
+          <div>${esc(m.text || '')}</div>
+        </div>`;
+    }).join('');
+
+    const pendingNote = active.pending
+      ? '<div class="lc-typing-note">Chatbot IA aguardando pausa humana e preparando resposta...</div>'
+      : '';
+    msgsEl.innerHTML = bubblesHtml + pendingNote;
+    if (forceScrollBottom || wasNearBottom) {
+      msgsEl.scrollTop = msgsEl.scrollHeight;
+    }
+  }
+
+  async function loadChatbotConversations({ silent = false } = {}) {
+    try {
+      const { res, data } = await apiFetch('/v1/chatbot/conversations?limit=50');
+      if (!res.ok || !data.ok) return;
+      liveChatThreads = Array.isArray(data.threads) ? data.threads : [];
+      const total = Number(data.stats?.totalThreads || liveChatThreads.length || 0);
+      const badge = $('chatbotLiveBadge');
+      if (badge) {
+        badge.textContent = String(total);
+        badge.style.display = total > 0 ? '' : 'none';
+      }
+      const statusPill = $('liveChatStatusPill');
+      if (statusPill) {
+        statusPill.className = data.enabled ? 'mini-tag ok' : 'mini-tag warn';
+        statusPill.textContent = data.enabled ? `AO VIVO · ${total} CONVERSA(S)` : `BOT DESLIGADO · ${total} CONVERSA(S)`;
+      }
+      renderLiveChat();
+    } catch {
+      if (!silent) toast('Falha ao atualizar conversas do Chatbot.', 'err');
+    }
+  }
+
+  $('liveChatThreadList')?.addEventListener('click', (ev) => {
+    const btn = ev.target?.closest?.('[data-lc-phone]');
+    if (!btn) return;
+    selectedLivePhone = btn.dataset.lcPhone || '';
+    renderLiveChat({ forceScrollBottom: true });
+  });
+  $('liveChatSearch')?.addEventListener('input', () => renderLiveChat());
+  $('btnRefreshLiveChat')?.addEventListener('click', () => loadChatbotConversations());
+
+  $('btnToggleContactBot')?.addEventListener('click', async () => {
+    const active = liveChatThreads.find((t) => t.phone === selectedLivePhone);
+    if (!active) return;
+    const nextPaused = !active.paused;
+    const btn = $('btnToggleContactBot');
+    if (btn) btn.disabled = true;
+    try {
+      const { res, data } = await apiFetch(`/v1/chatbot/conversations/${encodeURIComponent(active.phone)}/pause`, {
+        method: 'POST',
+        body: JSON.stringify({ paused: nextPaused, hours: 24 }),
+      });
+      if (res.ok && data.ok) {
+        toast(nextPaused ? 'Chatbot pausado 24h neste contato. Você está no comando.' : 'Chatbot reativado neste contato.', 'ok');
+        await loadChatbotConversations({ silent: true });
+      } else {
+        toast(data.error || 'Erro ao alterar estado do bot.', 'err');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  async function sendManualLiveChatReply() {
+    const active = liveChatThreads.find((t) => t.phone === selectedLivePhone);
+    const input = $('liveChatReplyInput');
+    const btn = $('btnSendLiveChatReply');
+    const text = (input?.value || '').trim();
+    if (!active || !text) return;
+    if (btn) btn.disabled = true;
+    try {
+      const { res, data } = await apiFetch(`/v1/chatbot/conversations/${encodeURIComponent(active.phone)}/reply`, {
+        method: 'POST',
+        body: JSON.stringify({
+          text,
+          name: active.name || '',
+          channelId: active.channelId || '',
+          autoPause: true,
+        }),
+      });
+      if (res.ok && data.ok) {
+        if (input) input.value = '';
+        toast('Resposta enviada no WhatsApp (bot pausado neste contato).', 'ok');
+        await loadChatbotConversations({ silent: true });
+        renderLiveChat({ forceScrollBottom: true });
+      } else {
+        toast(data.error || 'Falha ao enviar resposta manual.', 'err');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  $('btnSendLiveChatReply')?.addEventListener('click', sendManualLiveChatReply);
+  $('liveChatReplyInput')?.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      sendManualLiveChatReply();
+    }
   });
 
   function collectChatbotDraft() {

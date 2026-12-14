@@ -2291,7 +2291,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.2.1',
+    version: '4.2.2',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -3196,6 +3196,92 @@ app.post('/v1/chatbot/test-audio', requireAuth, async (req, res) => {
       provider: out.provider,
       model: out.model,
       latencyMs: out.latencyMs,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.get('/v1/chatbot/conversations', requireAuth, (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  const limit = Math.min(80, Math.max(5, Number(req.query.limit) || 40));
+  const data = chatbot.listConversations(wsId, { limit });
+  return res.json({
+    ok: true,
+    enabled: chatbot.getConfig(wsId).enabled,
+    threads: data.threads,
+    stats: data.stats,
+  });
+});
+
+app.post('/v1/chatbot/conversations/:phone/pause', requireAuth, (req, res) => {
+  const ws = req.ctx.workspace;
+  const cfg = readConfig();
+  const rawPhone = String(req.params.phone || '').trim();
+  const cleanPhone = normalizePhone(rawPhone, ws.phonePrefix || cfg.phoneCountryPrefix) || rawPhone.replace(/\D/g, '');
+  if (!cleanPhone) {
+    return res.status(400).json({ ok: false, error: 'Número de contato inválido.' });
+  }
+  const shouldPause = req.body?.paused !== false;
+  const hours = Math.max(1, Math.min(720, Number(req.body?.hours) || 24));
+  const out = shouldPause
+    ? chatbot.pauseContact(ws.id, cleanPhone, hours)
+    : chatbot.resumeContact(ws.id, cleanPhone);
+  audit(req, shouldPause ? 'CHATBOT_CONTACT_PAUSED' : 'CHATBOT_CONTACT_RESUMED', cleanPhone, shouldPause ? `Pausado por ${hours}h` : 'Reativado no chat ao vivo');
+  return res.json({ ok: true, phone: cleanPhone, ...out });
+});
+
+app.post('/v1/chatbot/conversations/:phone/reply', requireAuth, async (req, res) => {
+  try {
+    const ws = req.ctx.workspace;
+    const cfg = readConfig();
+    const rawPhone = String(req.params.phone || '').trim();
+    const cleanPhone = normalizePhone(rawPhone, ws.phonePrefix || cfg.phoneCountryPrefix) || rawPhone.replace(/\D/g, '');
+    const text = String(req.body?.text || '').trim();
+    const channelId = String(req.body?.channelId || '').trim();
+    const autoPause = req.body?.autoPause !== false;
+    if (!cleanPhone || !text) {
+      return res.status(400).json({ ok: false, error: 'Informe o contato e o texto da resposta.' });
+    }
+    const quota = store.getSendQuotaState(ws.id);
+    if (quota.exceeded) {
+      return res.status(402).json({ ok: false, error: quota.reason || 'Sem saldo disponível para enviar.' });
+    }
+    const result = await dispatchForWorkspace(
+      ws.id,
+      cleanPhone,
+      { text, humanPresence: true, splitBubbles: false },
+      cfg,
+      channelId
+    );
+    store.appendSendLog(ws.id, {
+      channelId: result.channelId || channelId || '',
+      at: new Date().toISOString(),
+      phone: cleanPhone,
+      name: String(req.body?.name || '').trim().slice(0, 60),
+      occasion: 'chatbot_manual',
+      message: text,
+      source: 'chatbot_manual',
+      ok: Boolean(result.ok),
+      status: result.status || 200,
+      response: result.ok ? 'Resposta manual no chat ao vivo' : String(result.response || ''),
+      mode: 'chatbot_manual',
+      provider: result.provider || cfg.transport,
+    });
+    if (!result.ok) {
+      return res.status(result.status || 400).json({ ok: false, error: result.response || 'Falha ao enviar resposta.' });
+    }
+    let pauseState = { paused: chatbot.isContactPaused(ws.id, cleanPhone), pausedUntil: '' };
+    if (autoPause) {
+      pauseState = chatbot.pauseContact(ws.id, cleanPhone, 24);
+    }
+    audit(req, 'CHATBOT_MANUAL_REPLY', cleanPhone, text.slice(0, 80));
+    return res.json({
+      ok: true,
+      phone: cleanPhone,
+      paused: pauseState.paused,
+      pausedUntil: pauseState.pausedUntil,
+      result,
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || String(err) });
@@ -6831,7 +6917,7 @@ const port = Number(process.env.PORT || legacyCfg0.port || 8080);
 
 const server = app.listen(port, async () => {
   console.log('');
-  console.log('Dispatch API v4.2.1 (Chatbot IA Texto + Audio Whisper + Termometro do Chip + Cofre Total + Voice Cloning Studio) no ar');
+  console.log('Dispatch API v4.2.2 (Chatbot IA Chat ao Vivo + Audio Whisper + Termometro do Chip + Cofre Total + Voice Cloning Studio) no ar');
   console.log(`  Painel:  http://localhost:${port}/`);
   console.log(`  Health:  http://localhost:${port}/health`);
   console.log(`  DB:      ${store.dbPath}`);
