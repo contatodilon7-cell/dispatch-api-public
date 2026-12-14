@@ -19,7 +19,7 @@ COPY public ./public
 COPY config.docker.json ./config.json
 
 RUN mkdir -p /app/data/wa-auth /app/data/wa-channels /app/data/logs /app/data/media /app/data/voices /app/data/voice-cache /app/data/whisper-cache /app/data/backups /app/data/chat-media /app/data/wa-avatars \
-  && chown -R node:node /app
+  && chown -R node:node /app/data /app/public /app/config.json
 
 USER node
 ENV NODE_ENV=production
