@@ -11,15 +11,15 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp" />
-  <link rel="stylesheet" href="/styles.css?v=21" />
-  <link rel="stylesheet" href="/hybrid.css?v=60" />
+  <link rel="stylesheet" href="/styles.css?v=22" />
+  <link rel="stylesheet" href="/hybrid.css?v=61" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
 
   <div class="global-bg" aria-hidden="true">
     <img id="globalBgImg" class="global-bg-img" alt="" />
-    <script src="/boot-art.js?v=6"></script>
+    <script src="/boot-art.js?v=7"></script>
     <div class="global-bg-scrim"></div>
   </div>
 
@@ -92,6 +92,15 @@
         <span class="btn-label">Arte</span>
       </button>
 
+      <button id="btnStealthMode" class="icon-btn stealth-toggle-btn" type="button" aria-pressed="false" title="Modo oculto White (Alt+O): esconde máscaras e aplica visual corporativo claro">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-6.5 0-10-8-10-8a19.77 19.77 0 0 1 5.06-6.94"/>
+          <path d="M9.9 4.24A10.7 10.7 0 0 1 12 4c6.5 0 10 8 10 8a19.72 19.72 0 0 1-2.16 3.19"/>
+          <line x1="2" y1="2" x2="22" y2="22"/>
+        </svg>
+        <span class="btn-label">Modo oculto</span>
+      </button>
+
       <button id="btnCustomize" class="icon-btn" type="button" aria-expanded="false" aria-controls="customizerDrawer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 3v3m0 12v3M3 12h3m12 0h3"/>
@@ -104,8 +113,21 @@
   </header>
 
   <!-- Full-Screen Art-Locked Login Overlay (Dispatch 01 Internacional) -->
-  <section id="authGateOverlay" class="auth-overlay" aria-label="Acesso ao painel Dispatch">
+  <section id="authGateOverlay" class="auth-overlay" aria-label="Acesso ao painel">
+    <button id="btnLoginStealth" class="login-stealth-pill" type="button" aria-pressed="false" title="Alternar modo corporativo claro (Alt+O)">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-6.5 0-10-8-10-8a19.77 19.77 0 0 1 5.06-6.94"/>
+        <path d="M9.9 4.24A10.7 10.7 0 0 1 12 4c6.5 0 10 8 10 8a19.72 19.72 0 0 1-2.16 3.19"/>
+        <line x1="2" y1="2" x2="22" y2="22"/>
+      </svg>
+      <span>Modo oculto</span>
+    </button>
     <div class="auth-art-stage">
+      <div class="stealth-login-header" aria-hidden="true">
+        <div class="stealth-login-badge">W</div>
+        <div class="stealth-login-title">Workspace Atendimento</div>
+        <div class="stealth-login-sub">Entre com suas credenciais corporativas para continuar</div>
+      </div>
       <img class="auth-art-img" src="/assets/dispatch-login-bg.webp?v=2" alt="Dispatch 01 Internacional" draggable="false" />
 
       <div id="loginStatus" class="auth-status-msg" data-status-base="auth-status-msg" role="alert" aria-live="assertive"></div>
@@ -359,7 +381,7 @@
       <div class="stage-visual-area">
         <div class="stage-canvas">
           <img id="stageImg" class="stage-img" alt="Arte oficial do painel Dispatch Ordem e Progresso" />
-          <script src="/boot-art.js?v=6"></script>
+          <script src="/boot-art.js?v=7"></script>
           <div class="stage-scrim"></div>
           <div class="stage-empty-badge" id="stageEmptyTitle">DISPATCH</div>
 
@@ -3975,7 +3997,20 @@
     </div>
 
     <div class="drawer-body">
-      <div class="drawer-group">
+      <div class="drawer-group stealth-drawer-card">
+        <div class="stealth-drawer-row">
+          <div class="stealth-drawer-copy">
+            <h3 class="drawer-group-title" style="margin:0 0 3px">Modo Oculto · Tema White</h3>
+            <p class="helper" style="margin:0">Esconde todas as máscaras, artes e fundo escuro, aplicando tema corporativo claro. Atalho rápido: <strong>Alt + O</strong>.</p>
+          </div>
+          <label class="toggle-wrap stealth-switch" for="chkStealthMode">
+            <input id="chkStealthMode" type="checkbox" />
+            <span class="toggle-track" aria-hidden="true"><i></i></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="drawer-group stealth-hide-section">
         <h3 class="drawer-group-title">Logo, símbolos e identidade BR</h3>
 
         <span class="drawer-sub-label" style="margin-top:0">Emblema / Logo (Anônimo &amp; Brasil)</span>
@@ -4047,30 +4082,39 @@
         </div>
       </div>
 
-      <div class="drawer-group theme-client-only">
-        <h3 class="drawer-group-title">Arte de fundo</h3>
-        <p class="helper" style="margin-top:0">Escolha uma arte. O zoom e a posição ficam logo abaixo.</p>
-        <div class="art-grid" role="group" aria-label="Artes do cliente">
-          <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-duo.webp" aria-pressed="false">
-            <img class="art-thumb" src="/assets/dispatch-art-duo.webp" alt="Duas máscaras com a bandeira" />
-            <span class="art-caption">Dupla</span>
-          </button>
-          <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-par.webp" aria-pressed="false">
-            <img class="art-thumb" src="/assets/dispatch-art-par.webp" alt="Par de máscaras" />
-            <span class="art-caption">Par</span>
-          </button>
-          <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-oficial.webp" aria-pressed="true">
-            <img class="art-thumb" src="/assets/dispatch-art-oficial.webp" alt="Máscara e bandeira" />
-            <span class="art-caption">Oficial</span>
-          </button>
+      <div class="drawer-group theme-client-only stealth-hide-section">
+        <div class="art-carousel-head">
+          <h3 class="drawer-group-title" style="margin:0">Arte de fundo</h3>
+          <div class="art-carousel-nav">
+            <span class="art-swipe-hint">arraste pro lado</span>
+            <button class="art-nav-btn" type="button" data-art-prev="client" aria-label="Arte anterior">‹</button>
+            <button class="art-nav-btn" type="button" data-art-next="client" aria-label="Próxima arte">›</button>
+          </div>
+        </div>
+        <p class="helper" style="margin-top:4px">Arraste para o lado para escolher. O zoom e a posição ficam logo abaixo.</p>
+        <div class="art-carousel-wrap">
+          <div class="art-grid" data-art-track="client" role="group" aria-label="Artes do cliente">
+            <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-duo.webp" aria-pressed="false">
+              <img class="art-thumb" src="/assets/dispatch-art-duo.webp" alt="Duas máscaras com a bandeira" draggable="false" />
+              <span class="art-caption">Dupla</span>
+            </button>
+            <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-par.webp" aria-pressed="false">
+              <img class="art-thumb" src="/assets/dispatch-art-par.webp" alt="Par de máscaras" draggable="false" />
+              <span class="art-caption">Par</span>
+            </button>
+            <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-oficial.webp" aria-pressed="true">
+              <img class="art-thumb" src="/assets/dispatch-art-oficial.webp" alt="Máscara e bandeira" draggable="false" />
+              <span class="art-caption">Oficial</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      <div class="drawer-group">
+      <div class="drawer-group stealth-hide-section">
         <h3 class="drawer-group-title">Ajuste da arte</h3>
         <div class="art-live-frame" aria-hidden="true">
           <img id="artLivePreview" class="art-live-img" alt="" />
-          <script src="/boot-art.js?v=6"></script>
+          <script src="/boot-art.js?v=7"></script>
           <div class="art-live-scrim"></div>
           <div class="art-live-glass"><span>Vidro do console</span></div>
         </div>
@@ -4096,25 +4140,35 @@
         </div>
       </div>
 
-      <div class="drawer-group theme-owner-only">
-        <h3 class="drawer-group-title">Arte de fundo</h3>
-        <div class="art-grid" role="group" aria-label="Fundo oficial">
-          <button class="art-card" type="button" data-bg-preset="/assets/dispatch-art-duo.webp" aria-pressed="false">
-            <img class="art-thumb" src="/assets/dispatch-art-duo.webp" alt="Duas máscaras com a bandeira" loading="lazy" />
-            <span class="art-caption">Dupla</span>
-          </button>
-          <button class="art-card" type="button" data-bg-preset="/assets/dispatch-art-par.webp" aria-pressed="false">
-            <img class="art-thumb" src="/assets/dispatch-art-par.webp" alt="Par de máscaras" loading="lazy" />
-            <span class="art-caption">Par</span>
-          </button>
-          <button class="art-card" type="button" data-bg-preset="/assets/dispatch-art-oficial.webp" aria-pressed="true">
-            <img class="art-thumb" src="/assets/dispatch-art-oficial.webp" alt="Máscara e bandeira" loading="lazy" />
-            <span class="art-caption">Oficial</span>
-          </button>
-          <button class="art-card" type="button" data-bg-preset="none" aria-pressed="false">
-            <div class="art-thumb-empty">#000000</div>
-            <span class="art-caption">Preto puro</span>
-          </button>
+      <div class="drawer-group theme-owner-only stealth-hide-section">
+        <div class="art-carousel-head">
+          <h3 class="drawer-group-title" style="margin:0">Arte de fundo</h3>
+          <div class="art-carousel-nav">
+            <span class="art-swipe-hint">arraste pro lado</span>
+            <button class="art-nav-btn" type="button" data-art-prev="owner" aria-label="Arte anterior">‹</button>
+            <button class="art-nav-btn" type="button" data-art-next="owner" aria-label="Próxima arte">›</button>
+          </div>
+        </div>
+        <p class="helper" style="margin-top:4px">Arraste para o lado para escolher. O zoom e a posição ficam acima.</p>
+        <div class="art-carousel-wrap">
+          <div class="art-grid" data-art-track="owner" role="group" aria-label="Fundo oficial">
+            <button class="art-card" type="button" data-bg-preset="/assets/dispatch-art-duo.webp" aria-pressed="false">
+              <img class="art-thumb" src="/assets/dispatch-art-duo.webp" alt="Duas máscaras com a bandeira" loading="lazy" draggable="false" />
+              <span class="art-caption">Dupla</span>
+            </button>
+            <button class="art-card" type="button" data-bg-preset="/assets/dispatch-art-par.webp" aria-pressed="false">
+              <img class="art-thumb" src="/assets/dispatch-art-par.webp" alt="Par de máscaras" loading="lazy" draggable="false" />
+              <span class="art-caption">Par</span>
+            </button>
+            <button class="art-card" type="button" data-bg-preset="/assets/dispatch-art-oficial.webp" aria-pressed="true">
+              <img class="art-thumb" src="/assets/dispatch-art-oficial.webp" alt="Máscara e bandeira" loading="lazy" draggable="false" />
+              <span class="art-caption">Oficial</span>
+            </button>
+            <button class="art-card" type="button" data-bg-preset="none" aria-pressed="false">
+              <div class="art-thumb-empty">#000000</div>
+              <span class="art-caption">Preto puro</span>
+            </button>
+          </div>
         </div>
 
         <details class="drawer-more">
@@ -4511,7 +4565,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=60" defer></script>
+  <script src="/app.js?v=61" defer></script>
   <script src="/workspace.js?v=38" defer></script>
   <script src="/voice-studio.js?v=12" defer></script>
 </body>

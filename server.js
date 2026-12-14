@@ -1175,6 +1175,7 @@ function lockClientPanelTheme(cfg) {
     bright: clampNum(base.bright, 30, 125, 100),
     scrim: clampNum(base.scrim, 0, 85, 14),
     stageOverlay: base.stageOverlay === 'limpo' ? 'limpo' : 'checker',
+    stealthMode: base.stealthMode === true,
   };
 }
 
@@ -2070,6 +2071,21 @@ function parseCookies(req) {
   return out;
 }
 
+function isSameOriginCookieMutation(req) {
+  const method = String(req.method || 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  const secSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (secSite === 'cross-site') return false;
+  const origin = String(req.headers.origin || '').trim();
+  if (origin) {
+    let originHost = '';
+    try { originHost = new URL(origin).host.toLowerCase(); } catch { return false; }
+    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+    if (expectedHost && originHost !== expectedHost) return false;
+  }
+  return true;
+}
+
 function setSessionCookie(req, res, token) {
   const isHttps = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
   const attrs = [
@@ -2077,6 +2093,7 @@ function setSessionCookie(req, res, token) {
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
+    'Priority=High',
     `Max-Age=${30 * 24 * 3600}`,
   ];
   if (isHttps) attrs.push('Secure');
@@ -2091,6 +2108,18 @@ function resolveRequestAuth(req) {
   const ip = extractClientIp(req);
   const cookies = parseCookies(req);
   if (cookies[SESSION_COOKIE]) {
+    if (!isSameOriginCookieMutation(req)) {
+      sec.recordEvent(req, {
+        category: 'tamper',
+        severity: 'high',
+        ruleId: 'CSRF_ORIGIN_BLOCKED',
+        score: 90,
+        ip,
+        payloadSnippet: `Bloqueio CSRF em ${req.method} ${req.path} (origin=${req.headers.origin || 'n/a'} site=${req.headers['sec-fetch-site'] || 'n/a'})`,
+        actionTaken: 'blocked',
+      });
+      return null;
+    }
     const ctx = store.getSessionContext(cookies[SESSION_COOKIE], ip);
     if (ctx) {
       const hijack = sec.checkSessionHijack(req, ctx);
@@ -2105,7 +2134,8 @@ function resolveRequestAuth(req) {
     }
   }
   const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
-  const gotKey = req.header('x-api-key') || req.header('x-panel-token') || req.query.key || (bearer.startsWith('dsp_') ? bearer : '') || '';
+  const queryKey = process.env.ALLOW_QUERY_API_KEY === '1' ? req.query.key : '';
+  const gotKey = req.header('x-api-key') || req.header('x-panel-token') || queryKey || (bearer.startsWith('dsp_') ? bearer : '') || '';
   if (gotKey) {
     // Canary Token detection (planted trap keys trigger instant critical alarm + auto-ban)
     if (sec.checkCanaryKey(req, gotKey)) {
@@ -2142,7 +2172,7 @@ function requireAuth(req, res, next) {
   req.ctx = ctx;
   if (ctx.accessLocked && ctx.user?.role !== 'admin') {
     const p = String(req.path || req.originalUrl || '');
-    const allowedWhenLocked = /^\/v1\/(auth|billing|health|status|theme|workspace\/theme)(\/|$)/.test(p);
+    const allowedWhenLocked = /^\/v1\/(auth|billing|health|status|theme|panel-config|workspace\/theme)(\/|$)/.test(p);
     if (!allowedWhenLocked) {
       return res.status(402).json({
         ok: false,
@@ -2207,12 +2237,25 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(sec.headersMiddleware);
 app.use(sec.banGateMiddleware);
-app.use(express.json({
+const jsonSmallParser = express.json({
+  limit: '512kb',
+  verify: (req, _res, buf) => {
+    if (buf && buf.length) req.rawBody = buf.toString('utf8');
+  },
+});
+const jsonLargeUploadParser = express.json({
   limit: '34mb',
   verify: (req, _res, buf) => {
     if (buf && buf.length && buf.length <= 2 * 1024 * 1024) req.rawBody = buf.toString('utf8');
   },
-}));
+});
+app.use((req, res, next) => {
+  const p = String(req.path || '');
+  if (/^\/v1\/(media|messages|campaign|panel-config|admin\/backups|whatsapp|bases)(\/|$)/i.test(p)) {
+    return jsonLargeUploadParser(req, res, next);
+  }
+  return jsonSmallParser(req, res, next);
+});
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(sec.honeypotAndSensorMiddleware);
 
@@ -2260,6 +2303,8 @@ app.get('/sys-core/init.js', (_req, res) => {
 
 app.post('/v1/decoy/telemetry', (req, res) => {
   const ip = extractClientIp(req);
+  const rate = sec.checkRateLimit('decoy_telemetry', ip, 8, 60_000);
+  if (!rate.allowed) return res.status(204).end();
   const cfg = sec.getConfig();
   const stage = String(req.body?.stage || 'visit').slice(0, 24);
   const fp = req.body?.fp && typeof req.body.fp === 'object' ? req.body.fp : {};

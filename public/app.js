@@ -170,6 +170,7 @@
     flagBar: 'brasil',
     consoleWidth: 0,
     consoleAutoHover: false,
+    stealthMode: false,
     updatedAt: 0,
   };
 
@@ -427,9 +428,17 @@
 
   const CLEAN_LOGIN_FAVICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' fill='none'%3E%3Crect width='40' height='40' rx='10' fill='%23070B09'/%3E%3Crect x='1' y='1' width='38' height='38' rx='9' stroke='%2300C247' stroke-opacity='.35'/%3E%3Cpath d='M11 11H21.5C26.75 11 30 14.55 30 20C30 25.45 26.75 29 21.5 29H11V11Z' stroke='%23F3F6F4' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M16.5 20H24.5M21.5 16.5L25 20L21.5 23.5' stroke='%2300C247' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E";
 
+  const STEALTH_FAVICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' fill='none'%3E%3Crect width='40' height='40' rx='10' fill='%232563EB'/%3E%3Crect x='10' y='11' width='8' height='8' rx='2' fill='%23FFFFFF'/%3E%3Crect x='22' y='11' width='8' height='8' rx='2' fill='%23FFFFFF' fill-opacity='.78'/%3E%3Crect x='10' y='22' width='8' height='7' rx='2' fill='%23FFFFFF' fill-opacity='.78'/%3E%3Crect x='22' y='22' width='8' height='7' rx='2' fill='%23FFFFFF'/%3E%3C/svg%3E";
+  const STEALTH_BRAND_SVG = `<svg viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#2563EB"/><rect x="10" y="11" width="8" height="8" rx="2" fill="#FFFFFF"/><rect x="22" y="11" width="8" height="8" rx="2" fill="#FFFFFF" fill-opacity="0.78"/><rect x="10" y="22" width="8" height="7" rx="2" fill="#FFFFFF" fill-opacity="0.78"/><rect x="22" y="22" width="8" height="7" rx="2" fill="#FFFFFF"/></svg>`;
+
   function updateFaviconFromLogo() {
     const fav = $('dynFavicon');
     if (!fav) return;
+    if (themeCfg.stealthMode) {
+      fav.type = 'image/svg+xml';
+      fav.href = STEALTH_FAVICON;
+      return;
+    }
     if (!sessionAuthed) {
       fav.type = 'image/png';
       fav.href = '/assets/mask-br-3d.png?v=2';
@@ -441,6 +450,12 @@
   }
 
   function renderLogoVisuals() {
+    if (themeCfg.stealthMode) {
+      $('brandMarkInner').innerHTML = STEALTH_BRAND_SVG;
+      $('stageSigilLogo').innerHTML = '';
+      updateFaviconFromLogo();
+      return;
+    }
     const html = makeLogoHtml(themeCfg.logoPreset || 'anon-br');
     $('brandMarkInner').innerHTML = html;
     $('stageSigilLogo').innerHTML = html;
@@ -448,7 +463,7 @@
   }
 
   function renderSymbols() {
-    const pack = SYMBOL_PACKS[themeCfg.symbolPack] || SYMBOL_PACKS['anon-br'];
+    const pack = themeCfg.stealthMode ? SYMBOL_PACKS['tatico'] : (SYMBOL_PACKS[themeCfg.symbolPack] || SYMBOL_PACKS['anon-br']);
     document.querySelectorAll('[data-sym]').forEach((el) => {
       el.innerHTML = pack[el.dataset.sym] || '';
     });
@@ -475,6 +490,7 @@
     const cw = Number(merged.consoleWidth || 0);
     merged.consoleWidth = Number.isFinite(cw) && cw >= 420 ? Math.min(1320, Math.round(cw)) : 0;
     merged.consoleAutoHover = Boolean(merged.consoleAutoHover);
+    merged.stealthMode = Boolean(merged.stealthMode);
     return merged;
   }
 
@@ -644,6 +660,7 @@
       bright: clampNum(stored.bright, 30, 125, 100),
       scrim: clampNum(stored.scrim, 0, 85, 14),
       stageOverlay: stored.stageOverlay === 'limpo' ? 'limpo' : 'checker',
+      stealthMode: Boolean(stored.stealthMode),
     };
   }
 
@@ -685,18 +702,27 @@
     const view = themeOwner ? stored : clientThemeView(stored);
     themeCfg = view;
     const root = document.documentElement;
+    const isStealth = Boolean(themeCfg.stealthMode);
+    window.__bootStealth = isStealth;
+    if (isStealth) {
+      root.setAttribute('data-stealth', '1');
+    } else {
+      root.removeAttribute('data-stealth');
+    }
+    try { localStorage.setItem('dispatch_stealth_v1', isStealth ? '1' : '0'); } catch {}
+
     root.setAttribute('data-theme', themeCfg.theme);
-    root.setAttribute('data-font', themeCfg.fontPack);
-    root.setAttribute('data-layout', themeCfg.layout);
+    root.setAttribute('data-font', isStealth ? 'imperial' : themeCfg.fontPack);
+    root.setAttribute('data-layout', isStealth ? 'wide' : themeCfg.layout);
     root.setAttribute('data-fit', themeCfg.fit);
-    root.setAttribute('data-logo-frame', themeCfg.logoFrame);
-    root.setAttribute('data-flag-bar', themeCfg.flagBar);
+    root.setAttribute('data-logo-frame', isStealth ? 'livre' : themeCfg.logoFrame);
+    root.setAttribute('data-flag-bar', isStealth ? 'off' : themeCfg.flagBar);
     root.setAttribute('data-motto-style', themeCfg.mottoStyle);
-    root.setAttribute('data-symbols', themeCfg.symbolPack);
+    root.setAttribute('data-symbols', isStealth ? 'tatico' : themeCfg.symbolPack);
     root.setAttribute('data-stage-overlay', themeCfg.stageOverlay);
 
-    const accentHex = themeCfg.customAccent || (THEME_ACCENTS[themeCfg.theme]?.hex || '#00C247');
-    const accentInk = themeCfg.customAccent ? contrastInk(themeCfg.customAccent) : (THEME_ACCENTS[themeCfg.theme]?.ink || '#031509');
+    const accentHex = isStealth ? '#2563EB' : (themeCfg.customAccent || (THEME_ACCENTS[themeCfg.theme]?.hex || '#00C247'));
+    const accentInk = isStealth ? '#FFFFFF' : (themeCfg.customAccent ? contrastInk(themeCfg.customAccent) : (THEME_ACCENTS[themeCfg.theme]?.ink || '#031509'));
 
     root.style.setProperty('--accent', accentHex);
     root.style.setProperty('--accent-rgb', hexToRgb(accentHex));
@@ -729,7 +755,7 @@
 
     const stageImg = $('stageImg');
     const globalBgImg = $('globalBgImg');
-    if (!themeCfg.bgSrc || themeCfg.bgSrc === 'none') {
+    if (isStealth || !themeCfg.bgSrc || themeCfg.bgSrc === 'none') {
       stageImg.dataset.empty = '1';
       globalBgImg.dataset.empty = '1';
       stageImg.removeAttribute('src');
@@ -742,7 +768,7 @@
     }
     const livePrev = $('artLivePreview');
     if (livePrev) {
-      if (!themeCfg.bgSrc || themeCfg.bgSrc === 'none') {
+      if (isStealth || !themeCfg.bgSrc || themeCfg.bgSrc === 'none') {
         livePrev.dataset.empty = '1';
         livePrev.removeAttribute('src');
       } else {
@@ -767,23 +793,23 @@
       liveGlass.style.setProperty('-webkit-backdrop-filter', 'blur(' + blurPx + 'px) saturate(140%)', 'important');
     }
 
-    const t = (themeCfg.title || 'DISPATCH').trim();
-    const tag = (themeCfg.tag || '').trim();
-    const motto = (themeCfg.motto || '').trim();
+    const t = isStealth ? 'WORKSPACE' : (themeCfg.title || 'DISPATCH').trim();
+    const tag = isStealth ? '' : (themeCfg.tag || '').trim();
+    const motto = isStealth ? '' : (themeCfg.motto || '').trim();
     const wordsHtml = buildFlagWordsHtml(motto);
 
     $('brandTitleEl').textContent = t;
     $('stageEmptyTitle').textContent = t;
     if ($('authCardTitle')) $('authCardTitle').textContent = t;
     const sessionTag = String(window.__dispatchSessionTag || '').trim();
-    const shownTag = sessionTag || tag;
+    const shownTag = isStealth ? (sessionTag || 'CRM') : (sessionTag || tag);
     $('brandTagEl').textContent = shownTag;
     $('brandTagEl').style.display = shownTag ? '' : 'none';
     $('stageSigilTag').textContent = tag || t;
     $('stageRibbonTag').textContent = tag || t;
 
     const mottoEl = $('brandMottoEl');
-    if (motto) {
+    if (motto && !isStealth) {
       mottoEl.style.display = '';
       mottoEl.setAttribute('aria-label', motto);
       mottoEl.innerHTML = `<span class="motto-words">${wordsHtml}</span>`;
@@ -794,7 +820,24 @@
       $('stageSigilMotto').innerHTML = '';
       $('stageRibbonMotto').innerHTML = '';
     }
-    document.title = 'DispatchBrazil';
+    document.title = isStealth ? 'Workspace · Atendimento' : 'DispatchBrazil';
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', isStealth ? '#FFFFFF' : '#050706');
+
+    const chkStealth = $('chkStealthMode');
+    if (chkStealth) chkStealth.checked = isStealth;
+    const btnStealth = $('btnStealthMode');
+    if (btnStealth) {
+      btnStealth.setAttribute('aria-pressed', String(isStealth));
+      const lbl = btnStealth.querySelector('.btn-label');
+      if (lbl) lbl.textContent = isStealth ? 'Oculto ativo' : 'Modo oculto';
+    }
+    const btnLoginStealth = $('btnLoginStealth');
+    if (btnLoginStealth) {
+      btnLoginStealth.setAttribute('aria-pressed', String(isStealth));
+      const sp = btnLoginStealth.querySelector('span');
+      if (sp) sp.textContent = isStealth ? 'Sair do modo oculto' : 'Modo oculto';
+    }
 
     renderLogoVisuals();
     renderSymbols();
@@ -893,7 +936,11 @@
         localSaved = { ...prev, stageOverlay: 'checker' };
       }
     }
-    applyTheme(localSaved || DEFAULT_THEME, false);
+    const bootStealthPref = localStorage.getItem('dispatch_stealth_v1');
+    const initialCfg = { ...(localSaved || DEFAULT_THEME) };
+    if (bootStealthPref === '1') initialCfg.stealthMode = true;
+    else if (bootStealthPref === '0') initialCfg.stealthMode = false;
+    applyTheme(initialCfg, false);
   } catch {
     applyTheme(DEFAULT_THEME, false);
   }
@@ -1310,6 +1357,7 @@
     img.src = src;
     img.alt = 'Arte ' + label;
     img.loading = 'lazy';
+    img.draggable = false;
     const cap = document.createElement('span');
     cap.className = 'art-caption';
     cap.textContent = label;
@@ -1327,13 +1375,161 @@
       adminArtGrid.insertBefore(makeArtCard(src, 'bgPreset', label), blank);
     }
   });
+  // Re-sync aria-pressed on dynamically appended cards
+  document.querySelectorAll('[data-bg-preset]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.bgPreset === themeCfg.bgSrc));
+  });
+  document.querySelectorAll('[data-client-bg]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.clientBg === themeCfg.bgSrc));
+  });
+
+  // Apple-fluid 1:1 horizontal drag/swipe + momentum projection for Art carousels
+  function centerSelectedArtCard(track, smooth = false) {
+    if (!track) return;
+    const active = track.querySelector('.art-card[aria-pressed="true"]');
+    if (!active) return;
+    const targetLeft = active.offsetLeft - (track.clientWidth - active.offsetWidth) / 2;
+    track.scrollTo({ left: Math.max(0, targetLeft), behavior: smooth ? 'smooth' : 'auto' });
+  }
+
+  function initHorizontalArtCarousel(track) {
+    if (!track) return;
+    let pointerId = null;
+    let startX = 0;
+    let startScroll = 0;
+    let dragging = false;
+    let suppressClickUntil = 0;
+    let samples = [];
+
+    track.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') return; // let native iOS/Android 120fps touch scroll-snap handle finger swipes
+      if (e.button !== 0) return;
+      pointerId = e.pointerId;
+      startX = e.clientX;
+      startScroll = track.scrollLeft;
+      dragging = false;
+      samples = [{ x: e.clientX, t: performance.now() }];
+    });
+
+    track.addEventListener('pointermove', (e) => {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      const dx = e.clientX - startX;
+      if (!dragging && Math.abs(dx) > 7) {
+        dragging = true;
+        track.classList.add('is-dragging');
+        try { track.setPointerCapture(pointerId); } catch {}
+      }
+      if (dragging) {
+        e.preventDefault();
+        track.scrollLeft = startScroll - dx;
+        const now = performance.now();
+        samples.push({ x: e.clientX, t: now });
+        while (samples.length > 6 && now - samples[0].t > 90) samples.shift();
+      }
+    });
+
+    function finishPointerDrag(e) {
+      if (pointerId === null || (e && e.pointerId !== pointerId)) return;
+      const wasDragging = dragging;
+      if (wasDragging) {
+        suppressClickUntil = performance.now() + 180;
+        track.classList.remove('is-dragging');
+        try { track.releasePointerCapture(pointerId); } catch {}
+        // Momentum projection: project resting position from release velocity
+        if (samples.length >= 2) {
+          const first = samples[0];
+          const last = samples[samples.length - 1];
+          const dt = Math.max(8, last.t - first.t);
+          const velocityPxPerSec = ((first.x - last.x) / dt) * 1000;
+          if (Math.abs(velocityPxPerSec) > 120) {
+            const decel = 0.992;
+            const projectedDelta = (velocityPxPerSec / 1000) * decel / (1 - decel);
+            const rawTarget = track.scrollLeft + projectedDelta * 0.42;
+            const step = 166;
+            const snapped = Math.round(rawTarget / step) * step;
+            track.scrollTo({ left: Math.max(0, snapped), behavior: 'smooth' });
+          }
+        }
+      }
+      pointerId = null;
+      dragging = false;
+      samples = [];
+    }
+
+    track.addEventListener('pointerup', finishPointerDrag);
+    track.addEventListener('pointercancel', finishPointerDrag);
+
+    track.addEventListener('click', (e) => {
+      if (performance.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    track.addEventListener('wheel', (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && track.scrollWidth > track.clientWidth) {
+        e.preventDefault();
+        track.scrollLeft += e.deltaY;
+      }
+    }, { passive: false });
+
+    requestAnimationFrame(() => centerSelectedArtCard(track, false));
+  }
+
+  initHorizontalArtCarousel(clientArtGrid);
+  initHorizontalArtCarousel(adminArtGrid);
+
+  document.querySelectorAll('[data-art-prev], [data-art-next]').forEach((navBtn) => {
+    navBtn.addEventListener('click', () => {
+      const isPrev = navBtn.hasAttribute('data-art-prev');
+      const kind = navBtn.getAttribute('data-art-prev') || navBtn.getAttribute('data-art-next');
+      const track = kind === 'client' ? clientArtGrid : adminArtGrid;
+      if (!track) return;
+      const step = Math.max(166, Math.round(track.clientWidth * 0.72));
+      track.scrollBy({ left: isPrev ? -step : step, behavior: 'smooth' });
+    });
+  });
+
+  function toggleStealthMode(forceVal) {
+    const nextVal = typeof forceVal === 'boolean' ? forceVal : !themeCfg.stealthMode;
+    applyTheme({ ...themeCfg, stealthMode: nextVal }, true);
+    saveClientThemeNow(nextVal ? 'Modo oculto White ativado.' : 'Visual original restaurado.');
+    if (!nextVal) {
+      requestAnimationFrame(() => {
+        centerSelectedArtCard(clientArtGrid, false);
+        centerSelectedArtCard(adminArtGrid, false);
+      });
+    }
+  }
+
+  $('btnStealthMode')?.addEventListener('click', () => toggleStealthMode());
+  $('btnLoginStealth')?.addEventListener('click', () => toggleStealthMode());
+  $('chkStealthMode')?.addEventListener('change', (e) => toggleStealthMode(Boolean(e.target.checked)));
+
+  window.addEventListener('keydown', (e) => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'o' || e.key === 'O' || e.key === 'w' || e.key === 'W')) {
+      e.preventDefault();
+      toggleStealthMode();
+    }
+  });
+
+  $('btnCustomize')?.addEventListener('click', () => {
+    setTimeout(() => {
+      centerSelectedArtCard(clientArtGrid, false);
+      centerSelectedArtCard(adminArtGrid, false);
+    }, 60);
+  });
 
   document.querySelectorAll('[data-bg-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => applyTheme({ ...themeCfg, bgSrc: btn.dataset.bgPreset }));
+    btn.addEventListener('click', () => {
+      applyTheme({ ...themeCfg, bgSrc: btn.dataset.bgPreset });
+      centerSelectedArtCard(adminArtGrid, true);
+    });
   });
   document.querySelectorAll('[data-client-bg]').forEach((btn) => {
     btn.addEventListener('click', () => {
       applyTheme({ ...themeCfg, bgSrc: btn.dataset.clientBg });
+      centerSelectedArtCard(clientArtGrid, true);
       saveClientThemeNow('Arte salva nesta conta.');
     });
   });

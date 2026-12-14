@@ -103,26 +103,59 @@ export function isPrivateOrLocalIp(ip) {
   return false;
 }
 
+export function isTrustedCloudflareProxy(req) {
+  if (process.env.TRUST_CLOUDFLARE_PROXY !== '1') return false;
+  const peer = normalizeIp(req?.socket?.remoteAddress || '');
+  return isPrivateOrLocalIp(peer);
+}
+
+export function trustedCfCountry(req) {
+  if (!req || !isTrustedCloudflareProxy(req)) return '';
+  const cc = String(req.headers['cf-ipcountry'] || '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(cc) && cc !== 'XX' && cc !== 'T1' ? cc : '';
+}
+
+export function isSafeOutboundWebhookUrl(rawUrl) {
+  const str = String(rawUrl || '').trim();
+  if (!str) return false;
+  let parsed;
+  try {
+    parsed = new URL(str);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = String(parsed.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host === 'host.docker.internal') {
+    return false;
+  }
+  if (isPrivateOrLocalIp(host) || /^169\.254\./.test(host) || /^127\./.test(host) || /^0\./.test(host)) {
+    return false;
+  }
+  return true;
+}
+
 export function extractClientIp(req) {
-  const candidates = [
-    req.headers['cf-connecting-ip'],
-    req.headers['true-client-ip'],
-    req.headers['x-real-ip'],
-    req.headers['x-forwarded-for'],
-    req.ip,
-    req.socket?.remoteAddress,
-  ];
-  for (const c of candidates) {
-    if (!c) continue;
-    const parts = String(c).split(',').map((x) => normalizeIp(x)).filter(Boolean);
-    const pub = parts.find((p) => p && !isPrivateOrLocalIp(p));
-    if (pub) return pub;
+  // Never trust client-spoofable CF-Connecting-IP / True-Client-IP unless explicitly behind verified Cloudflare proxy
+  if (isTrustedCloudflareProxy(req)) {
+    const cfIp = normalizeIp(req.headers['cf-connecting-ip'] || '');
+    if (cfIp && cfIp !== '0.0.0.0' && !isPrivateOrLocalIp(cfIp)) return cfIp;
   }
-  for (const c of candidates) {
-    if (!c) continue;
-    const norm = normalizeIp(c);
-    if (norm && norm !== '0.0.0.0') return norm;
+  // Express req.ip honors app.set('trust proxy', 1) using the rightmost hop set by local Traefik
+  if (req?.ip) {
+    const expressIp = normalizeIp(req.ip);
+    if (expressIp && expressIp !== '0.0.0.0') return expressIp;
   }
+  const xff = String(req?.headers?.['x-forwarded-for'] || '');
+  if (xff) {
+    const parts = xff.split(',').map((x) => normalizeIp(x)).filter((x) => x && x !== '0.0.0.0');
+    for (let i = parts.length - 1; i >= 0; i--) {
+      if (!isPrivateOrLocalIp(parts[i])) return parts[i];
+    }
+    if (parts.length) return parts[parts.length - 1];
+  }
+  const sockIp = normalizeIp(req?.socket?.remoteAddress || '');
+  if (sockIp && sockIp !== '0.0.0.0') return sockIp;
   return '127.0.0.1';
 }
 
@@ -413,7 +446,11 @@ export function createSecurityEngine({ store, waManager }) {
       adminAllowedCountries: cleanCountries,
       adminWhitelistOnly: patch.adminWhitelistOnly !== undefined ? Boolean(patch.adminWhitelistOnly) : cur.adminWhitelistOnly,
       alertWhatsappPhone: patch.alertWhatsappPhone !== undefined ? String(patch.alertWhatsappPhone || '').replace(/\D/g, '').slice(0, 20) : cur.alertWhatsappPhone,
-      alertWebhookUrl: patch.alertWebhookUrl !== undefined ? String(patch.alertWebhookUrl || '').trim().slice(0, 400) : cur.alertWebhookUrl,
+      alertWebhookUrl: patch.alertWebhookUrl !== undefined
+        ? (String(patch.alertWebhookUrl || '').trim() === ''
+            ? ''
+            : (isSafeOutboundWebhookUrl(patch.alertWebhookUrl) ? String(patch.alertWebhookUrl).trim().slice(0, 400) : cur.alertWebhookUrl))
+        : cur.alertWebhookUrl,
       alertMinSeverity: ['medium', 'high', 'critical'].includes(patch.alertMinSeverity) ? patch.alertMinSeverity : cur.alertMinSeverity,
     };
     store.platformSet('security_config', next);
@@ -496,7 +533,7 @@ export function createSecurityEngine({ store, waManager }) {
       }
     }
 
-    if (cfg.alertWebhookUrl && /^https?:\/\//i.test(cfg.alertWebhookUrl)) {
+    if (cfg.alertWebhookUrl && isSafeOutboundWebhookUrl(cfg.alertWebhookUrl)) {
       try {
         const isDiscord = /discord(app)?\.com\/api\/webhooks\//i.test(cfg.alertWebhookUrl);
         const payload = isDiscord
@@ -535,7 +572,7 @@ export function createSecurityEngine({ store, waManager }) {
         results.whatsapp = { ok: false, error: err?.message || String(err) };
       }
     }
-    if (cfg.alertWebhookUrl && /^https?:\/\//i.test(cfg.alertWebhookUrl)) {
+    if (cfg.alertWebhookUrl && isSafeOutboundWebhookUrl(cfg.alertWebhookUrl)) {
       try {
         const isDiscord = /discord(app)?\.com\/api\/webhooks\//i.test(cfg.alertWebhookUrl);
         const payload = isDiscord
@@ -558,7 +595,7 @@ export function createSecurityEngine({ store, waManager }) {
   function recordEvent(req, details = {}) {
     const ip = details.ip || extractClientIp(req);
     const cached = store.getIpIntelCache(ip);
-    const cfCountry = req ? String(req.headers['cf-ipcountry'] || '') : '';
+    const cfCountry = trustedCfCountry(req);
     const extraHeaders = details.headersExtra && typeof details.headersExtra === 'object' ? details.headersExtra : {};
     const event = store.insertSecurityEvent({
       category: details.category || 'probe',
@@ -650,7 +687,7 @@ export function createSecurityEngine({ store, waManager }) {
     const curUa = extractUaFamily(req.headers['user-agent'] || '');
     const initCountry = String(ctx.sessionMeta.initialCountry || '').toUpperCase();
     const cachedGeo = store.getIpIntelCache(ip);
-    const curCountry = String(req.headers['cf-ipcountry'] || cachedGeo?.countryCode || cachedGeo?.country || '').toUpperCase();
+    const curCountry = String(trustedCfCountry(req) || cachedGeo?.countryCode || cachedGeo?.country || '').toUpperCase();
 
     const ipChanged = Boolean(initIp && ip && initIp !== ip);
     const uaChanged = Boolean(initUa && curUa && initUa !== curUa);
@@ -696,7 +733,7 @@ export function createSecurityEngine({ store, waManager }) {
     const allowedList = String(cfg.adminAllowedCountries || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
     if (allowedList.length) {
       const cached = store.getIpIntelCache(ip);
-      const cc = String(req.headers['cf-ipcountry'] || cached?.countryCode || '').trim().toUpperCase();
+      const cc = String(trustedCfCountry(req) || cached?.countryCode || '').trim().toUpperCase();
       if (cc && cc.length === 2 && !allowedList.includes(cc)) {
         recordEvent(req, {
           category: 'auth_fail',
