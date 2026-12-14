@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
 COPY package.json ./
-RUN npm install --omit=dev
+RUN npm install --omit=dev --fetch-retries=5 --fetch-retry-mintimeout=2000 --fetch-retry-maxtimeout=15000 || (sleep 3 && npm install --omit=dev --fetch-retries=5)
 
 COPY server.js whatsapp.js wa-manager.js personalizer.js db.js webhooks.js security.js totp.js split-engine.js voice-engine.js cloud-backup.js ops-billing.js backup-vault.js chatbot-engine.js ./
 COPY public ./public
