@@ -367,9 +367,9 @@ html[data-logo-frame="livre"] .brand-mark {
   padding-left: 12px;
   border-left: 1px solid var(--line-strong);
   font-family: var(--font-motto);
-  font-size: 0.84rem;
+  font-size: 0.78rem;
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   line-height: 1;
   white-space: nowrap;
