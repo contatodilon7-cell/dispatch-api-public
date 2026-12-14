@@ -642,6 +642,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     addColIfMissing('webhook_events', 'attributed_send_log_id', 'attributed_send_log_id INTEGER NOT NULL DEFAULT 0');
 
     addColIfMissing('send_logs', 'media_kind', "media_kind TEXT NOT NULL DEFAULT ''");
+    addColIfMissing('send_logs', 'media_file', "media_file TEXT NOT NULL DEFAULT ''");
     addColIfMissing('incoming_replies', 'media_type', "media_type TEXT NOT NULL DEFAULT ''");
     addColIfMissing('incoming_replies', 'media_file', "media_file TEXT NOT NULL DEFAULT ''");
     addColIfMissing('incoming_replies', 'payment_claim', 'payment_claim INTEGER NOT NULL DEFAULT 0');
@@ -2059,8 +2060,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   // ---- Logs & Cooldown ----
   function appendSendLog(workspaceId, entry) {
     const res = db.prepare(`
-      INSERT INTO send_logs (workspace_id, channel_id, at, phone, name, occasion, message, source, ok, status, response, mode, provider, media_kind)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO send_logs (workspace_id, channel_id, at, phone, name, occasion, message, source, ok, status, response, mode, provider, media_kind, media_file)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       workspaceId,
       String(entry.channelId || ''),
@@ -2075,7 +2076,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       String(entry.response || '').slice(0, 2000),
       String(entry.mode || 'manual'),
       String(entry.provider || 'whatsapp'),
-      String(entry.mediaKind || '')
+      String(entry.mediaKind || ''),
+      String(entry.mediaFile || '').slice(0, 180)
     );
     if (entry.ok) incrementSendUsage(workspaceId, 1);
     return Number(res.lastInsertRowid || 0);
@@ -2101,6 +2103,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         mode: r.mode,
         provider: r.provider,
         mediaKind: r.media_kind || '',
+        mediaFile: r.media_file || '',
       }));
   }
 

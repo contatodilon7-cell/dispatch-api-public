@@ -240,7 +240,17 @@
   max-height: 310px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+.ip18-wa-wall::-webkit-scrollbar {
+  width: 3px;
+}
+.ip18-wa-wall::-webkit-scrollbar-track {
+  background: transparent;
+}
+.ip18-wa-wall::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
 }
 .preview-item {
   padding: 9px 11px;
@@ -1988,7 +1998,17 @@ input[type="datetime-local"]:focus {
   padding: 10px 4px 4px;
   overflow-x: auto;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+.ip18-wa-wall::-webkit-scrollbar {
+  width: 3px;
+}
+.ip18-wa-wall::-webkit-scrollbar-track {
+  background: transparent;
+}
+.ip18-wa-wall::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
 }
 .ov-bar-col {
   flex: 1 0 34px;
@@ -5711,7 +5731,17 @@ html[data-symbols="limpo"] .ui-ico {
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.045' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 22h16v11H24l-5 4v-4h-1z'/%3E%3Ccircle cx='82' cy='26' r='8'/%3E%3Cpath d='M78 26l3 3 5-5'/%3E%3Cpath d='M26 78c4-6 12-6 16 0-4 6-12 6-16 0z'/%3E%3Crect x='76' y='72' width='18' height='13' rx='3'/%3E%3Cpath d='M82 76v5l4-2.5z'/%3E%3Ccircle cx='52' cy='54' r='4'/%3E%3Cpath d='M52 100l3 5h-6z'/%3E%3C/g%3E%3C/svg%3E");
   background-size: auto, 120px 120px;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+.ip18-wa-wall::-webkit-scrollbar {
+  width: 3px;
+}
+.ip18-wa-wall::-webkit-scrollbar-track {
+  background: transparent;
+}
+.ip18-wa-wall::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
 }
 .ip18-e2e-banner {
   align-self: center;
@@ -5789,14 +5819,15 @@ html[data-symbols="limpo"] .ui-ico {
 /* Native WhatsApp iOS Dark Message Blocks & Grouping */
 .lc-bubble {
   position: relative;
-  max-width: 82%;
-  padding: 6px 9px 6px 10px;
-  border-radius: 15px;
-  font-size: 0.83rem;
-  line-height: 1.36;
+  width: fit-content;
+  max-width: 80%;
+  padding: 6px 10px 7px 11px;
+  border-radius: 17px;
+  font-size: 0.85rem;
+  line-height: 1.34;
   color: #e9edef;
   word-break: break-word;
-  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.3);
 }
 .lc-bubble.is-group-start {
   margin-top: 8px;
@@ -5808,44 +5839,46 @@ html[data-symbols="limpo"] .ui-ico {
   align-self: flex-start;
   background: #202c33;
   color: #e9edef;
-  margin-left: 4px;
+  margin-left: 5px;
 }
-.lc-bubble.is-in.is-group-start {
-  border-top-left-radius: 2px;
+.lc-bubble.is-in.is-group-end {
+  border-bottom-left-radius: 4px;
 }
 .lc-bubble.is-out {
   align-self: flex-end;
   background: #005c4b;
   color: #e9edef;
-  margin-right: 4px;
+  margin-right: 5px;
 }
-.lc-bubble.is-out.is-group-start {
-  border-top-right-radius: 2px;
+.lc-bubble.is-out.is-group-end {
+  border-bottom-right-radius: 4px;
 }
 .lc-tail {
   position: absolute;
-  top: 0;
-  width: 8px;
-  height: 13px;
+  bottom: 0;
+  width: 11px;
+  height: 16px;
   pointer-events: none;
 }
-.lc-tail-in {
-  left: -7px;
+.lc-tail-ios-in {
+  left: -6px;
   color: #202c33;
 }
-.lc-tail-out {
-  right: -7px;
+.lc-tail-ios-out {
+  right: -6px;
   color: #005c4b;
 }
 
-/* Text bubble with authentic inline bottom-right timestamp + blue double check */
+/* Text bubble with authentic compact inline bottom-right timestamp (HH:MM) + blue double check */
 .lc-text-flow {
   position: relative;
-  white-space: pre-wrap;
+  white-space: normal;
+  line-height: 1.34;
 }
 .lc-bubble-text {
-  font-size: 0.83rem;
-  line-height: 1.36;
+  white-space: pre-wrap;
+  font-size: 0.85rem;
+  line-height: 1.34;
   color: #e9edef;
 }
 .lc-wa-link {
@@ -5855,7 +5888,7 @@ html[data-symbols="limpo"] .ui-ico {
 }
 .lc-inline-spacer {
   display: inline-block;
-  width: 74px;
+  width: 68px;
   height: 1px;
 }
 .lc-bubble.is-in .lc-inline-spacer {
@@ -5865,7 +5898,7 @@ html[data-symbols="limpo"] .ui-ico {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 0.64rem;
+  font-size: 0.65rem;
   line-height: 1;
   color: rgba(233, 237, 239, 0.64);
   white-space: nowrap;
@@ -5874,10 +5907,37 @@ html[data-symbols="limpo"] .ui-ico {
   color: #8696a0;
 }
 .lc-text-flow .lc-bubble-foot,
-.lc-photo-caption .lc-bubble-foot {
+.lc-photo-caption .lc-bubble-foot,
+.lc-media-stub .lc-bubble-foot {
   position: absolute;
   right: 0;
-  bottom: 0;
+  bottom: -1px;
+}
+.lc-media-stub {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 120px;
+}
+.lc-media-stub-ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #aebac1;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.lc-media-stub-ico svg {
+  width: 14px;
+  height: 14px;
+}
+.lc-media-stub-lbl {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: #d1d7db;
 }
 .lc-role-pill {
   font-size: 0.56rem;
@@ -6162,15 +6222,204 @@ html[data-symbols="limpo"] .ui-ico {
   text-align: center;
 }
 
+/* WhatsApp iOS Media Preview Tray & Encrypted Voice Recorder Tray */
+.ip18-media-tray {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: #182229;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+.ip18-media-tray-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.ip18-media-tray-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ip18-media-tray-info strong {
+  font-size: 0.74rem;
+  color: #e9edef;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ip18-media-tray-info span {
+  font-size: 0.65rem;
+  color: #8696a0;
+}
+.ip18-tray-x {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ip18-voice-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  background: #141d24;
+  border-top: 1px solid rgba(37, 211, 102, 0.24);
+  flex-shrink: 0;
+}
+.ip18-vt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ip18-vt-modes {
+  display: inline-flex;
+  background: #0b141a;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ip18-vt-mode {
+  border: 0;
+  background: transparent;
+  color: #8696a0;
+  font-size: 0.67rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.ip18-vt-mode.is-active {
+  background: #00a884;
+  color: #052019;
+}
+.ip18-vt-select {
+  width: 100%;
+  font-size: 0.72rem;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: #202c33;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e9edef;
+}
+.ip18-vt-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ip18-vt-rec-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
+  font-size: 0.71rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ip18-vt-rec-btn.is-recording {
+  background: #dc2626;
+  color: #fff;
+  border-color: #ef4444;
+}
+.ip18-vt-rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+}
+.ip18-vt-rec-btn.is-recording .ip18-vt-rec-dot {
+  background: #fff;
+  animation: ip18Pulse 0.9s infinite;
+}
+.ip18-vt-timer {
+  font-size: 0.72rem;
+  color: #f87171;
+  font-weight: 700;
+}
+.ip18-vt-send-btn {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 0;
+  background: #25d366;
+  color: #052019;
+  font-size: 0.71rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.ip18-vt-tts-btn {
+  margin-left: auto;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(37, 211, 102, 0.35);
+  background: rgba(37, 211, 102, 0.12);
+  color: #86efac;
+  font-size: 0.67rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ip18-vt-note {
+  font-size: 0.65rem;
+  color: #8696a0;
+  line-height: 1.3;
+}
+.ip18-vt-note.is-err {
+  color: #fca5a5;
+}
+
 /* WhatsApp iOS Composer Bar + Home Indicator */
 .ip18-wa-composer {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 10px 6px;
+  gap: 6px;
+  padding: 7px 9px 6px;
   background: #141b20;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
+}
+.ip18-wa-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: #aebac1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.ip18-wa-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f3f6f8;
+}
+.ip18-wa-icon-btn.is-ai {
+  color: #53bdeb;
+}
+.ip18-wa-icon-btn.is-busy {
+  opacity: 0.5;
+  animation: ip18Pulse 0.9s infinite;
+}
+.ip18-wa-icon-btn svg {
+  width: 17px;
+  height: 17px;
 }
 .ip18-wa-plus {
   width: 26px;
@@ -6187,7 +6436,7 @@ html[data-symbols="limpo"] .ui-ico {
 .ip18-wa-composer input {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   padding: 7px 12px;
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -6197,9 +6446,10 @@ html[data-symbols="limpo"] .ui-ico {
 .ip18-wa-composer input::placeholder {
   color: #8696a0;
 }
-.ip18-wa-send-btn {
-  width: 32px;
-  height: 32px;
+.ip18-wa-send-btn,
+.ip18-wa-mic-btn {
+  width: 33px;
+  height: 33px;
   border-radius: 50%;
   border: 0;
   background: #00a884;
@@ -6210,9 +6460,14 @@ html[data-symbols="limpo"] .ui-ico {
   flex-shrink: 0;
   transition: transform 0.12s ease, background 0.15s ease;
 }
-.ip18-wa-send-btn:hover {
+.ip18-wa-send-btn:hover,
+.ip18-wa-mic-btn:hover {
   background: #25d366;
   transform: scale(1.04);
+}
+.ip18-wa-mic-btn svg {
+  width: 16px;
+  height: 16px;
 }
 .ip18-wa-send-btn:disabled {
   opacity: 0.5;

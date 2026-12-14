@@ -459,12 +459,16 @@ export function createChatbotEngine({
         t.botReplies24h += 1;
       }
       const dir = s.mode === 'chatbot' ? 'bot' : s.mode === 'chatbot_manual' ? 'manual' : 'campaign';
+      const mk = String(s.mediaKind || '').toLowerCase();
+      const normalizedMediaType = mk.includes('image') ? 'image' : mk.includes('audio') ? 'audio' : mk.includes('video') ? 'video' : mk.includes('document') ? 'document' : '';
       t.messages.push({
         id: `out:${s.id}`,
         dir,
         at: s.at || '',
         text: String(s.message || '').trim(),
         mode: s.mode || '',
+        mediaType: normalizedMediaType,
+        mediaUrl: s.mediaFile ? `/v1/chatbot/media/${encodeURIComponent(s.mediaFile)}` : '',
       });
     }
 
@@ -526,6 +530,7 @@ export function createChatbotEngine({
   return {
     getConfig,
     saveConfig,
+    buildRecentTranscript,
     synthesizeReply,
     scheduleAutoReply,
     countStats24h,

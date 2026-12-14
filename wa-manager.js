@@ -582,15 +582,18 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
     for (const c of channels) {
       if (!ordered.some((x) => x.id === c.id)) ordered.push(c);
     }
+    let anyReady = false;
     for (const ch of ordered) {
       const inst = instances.get(ch.id);
       if (!inst || typeof inst.getProfilePictureUrl !== 'function') continue;
       const st = inst.getStatus();
       if (!st?.ready) continue;
-      const url = await inst.getProfilePictureUrl(phone).catch(() => '');
-      if (url) return url;
+      anyReady = true;
+      const res = await inst.getProfilePictureUrl(phone).catch(() => ({ url: '', ready: false }));
+      const url = typeof res === 'string' ? res : String(res?.url || '');
+      if (url) return { url, ready: true };
     }
-    return '';
+    return { url: '', ready: anyReady };
   }
 
   return {

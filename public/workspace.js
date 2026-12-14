@@ -4230,6 +4230,7 @@
     if ($('autoWebhookPane')) $('autoWebhookPane').style.display = activeAutoPane === 'webhook' ? '' : 'none';
     if (activeAutoPane === 'livechat') {
       loadChatbotConversations();
+      loadLiveChatVoices();
       startLiveChatPolling();
     } else {
       stopLiveChatPolling();
@@ -4287,6 +4288,27 @@
     let h = 0;
     for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
     return h;
+  }
+
+  function fmtWaClock(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function fmtWaListTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = new Date();
+    const sameDay = (a, b) =>
+      a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    if (sameDay(d, now)) return fmtWaClock(iso);
+    const yest = new Date(now);
+    yest.setDate(now.getDate() - 1);
+    if (sameDay(d, yest)) return 'Ontem';
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
 
   function fmtWaDayLabel(iso) {
@@ -4354,31 +4376,34 @@
     const isOut = m.dir !== 'in';
     const mediaType = String(m.mediaType || '').toLowerCase();
     const mediaUrl = String(m.mediaUrl || '').trim();
-    const footHtml = `
-      <span class="lc-bubble-foot">
-        ${roleBadge ? `<span class="lc-role-pill">${esc(roleBadge)}</span>` : ''}
-        <span class="lc-foot-time">${esc(timeStr)}</span>
-        ${checksHtml}
-      </span>`;
+    const footHtml = `<span class="lc-bubble-foot">${roleBadge ? `<span class="lc-role-pill">${esc(roleBadge)}</span>` : ''}<span class="lc-foot-time">${esc(timeStr)}</span>${checksHtml}</span>`;
 
     // 1. Figurinha (Sticker) sem fundo de bolha
     if (mediaType === 'sticker' && mediaUrl) {
-      return `
-        <div class="lc-sticker-wrap">
-          <img class="lc-sticker-img" src="${esc(mediaUrl)}" alt="Figurinha" loading="lazy" data-wa-zoom="${esc(mediaUrl)}" />
-          <div class="lc-media-pill-foot">${footHtml}</div>
-        </div>`;
+      return `<div class="lc-sticker-wrap"><img class="lc-sticker-img" src="${esc(mediaUrl)}" alt="Figurinha" loading="lazy" data-wa-zoom="${esc(mediaUrl)}" /><div class="lc-media-pill-foot">${footHtml}</div></div>`;
     }
 
     // 2. Imagem / Foto recebida estilo WhatsApp iOS (foto com borda 3px, timestamp sobreposto ou legenda embaixo)
     if (mediaType === 'image' && mediaUrl) {
       const caption = rawText && rawText !== '[image]' ? rawText : '';
-      return `
-        <div class="lc-photo-frame">
-          <img class="lc-photo-img" src="${esc(mediaUrl)}" alt="Foto" loading="lazy" data-wa-zoom="${esc(mediaUrl)}" data-wa-cap="${esc(caption)}" />
-          ${!caption ? `<div class="lc-photo-overlay-foot">${footHtml}</div>` : ''}
-        </div>
-        ${caption ? `<div class="lc-photo-caption"><span class="lc-bubble-text">${formatWaRichText(caption)}</span><span class="lc-inline-spacer" aria-hidden="true"></span>${footHtml}</div>` : ''}`;
+      return `<div class="lc-photo-frame"><img class="lc-photo-img" src="${esc(mediaUrl)}" alt="Foto" loading="lazy" data-wa-zoom="${esc(mediaUrl)}" data-wa-cap="${esc(caption)}" />${!caption ? `<div class="lc-photo-overlay-foot">${footHtml}</div>` : ''}</div>${caption ? `<div class="lc-photo-caption"><span class="lc-bubble-text">${formatWaRichText(caption)}</span><span class="lc-inline-spacer" aria-hidden="true"></span>${footHtml}</div>` : ''}`;
+    }
+
+    // 2b. Foto/vídeo/documento antigo (recebido antes da captura de mídia em disco) — bloco visual limpo em vez de "[image]"
+    if (
+      (mediaType === 'image' || rawText === '[image]' || mediaType === 'video' || rawText === '[video]' || mediaType === 'document' || rawText === '[document]') &&
+      !mediaUrl
+    ) {
+      const isVid = mediaType === 'video' || rawText === '[video]';
+      const isDoc = mediaType === 'document' || rawText === '[document]';
+      const label = isVid ? 'Vídeo' : isDoc ? 'Documento' : 'Foto';
+      const caption = rawText && !/^\[(image|video|document)\]$/i.test(rawText) ? rawText : '';
+      const ico = isVid
+        ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2.5"/></svg>'
+        : isDoc
+          ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>'
+          : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>';
+      return `<div class="lc-media-stub"><span class="lc-media-stub-ico" aria-hidden="true">${ico}</span><span class="lc-media-stub-lbl">${label}</span><span class="lc-inline-spacer" aria-hidden="true"></span>${footHtml}</div>${caption ? `<div class="lc-photo-caption"><span class="lc-bubble-text">${formatWaRichText(caption)}</span></div>` : ''}`;
     }
 
     // 3. Áudio / Nota de voz estilo WhatsApp iOS real (com play funcional + avatar do remetente + microfone + transcrição colada)
@@ -4397,38 +4422,16 @@
       const peerInit = getPeerInitials(activeThread?.name, activeThread?.phone);
       const peerHue = getPeerHue(activeThread?.phone || activeThread?.name);
       const pttAv = !isOut
-        ? `<div class="lc-ptt-av-wrap">
-             ${renderAvatarHtml(peerInit, peerHue, activeThread?.avatarUrl || '', 'lc-ptt-av')}
-             <span class="lc-ptt-mic-badge" aria-hidden="true">
-               <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
-             </span>
-           </div>`
+        ? `<div class="lc-ptt-av-wrap">${renderAvatarHtml(peerInit, peerHue, activeThread?.avatarUrl || '', 'lc-ptt-av')}<span class="lc-ptt-mic-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></span></div>`
         : '';
       const playAttrs = mediaUrl
         ? `data-wa-audio="${esc(mediaUrl)}" title="Ouvir áudio"`
         : 'disabled title="Áudio já transcrito"';
-      return `
-        <div class="lc-ptt-ios">
-          <button class="lc-ptt-play-btn" type="button" ${playAttrs} aria-label="Reproduzir áudio"></button>
-          <div class="lc-ptt-mid">
-            <div class="lc-ptt-wave" aria-hidden="true">${bars}</div>
-            <div class="lc-ptt-subrow">
-              <span class="lc-ptt-dur mono">${esc(dur)}</span>
-              ${footHtml}
-            </div>
-          </div>
-          ${pttAv}
-        </div>
-        ${transcript ? `<div class="lc-ptt-transcript">${esc(transcript)}</div>` : ''}`;
+      return `<div class="lc-ptt-ios"><button class="lc-ptt-play-btn" type="button" ${playAttrs} aria-label="Reproduzir áudio"></button><div class="lc-ptt-mid"><div class="lc-ptt-wave" aria-hidden="true">${bars}</div><div class="lc-ptt-subrow"><span class="lc-ptt-dur mono">${esc(dur)}</span>${footHtml}</div></div>${pttAv}</div>${transcript ? `<div class="lc-ptt-transcript">${esc(transcript)}</div>` : ''}`;
     }
 
-    // 4. Mensagem de texto padrão WhatsApp iOS com timestamp inline no rodapé direito
-    return `
-      <div class="lc-text-flow">
-        <span class="lc-bubble-text">${formatWaRichText(rawText)}</span>
-        <span class="lc-inline-spacer" aria-hidden="true"></span>
-        ${footHtml}
-      </div>`;
+    // 4. Mensagem de texto padrão WhatsApp iOS — sem quebras de linha no HTML para não inflar o balão
+    return `<div class="lc-text-flow"><span class="lc-bubble-text">${formatWaRichText(rawText)}</span><span class="lc-inline-spacer" aria-hidden="true"></span>${footHtml}</div>`;
   }
 
   function renderLiveChat({ forceScrollBottom = false } = {}) {
@@ -4460,14 +4463,16 @@
         forceScrollBottom = true;
       }
       listEl.innerHTML = filtered.map((t) => {
-        const activeCls = t.phone === selectedLivePhone ? ' is-active' : '';
+        const isSelected = t.phone === selectedLivePhone;
+        const activeCls = isSelected ? ' is-active' : '';
         const initials = getPeerInitials(t.name, t.phone);
         const hue = getPeerHue(t.phone || t.name);
         const isLastOut = t.lastDirection && t.lastDirection !== 'in';
         const previewPrefix = isLastOut ? '<span class="lc-wa-checks is-mini" aria-hidden="true"></span> ' : '';
+        const showUnread = t.lastDirection === 'in' && !isSelected;
         const statusDot = t.pending
           ? '<span class="lc-side-pill is-typing">digitando...</span>'
-          : t.lastDirection === 'in'
+          : showUnread
             ? '<span class="lc-unread-dot" title="Cliente aguardando">1</span>'
             : t.paused
               ? '<span class="lc-side-pill is-paused">Pausado</span>'
@@ -4480,7 +4485,7 @@
             <span class="lc-thread-body">
               <span class="livechat-thread-top">
                 <span class="livechat-thread-name">${esc(t.name || 'Lead')}</span>
-                <span class="livechat-thread-time${t.lastDirection === 'in' ? ' is-fresh' : ''}">${esc(fmtT(t.lastAt))}</span>
+                <span class="livechat-thread-time${showUnread ? ' is-fresh' : ''}">${esc(fmtWaListTime(t.lastAt))}</span>
               </span>
               <span class="livechat-thread-mid">
                 <span class="livechat-thread-preview">${previewPrefix}${esc(t.lastPreview || '')}</span>
@@ -4585,6 +4590,9 @@
       const isOut = m.dir !== 'in';
       const side = isOut ? 'out' : 'in';
       const isGroupStart = side !== prevSide;
+      const nextMsg = msgs[i + 1];
+      const nextSide = nextMsg && fmtWaDayKey(nextMsg.at) === dayKey ? (nextMsg.dir !== 'in' ? 'out' : 'in') : '';
+      const isGroupEnd = side !== nextSide;
       prevSide = side;
 
       const mediaType = String(m.mediaType || '').toLowerCase();
@@ -4592,22 +4600,19 @@
       const isPhoto = mediaType === 'image' && Boolean(m.mediaUrl);
       const sideCls = isOut ? 'is-out' : 'is-in';
       const dirCls = m.dir === 'bot' ? 'is-bot' : m.dir === 'manual' ? 'is-manual' : m.dir === 'campaign' ? 'is-campaign' : '';
-      const groupCls = isGroupStart ? 'is-group-start' : 'is-group-cont';
+      const groupCls = `${isGroupStart ? 'is-group-start' : 'is-group-cont'}${isGroupEnd ? ' is-group-end' : ''}`;
       const kindCls = isSticker ? 'is-sticker' : isPhoto ? 'is-photo' : '';
-      const tailSvg = isGroupStart && !isSticker
+      // Authentic iOS WhatsApp tail sits at the bottom corner of the last bubble in a consecutive group
+      const tailSvg = isGroupEnd && !isSticker
         ? (isOut
-            ? '<svg class="lc-tail lc-tail-out" viewBox="0 0 8 13" width="8" height="13" aria-hidden="true"><path fill="currentColor" d="M5.188 1H0v11.193l6.467-8.625C7.526 2.156 6.958 1 5.188 1z"/></svg>'
-            : '<svg class="lc-tail lc-tail-in" viewBox="0 0 8 13" width="8" height="13" aria-hidden="true"><path fill="currentColor" d="M1.533 3.568L8 12.193V1H2.812C1.042 1 .474 2.156 1.533 3.568z"/></svg>')
+            ? '<svg class="lc-tail lc-tail-ios-out" viewBox="0 0 11 16" width="11" height="16" aria-hidden="true"><path fill="currentColor" d="M0 0v16h11c-4.5 0-8.2-3.4-9.2-8.2C1.2 4.8 0 0 0 0z"/></svg>'
+            : '<svg class="lc-tail lc-tail-ios-in" viewBox="0 0 11 16" width="11" height="16" aria-hidden="true"><path fill="currentColor" d="M11 0v16H0c4.5 0 8.2-3.4 9.2-8.2C9.8 4.8 11 0 11 0z"/></svg>')
         : '';
       const checksHtml = isOut ? '<span class="lc-wa-checks" aria-hidden="true"></span>' : '';
       const roleBadge = isOut ? (roleShort[m.dir] || '') : '';
-      const inner = renderWaBubbleInner(m, active, fmtT(m.at), roleBadge, checksHtml);
+      const inner = renderWaBubbleInner(m, active, fmtWaClock(m.at), roleBadge, checksHtml);
 
-      htmlParts.push(`
-        <div class="lc-bubble ${sideCls} ${dirCls} ${groupCls} ${kindCls}">
-          ${tailSvg}
-          ${inner}
-        </div>`);
+      htmlParts.push(`<div class="lc-bubble ${sideCls} ${dirCls} ${groupCls} ${kindCls}">${inner}${tailSvg}</div>`);
     }
 
     if (active.pending) {
@@ -4718,26 +4723,350 @@
     }
   });
 
+  let liveChatPendingMedia = null; // { base64, mimetype, filename, previewUrl }
+  let liveChatVoiceMode = 'voice_clone'; // 'voice_clone' | 'voice_direct'
+  let liveChatRecInstance = null;
+  let liveChatRecStream = null;
+  let liveChatRecChunks = [];
+  let liveChatRecTimerInt = null;
+  let liveChatRecStartMs = 0;
+  let liveChatRecordedBlob = null; // { base64, mimetype }
+  let liveChatVoicesLoaded = false;
+
+  async function loadLiveChatVoices(force = false) {
+    const sel = $('liveChatVoiceSelect');
+    if (!sel || (liveChatVoicesLoaded && !force && sel.options.length > 0)) return;
+    try {
+      const { res, data } = await apiFetch('/v1/voices');
+      if (!res.ok || !data.ok) return;
+      const clones = Array.isArray(data.profiles) ? data.profiles : [];
+      const presets = Array.isArray(data.presets) ? data.presets : [];
+      const opts = [];
+      if (clones.length) {
+        opts.push(`<optgroup label="Suas Vozes Clonadas">${clones.map((c) => `<option value="${esc(c.id)}">🎙 ${esc(c.name || c.id)} (Clonada)</option>`).join('')}</optgroup>`);
+      }
+      if (presets.length) {
+        opts.push(`<optgroup label="Vozes Prontas (Grátis)">${presets.map((p) => `<option value="${esc(p.id)}">${esc(p.label || p.name || p.id)}</option>`).join('')}</optgroup>`);
+      }
+      if (!opts.length) {
+        opts.push('<option value="">Voz padrão do painel</option>');
+      }
+      sel.innerHTML = opts.join('');
+      liveChatVoicesLoaded = true;
+    } catch {}
+  }
+
+  function syncLiveChatComposerButtons() {
+    const hasText = Boolean(($('liveChatReplyInput')?.value || '').trim());
+    const hasMedia = Boolean(liveChatPendingMedia);
+    const showSend = hasText || hasMedia;
+    if ($('btnSendLiveChatReply')) $('btnSendLiveChatReply').style.display = showSend ? '' : 'none';
+    if ($('btnLiveChatVoiceToggle')) $('btnLiveChatVoiceToggle').style.display = showSend ? 'none' : '';
+  }
+
+  function clearLiveChatMedia() {
+    if (liveChatPendingMedia?.previewUrl) {
+      try { URL.revokeObjectURL(liveChatPendingMedia.previewUrl); } catch {}
+    }
+    liveChatPendingMedia = null;
+    if ($('liveChatMediaInput')) $('liveChatMediaInput').value = '';
+    if ($('liveChatMediaPreviewBar')) $('liveChatMediaPreviewBar').style.display = 'none';
+    if ($('liveChatMediaThumb')) $('liveChatMediaThumb').style.display = 'none';
+    syncLiveChatComposerButtons();
+  }
+
+  function stopLiveChatRecorder({ discard = false } = {}) {
+    if (liveChatRecTimerInt) {
+      clearInterval(liveChatRecTimerInt);
+      liveChatRecTimerInt = null;
+    }
+    const recBtn = $('btnLiveChatRecToggle');
+    if (recBtn) recBtn.classList.remove('is-recording');
+    if ($('liveChatRecLabel')) $('liveChatRecLabel').textContent = 'Gravar áudio';
+    if (liveChatRecInstance && liveChatRecInstance.state !== 'inactive') {
+      try { liveChatRecInstance.stop(); } catch {}
+    }
+    liveChatRecInstance = null;
+    if (liveChatRecStream) {
+      liveChatRecStream.getTracks().forEach((tr) => { try { tr.stop(); } catch {} });
+      liveChatRecStream = null;
+    }
+    if (discard) {
+      liveChatRecordedBlob = null;
+      if ($('liveChatRecTimer')) $('liveChatRecTimer').style.display = 'none';
+      if ($('btnLiveChatSendVoiceNow')) $('btnLiveChatSendVoiceNow').style.display = 'none';
+    }
+  }
+
+  function setLiveChatVoiceStatus(msg, isErr = false) {
+    const el = $('liveChatVoiceStatus');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.toggle('is-err', Boolean(isErr));
+  }
+
+  function setLiveChatVoiceMode(mode) {
+    liveChatVoiceMode = mode === 'voice_direct' ? 'voice_direct' : 'voice_clone';
+    document.querySelectorAll('[data-lc-vmode]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.lcVmode === liveChatVoiceMode);
+    });
+    if ($('liveChatVoiceSelectRow')) {
+      $('liveChatVoiceSelectRow').style.display = liveChatVoiceMode === 'voice_clone' ? '' : 'none';
+    }
+    if ($('btnLiveChatTtsFromInput')) {
+      $('btnLiveChatTtsFromInput').style.display = liveChatVoiceMode === 'voice_clone' ? '' : 'none';
+    }
+    setLiveChatVoiceStatus(
+      liveChatVoiceMode === 'voice_clone'
+        ? 'Grave sua fala ou digite uma mensagem para enviar na Voz Clonada / Escolhida (PTT).'
+        : 'Grave sua própria voz — será recodificada e blindada em OGG/Opus PTT sem metadados.'
+    );
+  }
+
+  document.querySelectorAll('[data-lc-vmode]').forEach((b) => {
+    b.addEventListener('click', () => setLiveChatVoiceMode(b.dataset.lcVmode));
+  });
+
+  $('btnLiveChatVoiceToggle')?.addEventListener('click', () => {
+    const tray = $('liveChatVoiceTray');
+    if (!tray) return;
+    const opening = tray.style.display === 'none';
+    tray.style.display = opening ? '' : 'none';
+    if (opening) {
+      loadLiveChatVoices();
+      setLiveChatVoiceMode(liveChatVoiceMode);
+    } else {
+      stopLiveChatRecorder({ discard: true });
+    }
+  });
+
+  $('btnCloseLiveChatVoiceTray')?.addEventListener('click', () => {
+    stopLiveChatRecorder({ discard: true });
+    if ($('liveChatVoiceTray')) $('liveChatVoiceTray').style.display = 'none';
+  });
+
+  $('btnLiveChatRecToggle')?.addEventListener('click', async () => {
+    if (liveChatRecInstance && liveChatRecInstance.state === 'recording') {
+      stopLiveChatRecorder({ discard: false });
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setLiveChatVoiceStatus('Microfone indisponível neste navegador (use HTTPS ou digite o texto).', true);
+      return;
+    }
+    try {
+      liveChatRecordedBlob = null;
+      if ($('btnLiveChatSendVoiceNow')) $('btnLiveChatSendVoiceNow').style.display = 'none';
+      liveChatRecStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimes = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+      const chosen = mimes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      liveChatRecChunks = [];
+      const rec = chosen ? new MediaRecorder(liveChatRecStream, { mimeType: chosen }) : new MediaRecorder(liveChatRecStream);
+      liveChatRecInstance = rec;
+      rec.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) liveChatRecChunks.push(e.data);
+      };
+      rec.onstop = () => {
+        const mime = rec.mimeType || chosen || 'audio/webm';
+        const blob = new Blob(liveChatRecChunks, { type: mime });
+        if (blob.size < 250) {
+          setLiveChatVoiceStatus('Áudio muito curto. Tente gravar novamente.', true);
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || '');
+          const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+          liveChatRecordedBlob = { base64: b64, mimetype: mime.split(';')[0] };
+          if ($('btnLiveChatSendVoiceNow')) $('btnLiveChatSendVoiceNow').style.display = '';
+          setLiveChatVoiceStatus('Áudio capturado! Clique em "Enviar PTT" para mandar criptografado no WhatsApp.');
+        };
+        reader.readAsDataURL(blob);
+      };
+      rec.start();
+      liveChatRecStartMs = Date.now();
+      const recBtn = $('btnLiveChatRecToggle');
+      if (recBtn) recBtn.classList.add('is-recording');
+      if ($('liveChatRecLabel')) $('liveChatRecLabel').textContent = 'Parar';
+      const timerEl = $('liveChatRecTimer');
+      if (timerEl) {
+        timerEl.style.display = '';
+        timerEl.textContent = '00:00';
+      }
+      setLiveChatVoiceStatus('Gravando... fale normalmente e clique em Parar quando terminar.');
+      liveChatRecTimerInt = setInterval(() => {
+        const sec = Math.floor((Date.now() - liveChatRecStartMs) / 1000);
+        if (timerEl) {
+          timerEl.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+        }
+        if (sec >= 120) stopLiveChatRecorder({ discard: false });
+      }, 300);
+    } catch (err) {
+      setLiveChatVoiceStatus(`Sem acesso ao microfone: ${err?.message || 'permissão negada'}`, true);
+    }
+  });
+
+  async function sendLiveChatVoice({ fromText = false } = {}) {
+    const active = liveChatThreads.find((t) => t.phone === selectedLivePhone);
+    if (!active) return;
+    const textVal = ($('liveChatReplyInput')?.value || '').trim();
+    const voiceId = ($('liveChatVoiceSelect')?.value || '').trim();
+    const sendBtn = fromText ? $('btnLiveChatTtsFromInput') : $('btnLiveChatSendVoiceNow');
+
+    if (fromText && !textVal) {
+      setLiveChatVoiceStatus('Digite uma mensagem no campo abaixo (ou clique na varinha IA) para enviar em áudio.', true);
+      $('liveChatReplyInput')?.focus();
+      return;
+    }
+    if (!fromText && !liveChatRecordedBlob?.base64) {
+      setLiveChatVoiceStatus('Grave um áudio no botão vermelho antes de enviar.', true);
+      return;
+    }
+
+    const mode = fromText ? 'voice_clone' : liveChatVoiceMode;
+    if (sendBtn) sendBtn.disabled = true;
+    setLiveChatVoiceStatus(
+      mode === 'voice_clone'
+        ? 'Gerando nota de voz PTT criptografada na voz escolhida e enviando...'
+        : 'Blindando sua voz em OGG/Opus PTT e enviando no WhatsApp...'
+    );
+    try {
+      const payload = {
+        replyType: mode,
+        voiceId,
+        text: fromText ? textVal : '',
+        audioBase64: !fromText ? liveChatRecordedBlob.base64 : '',
+        audioMimetype: !fromText ? liveChatRecordedBlob.mimetype : '',
+        name: active.name || '',
+        channelId: active.channelId || '',
+        autoPause: true,
+      };
+      const { res, data } = await apiFetch(`/v1/chatbot/conversations/${encodeURIComponent(active.phone)}/reply`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (res.ok && data.ok) {
+        if (fromText && $('liveChatReplyInput')) $('liveChatReplyInput').value = '';
+        stopLiveChatRecorder({ discard: true });
+        if ($('liveChatVoiceTray')) $('liveChatVoiceTray').style.display = 'none';
+        syncLiveChatComposerButtons();
+        toast(mode === 'voice_clone' ? 'Áudio PTT enviado na voz escolhida!' : 'Áudio PTT blindado enviado!', 'ok');
+        await loadChatbotConversations({ silent: true });
+        renderLiveChat({ forceScrollBottom: true });
+      } else {
+        setLiveChatVoiceStatus(data.error || 'Falha ao enviar áudio PTT.', true);
+      }
+    } finally {
+      if (sendBtn) sendBtn.disabled = false;
+    }
+  }
+
+  $('btnLiveChatSendVoiceNow')?.addEventListener('click', () => sendLiveChatVoice({ fromText: false }));
+  $('btnLiveChatTtsFromInput')?.addEventListener('click', () => sendLiveChatVoice({ fromText: true }));
+
+  $('btnLiveChatAttach')?.addEventListener('click', () => $('liveChatMediaInput')?.click());
+  $('btnClearLiveChatMedia')?.addEventListener('click', clearLiveChatMedia);
+  $('liveChatMediaInput')?.addEventListener('change', (ev) => {
+    const file = ev.target?.files?.[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      toast('Arquivo maior que 8 MB. Escolha uma imagem ou arquivo menor.', 'err');
+      ev.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      const previewUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : '';
+      clearLiveChatMedia();
+      liveChatPendingMedia = {
+        base64: b64,
+        mimetype: file.type || 'application/octet-stream',
+        filename: file.name || 'arquivo',
+        previewUrl,
+      };
+      if ($('liveChatMediaName')) $('liveChatMediaName').textContent = file.name;
+      if ($('liveChatMediaMeta')) $('liveChatMediaMeta').textContent = `${Math.max(1, Math.round(file.size / 1024))} KB · pronto para enviar`;
+      const thumb = $('liveChatMediaThumb');
+      if (thumb) {
+        if (previewUrl) {
+          thumb.src = previewUrl;
+          thumb.style.display = '';
+        } else {
+          thumb.style.display = 'none';
+        }
+      }
+      if ($('liveChatMediaPreviewBar')) $('liveChatMediaPreviewBar').style.display = 'flex';
+      syncLiveChatComposerButtons();
+      $('liveChatReplyInput')?.focus();
+    };
+    reader.readAsDataURL(file);
+  });
+
+  $('btnLiveChatAiSuggest')?.addEventListener('click', async () => {
+    const active = liveChatThreads.find((t) => t.phone === selectedLivePhone);
+    const btn = $('btnLiveChatAiSuggest');
+    const input = $('liveChatReplyInput');
+    if (!active || !btn) return;
+    btn.disabled = true;
+    btn.classList.add('is-busy');
+    try {
+      const { res, data } = await apiFetch(`/v1/chatbot/conversations/${encodeURIComponent(active.phone)}/suggest`, {
+        method: 'POST',
+        body: JSON.stringify({ name: active.name || '' }),
+      });
+      if (res.ok && data.ok && data.reply) {
+        if (input) {
+          input.value = data.reply;
+          input.focus();
+        }
+        syncLiveChatComposerButtons();
+        toast('Sugestão da IA pronta! Envie em texto ou abra o microfone para mandar em áudio clonado.', 'ok');
+      } else {
+        toast(data.error || 'Não foi possível sugerir resposta agora.', 'err');
+      }
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('is-busy');
+    }
+  });
+
   async function sendManualLiveChatReply() {
     const active = liveChatThreads.find((t) => t.phone === selectedLivePhone);
     const input = $('liveChatReplyInput');
     const btn = $('btnSendLiveChatReply');
     const text = (input?.value || '').trim();
-    if (!active || !text) return;
+    if (!active || (!text && !liveChatPendingMedia)) return;
     if (btn) btn.disabled = true;
     try {
+      const payload = liveChatPendingMedia
+        ? {
+            replyType: 'media',
+            text,
+            mediaBase64: liveChatPendingMedia.base64,
+            mimetype: liveChatPendingMedia.mimetype,
+            filename: liveChatPendingMedia.filename,
+            name: active.name || '',
+            channelId: active.channelId || '',
+            autoPause: true,
+          }
+        : {
+            replyType: 'text',
+            text,
+            name: active.name || '',
+            channelId: active.channelId || '',
+            autoPause: true,
+          };
       const { res, data } = await apiFetch(`/v1/chatbot/conversations/${encodeURIComponent(active.phone)}/reply`, {
         method: 'POST',
-        body: JSON.stringify({
-          text,
-          name: active.name || '',
-          channelId: active.channelId || '',
-          autoPause: true,
-        }),
+        body: JSON.stringify(payload),
       });
       if (res.ok && data.ok) {
         if (input) input.value = '';
-        toast('Resposta enviada no WhatsApp (bot pausado neste contato).', 'ok');
+        clearLiveChatMedia();
+        syncLiveChatComposerButtons();
+        toast(payload.replyType === 'media' ? 'Mídia enviada no WhatsApp!' : 'Mensagem enviada no WhatsApp!', 'ok');
         await loadChatbotConversations({ silent: true });
         renderLiveChat({ forceScrollBottom: true });
       } else {
@@ -4749,6 +5078,7 @@
   }
 
   $('btnSendLiveChatReply')?.addEventListener('click', sendManualLiveChatReply);
+  $('liveChatReplyInput')?.addEventListener('input', syncLiveChatComposerButtons);
   $('liveChatReplyInput')?.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();

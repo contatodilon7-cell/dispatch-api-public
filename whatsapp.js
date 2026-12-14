@@ -360,6 +360,16 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
               if (!rjid || rjid.endsWith('@g.us') || rjid === 'status@broadcast') continue;
               const phone = extractSenderDigits(msg);
               if (!phone) continue;
+              if (rjid) {
+                phoneToJidMap.set(phone, rjid);
+                if (msg.key.remoteJidAlt && String(msg.key.remoteJidAlt).includes('@')) {
+                  phoneToJidMap.set(`${phone}:alt`, String(msg.key.remoteJidAlt));
+                }
+                if (phoneToJidMap.size > 1000) {
+                  const fk = phoneToJidMap.keys().next().value;
+                  if (fk) phoneToJidMap.delete(fk);
+                }
+              }
               const text = extractMessageText(msg.message).trim();
               const mediaType = detectIncomingMediaType(msg.message);
               const unwrapped = unwrapMessage(msg.message);
@@ -372,23 +382,32 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
               const imgNode = imgMsg || stkMsg;
               const imgFileLength = Number(imgNode?.fileLength?.low ?? imgNode?.fileLength ?? 0);
               const mediaMimetype = String(imgNode?.mimetype || (stkMsg ? 'image/webp' : 'image/jpeg')).split(';')[0].trim();
+              const rawThumb = imgMsg?.jpegThumbnail;
+              const thumbBuffer = Buffer.isBuffer(rawThumb)
+                ? rawThumb
+                : rawThumb instanceof Uint8Array
+                  ? Buffer.from(rawThumb)
+                  : null;
               const makeDownloader = (timeoutMs) => async () => {
                 const dlOpts = proxyAgent ? { options: { agent: proxyAgent } } : {};
-                const buf = await Promise.race([
-                  downloadMediaMessage(msg, 'buffer', dlOpts, {
-                    logger,
-                    reuploadRequest: sock.updateMediaMessage,
-                  }),
-                  new Promise((_, rej) => setTimeout(() => rej(new Error('wa_media_download_timeout')), timeoutMs)),
-                ]);
-                return Buffer.isBuffer(buf) && buf.length >= 120 ? buf : null;
+                try {
+                  const buf = await Promise.race([
+                    downloadMediaMessage(msg, 'buffer', dlOpts, {
+                      logger,
+                      reuploadRequest: sock.updateMediaMessage,
+                    }),
+                    new Promise((_, rej) => setTimeout(() => rej(new Error('wa_media_download_timeout')), timeoutMs)),
+                  ]);
+                  if (Buffer.isBuffer(buf) && buf.length >= 120) return buf;
+                } catch {}
+                return thumbBuffer && thumbBuffer.length >= 120 ? thumbBuffer : null;
               };
               const downloadAudio = audMsg && audioSeconds <= 150 && (!audioFileLength || audioFileLength <= 4 * 1024 * 1024)
                 ? makeDownloader(15000)
                 : null;
               const downloadMedia = imgNode && (!imgFileLength || imgFileLength <= 5 * 1024 * 1024)
                 ? makeDownloader(15000)
-                : null;
+                : (thumbBuffer && thumbBuffer.length >= 120 ? async () => thumbBuffer : null);
               const at = msg.messageTimestamp
                 ? new Date(Number(msg.messageTimestamp) * 1000).toISOString()
                 : new Date().toISOString();
@@ -1113,38 +1132,69 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
   }
 
   const avatarUrlCache = new Map(); // digits -> { url, exp }
+  const phoneToJidMap = new Map(); // digits -> remoteJid
 
   async function getProfilePictureUrl(phoneOrJid) {
     const raw = String(phoneOrJid || '').trim();
     const digits = raw.split('@')[0].replace(/\D/g, '');
-    if (!digits || digits.length < 8) return '';
+    if (!digits || digits.length < 8) return { url: '', ready: false };
     const cached = avatarUrlCache.get(digits);
-    if (cached && cached.exp > Date.now()) return cached.url;
+    if (cached && cached.exp > Date.now()) return { url: cached.url, ready: true };
     const sock = state.sock;
-    if (!sock || state.status !== 'ready') return '';
+    if (!sock || state.status !== 'ready') return { url: '', ready: false };
 
     const candidates = [];
     if (raw.includes('@')) candidates.push(raw);
+    if (phoneToJidMap.has(digits)) candidates.push(phoneToJidMap.get(digits));
+    if (phoneToJidMap.has(`${digits}:alt`)) candidates.push(phoneToJidMap.get(`${digits}:alt`));
+
+    // Resolve canonical JID via onWhatsApp for standard phone numbers (handles BR 8/9 digit automatically)
+    if (digits.length >= 10 && digits.length <= 13) {
+      try {
+        const lookupDigits = [digits];
+        if (digits.startsWith('55') && digits.length === 13 && digits[4] === '9') {
+          lookupDigits.push(`${digits.slice(0, 4)}${digits.slice(5)}`);
+        } else if (digits.startsWith('55') && digits.length === 12) {
+          lookupDigits.push(`${digits.slice(0, 4)}9${digits.slice(4)}`);
+        }
+        const checked = await Promise.race([
+          sock.onWhatsApp(...lookupDigits),
+          new Promise((res) => setTimeout(() => res([]), 3200)),
+        ]);
+        if (Array.isArray(checked)) {
+          for (const item of checked) {
+            if (item?.exists && item?.jid) candidates.push(String(item.jid));
+            if (item?.lid) candidates.push(String(item.lid));
+          }
+        }
+      } catch {}
+    }
+
     candidates.push(`${digits}@s.whatsapp.net`);
-    // Brazil 9th-digit variant fallback (55 + DD + 9 + 8 digits <-> 55 + DD + 8 digits)
     if (digits.startsWith('55') && digits.length === 13 && digits[4] === '9') {
       candidates.push(`${digits.slice(0, 4)}${digits.slice(5)}@s.whatsapp.net`);
     } else if (digits.startsWith('55') && digits.length === 12) {
       candidates.push(`${digits.slice(0, 4)}9${digits.slice(4)}@s.whatsapp.net`);
     }
+    if (digits.length >= 13) {
+      candidates.push(`${digits}@lid`);
+    }
 
     let found = '';
-    for (const jid of [...new Set(candidates)]) {
-      try {
-        const url = await Promise.race([
-          sock.profilePictureUrl(jid, 'preview'),
-          new Promise((res) => setTimeout(() => res(''), 3500)),
-        ]);
-        if (url && typeof url === 'string' && /^https?:\/\//i.test(url)) {
-          found = url;
-          break;
-        }
-      } catch {}
+    for (const jid of [...new Set(candidates.filter(Boolean))]) {
+      for (const sizeMode of ['preview', 'image']) {
+        try {
+          const url = await Promise.race([
+            sock.profilePictureUrl(jid, sizeMode),
+            new Promise((res) => setTimeout(() => res(''), 3200)),
+          ]);
+          if (url && typeof url === 'string' && /^https?:\/\//i.test(url)) {
+            found = url;
+            break;
+          }
+        } catch {}
+      }
+      if (found) break;
     }
 
     if (avatarUrlCache.size > 600) {
@@ -1153,9 +1203,9 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     }
     avatarUrlCache.set(digits, {
       url: found,
-      exp: Date.now() + (found ? 6 * 3600_000 : 25 * 60_000),
+      exp: Date.now() + (found ? 6 * 3600_000 : 3 * 60_000),
     });
-    return found;
+    return { url: found, ready: true };
   }
 
   return {

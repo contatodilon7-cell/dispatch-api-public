@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp" />
   <link rel="stylesheet" href="/styles.css?v=21" />
-  <link rel="stylesheet" href="/hybrid.css?v=55" />
+  <link rel="stylesheet" href="/hybrid.css?v=57" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -2498,10 +2498,51 @@
                           </div>
                         </div>
 
+                        <div id="liveChatMediaPreviewBar" class="ip18-media-tray" style="display:none">
+                          <img id="liveChatMediaThumb" class="ip18-media-tray-thumb" alt="" style="display:none" />
+                          <div class="ip18-media-tray-info">
+                            <strong id="liveChatMediaName">arquivo.jpg</strong>
+                            <span id="liveChatMediaMeta">Pronto para enviar no WhatsApp</span>
+                          </div>
+                          <button id="btnClearLiveChatMedia" class="ip18-tray-x" type="button" title="Remover anexo" aria-label="Remover anexo">&times;</button>
+                        </div>
+
+                        <div id="liveChatVoiceTray" class="ip18-voice-tray" style="display:none">
+                          <div class="ip18-vt-top">
+                            <div class="ip18-vt-modes" role="tablist" aria-label="Modo de voz criptografada">
+                              <button class="ip18-vt-mode is-active" type="button" data-lc-vmode="voice_clone">Voz Clonada</button>
+                              <button class="ip18-vt-mode" type="button" data-lc-vmode="voice_direct">Minha Voz</button>
+                            </div>
+                            <button id="btnCloseLiveChatVoiceTray" class="ip18-tray-x" type="button" title="Fechar gravador" aria-label="Fechar gravador">&times;</button>
+                          </div>
+                          <div id="liveChatVoiceSelectRow" class="ip18-vt-row">
+                            <select id="liveChatVoiceSelect" class="ip18-vt-select" aria-label="Escolher voz clonada ou preset"></select>
+                          </div>
+                          <div class="ip18-vt-controls">
+                            <button id="btnLiveChatRecToggle" class="ip18-vt-rec-btn" type="button">
+                              <span class="ip18-vt-rec-dot" aria-hidden="true"></span>
+                              <span id="liveChatRecLabel">Gravar áudio</span>
+                            </button>
+                            <span id="liveChatRecTimer" class="ip18-vt-timer mono" style="display:none">00:00</span>
+                            <button id="btnLiveChatSendVoiceNow" class="ip18-vt-send-btn" type="button" style="display:none">Enviar PTT</button>
+                            <button id="btnLiveChatTtsFromInput" class="ip18-vt-tts-btn" type="button" title="Converter o texto digitado em áudio PTT na voz escolhida">Enviar texto em áudio</button>
+                          </div>
+                          <div id="liveChatVoiceStatus" class="ip18-vt-note">Fale no microfone ou digite abaixo para enviar nota de voz PTT criptografada.</div>
+                        </div>
+
                         <div id="liveChatComposer" class="ip18-wa-composer livechat-composer" style="display:none">
-                          <span class="ip18-wa-plus" aria-hidden="true">+</span>
-                          <input id="liveChatReplyInput" type="text" placeholder="Mensagem (pausa bot 24h)..." />
-                          <button id="btnSendLiveChatReply" class="ip18-wa-send-btn" type="button" title="Enviar mensagem manual no WhatsApp" aria-label="Enviar mensagem">
+                          <input id="liveChatMediaInput" type="file" accept="image/*,video/*,application/pdf,.doc,.docx" style="display:none" />
+                          <button id="btnLiveChatAttach" class="ip18-wa-icon-btn" type="button" title="Enviar foto, vídeo ou PDF" aria-label="Anexar mídia">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                          </button>
+                          <button id="btnLiveChatAiSuggest" class="ip18-wa-icon-btn is-ai" type="button" title="Sugerir resposta humanizada com IA baseada na página e conversa" aria-label="Sugerir resposta com IA">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z"/><path d="M5 19l1-2.5L8.5 15.5 6 14.5 5 12l-1 2.5L1.5 15.5 4 16.5 5 19z"/></svg>
+                          </button>
+                          <input id="liveChatReplyInput" type="text" placeholder="Mensagem..." />
+                          <button id="btnLiveChatVoiceToggle" class="ip18-wa-mic-btn" type="button" title="Gravar ou enviar áudio PTT criptografado (Voz Clonada ou Sua Voz)" aria-label="Gravar áudio PTT">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                          </button>
+                          <button id="btnSendLiveChatReply" class="ip18-wa-send-btn" type="button" title="Enviar mensagem no WhatsApp" aria-label="Enviar mensagem" style="display:none">
                             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
                           </button>
                         </div>
@@ -4371,7 +4412,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=59" defer></script>
-  <script src="/workspace.js?v=32" defer></script>
+  <script src="/workspace.js?v=34" defer></script>
   <script src="/voice-studio.js?v=11" defer></script>
 </body>
 </html>
