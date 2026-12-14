@@ -18,6 +18,157 @@ function maskProxyUrl(url) {
   }
 }
 
+function computeChipThermometer(ch, health, probe = null, telemetry = null) {
+  const tel = telemetry || {
+    sent7d: 0, failed7d: 0, sent24h: 0, failed24h: 0, sent6h: 0,
+    replies7d: 0, replies24h: 0, replies6h: 0, firstEverSendAt: '',
+  };
+  const nowMs = Date.now();
+  const ageCandidatesDays = [];
+  if (probe?.oldestHistoryTimestampSec > 1262304000) {
+    ageCandidatesDays.push(Math.floor((nowMs - probe.oldestHistoryTimestampSec * 1000) / 86400_000));
+  }
+  if (probe?.oldestGroupTimestampSec > 1262304000) {
+    ageCandidatesDays.push(Math.floor((nowMs - probe.oldestGroupTimestampSec * 1000) / 86400_000));
+  }
+  if (tel.firstEverSendAt) {
+    const ms = Date.parse(tel.firstEverSendAt);
+    if (Number.isFinite(ms)) ageCandidatesDays.push(Math.floor((nowMs - ms) / 86400_000));
+  }
+  if (ch?.createdAt) {
+    const ms = Date.parse(ch.createdAt);
+    if (Number.isFinite(ms)) ageCandidatesDays.push(Math.floor((nowMs - ms) / 86400_000));
+  }
+  const apparentAgeDays = ageCandidatesDays.length ? Math.max(0, ...ageCandidatesDays) : 0;
+
+  let score = 12;
+  const reasons = [];
+  const warnings = [];
+
+  if (apparentAgeDays >= 180) {
+    score += 26;
+    reasons.push(`Atividade identificada há ${Math.round(apparentAgeDays / 30)} meses`);
+  } else if (apparentAgeDays >= 60) {
+    score += 18;
+    reasons.push(`Atividade identificada há ${apparentAgeDays} dias`);
+  } else if (apparentAgeDays >= 14) {
+    score += 10;
+    reasons.push(`Histórico recente (${apparentAgeDays} dias visíveis)`);
+  } else {
+    score += 2;
+    warnings.push('Sem histórico antigo visível no aparelho (conta nova ou histórico limpo)');
+  }
+
+  if (probe) {
+    if (probe.groupsCount >= 10) {
+      score += 16;
+      reasons.push(`${probe.groupsCount} grupos ativos`);
+    } else if (probe.groupsCount >= 4) {
+      score += 11;
+      reasons.push(`${probe.groupsCount} grupos ativos`);
+    } else if (probe.groupsCount >= 1) {
+      score += 6;
+      reasons.push(`${probe.groupsCount} grupo(s) ativo(s)`);
+    } else {
+      warnings.push('Participa de 0 grupos (padrão comum de chip recém-ativado)');
+    }
+
+    if (probe.hasAvatar) {
+      score += 10;
+      reasons.push('Foto de perfil ativa');
+    } else {
+      warnings.push('Sem foto de perfil (aumenta rejeição em contatos novos)');
+    }
+
+    if (probe.hasBio) {
+      score += 5;
+      reasons.push('Recado/bio preenchido');
+    }
+
+    if (probe.isBusiness) {
+      score += probe.hasBusinessDetails ? 11 : 7;
+      reasons.push(probe.hasBusinessDetails ? 'WhatsApp Business completo' : 'WhatsApp Business ativo');
+    }
+
+    if (probe.chatsCount >= 60) {
+      score += 12;
+      reasons.push(`${probe.chatsCount} conversas sincronizadas`);
+    } else if (probe.chatsCount >= 15) {
+      score += 7;
+      reasons.push(`${probe.chatsCount} conversas sincronizadas`);
+    }
+  }
+
+  const replyRate7d = tel.sent7d > 0 ? Math.round((tel.replies7d / tel.sent7d) * 100) : 0;
+  if (tel.sent7d >= 10 && replyRate7d >= 12) {
+    score += 18;
+    reasons.push(`Taxa de resposta saudável (${replyRate7d}% em 7d)`);
+  } else if (tel.sent7d >= 5 && tel.replies7d >= 1) {
+    score += 9;
+    reasons.push(`${tel.replies7d} resposta(s) recebida(s) em 7d (${replyRate7d}%)`);
+  } else if (tel.sent24h >= 30 && tel.replies24h === 0) {
+    score -= 18;
+    warnings.push(`${tel.sent24h} envios em 24h com 0 respostas (envio unilateral eleva risco)`);
+  }
+
+  const attempts24h = tel.sent24h + tel.failed24h;
+  const failRate24h = attempts24h >= 6 ? Math.round((tel.failed24h / attempts24h) * 100) : 0;
+  if (health.consecutiveFails >= 3 || failRate24h >= 25) {
+    score -= 24;
+    warnings.push(`Falhas recentes elevadas (${health.consecutiveFails} seguidas · ${failRate24h}% em 24h)`);
+  }
+
+  score = Math.max(4, Math.min(98, Math.round(score)));
+
+  const highRisk =
+    health.circuitOpen ||
+    health.consecutiveFails >= 3 ||
+    (attempts24h >= 10 && failRate24h >= 30) ||
+    (tel.sent6h >= 40 && tel.replies6h === 0 && health.consecutiveFails >= 1);
+
+  let tier = 'frio';
+  let tierLabel = 'Frio';
+  let recommended = { dailyLimit: 30, minIntervalSec: 35, warmupEnabled: true, batchEvery: 12, batchRestSec: 120 };
+
+  if (highRisk) {
+    tier = 'em_risco';
+    tierLabel = 'Em Risco';
+    recommended = { dailyLimit: 25, minIntervalSec: 45, warmupEnabled: true, batchEvery: 10, batchRestSec: 180 };
+  } else if (score >= 68) {
+    tier = 'quente';
+    tierLabel = 'Quente';
+    recommended = { dailyLimit: 250, minIntervalSec: 14, warmupEnabled: false, batchEvery: 20, batchRestSec: 55 };
+  } else if (score >= 38) {
+    tier = 'morno';
+    tierLabel = 'Morno';
+    recommended = { dailyLimit: 110, minIntervalSec: 22, warmupEnabled: false, batchEvery: 15, batchRestSec: 80 };
+  }
+
+  return {
+    analyzed: Boolean(probe),
+    analyzedAt: probe?.analyzedAt || '',
+    score,
+    precisionBand: probe ? '75%-85%' : 'parcial (conecte e clique em Analisar)',
+    tier,
+    tierLabel,
+    apparentAgeDays,
+    replyRate7d,
+    sent7d: tel.sent7d,
+    replies7d: tel.replies7d,
+    sent24h: tel.sent24h,
+    replies24h: tel.replies24h,
+    sent6h: tel.sent6h,
+    replies6h: tel.replies6h,
+    groupsCount: probe?.groupsCount ?? null,
+    hasAvatar: probe?.hasAvatar ?? null,
+    hasBio: probe?.hasBio ?? null,
+    isBusiness: probe?.isBusiness ?? null,
+    reasons,
+    warnings,
+    recommended,
+  };
+}
+
 function computeWarmupState(ch) {
   if (!ch || !ch.warmupEnabled) {
     return { warmupEnabled: false, warmupDay: 0, warmupDailyCap: 0, warmupStartedAt: '' };
@@ -65,19 +216,26 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
         onIncomingMessage: onIncomingMessage
           ? (msg) => onIncomingMessage({ channel: ch, workspaceId: ch.workspaceId, ...msg })
           : undefined,
-        onConnectionChange: onChannelAlert
-          ? (ev) => {
-              if (ev.status === 'disconnected' || ev.status === 'logged_out') {
-                onChannelAlert({
-                  type: ev.loggedOut ? 'chip_logged_out' : 'chip_disconnected',
-                  workspaceId: ch.workspaceId,
-                  channelId: ch.id,
-                  channelLabel: ch.label,
-                  reason: ev.reason || '',
-                });
+        onConnectionChange: (ev) => {
+          if (ev.status === 'ready') {
+            setTimeout(() => {
+              const cur = instances.get(ch.id);
+              const st = cur?.getStatus?.();
+              if (cur && st?.ready && !st.chipProbe) {
+                cur.inspectChipSignals?.().catch(() => {});
               }
-            }
-          : undefined,
+            }, 6000).unref?.();
+          }
+          if (onChannelAlert && (ev.status === 'disconnected' || ev.status === 'logged_out')) {
+            onChannelAlert({
+              type: ev.loggedOut ? 'chip_logged_out' : 'chip_disconnected',
+              workspaceId: ch.workspaceId,
+              channelId: ch.id,
+              channelLabel: ch.label,
+              reason: ev.reason || '',
+            });
+          }
+        },
       });
       instances.set(ch.id, inst);
     }
@@ -158,11 +316,24 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
     };
   }
 
+  function readSavedChipProbe(ch) {
+    try {
+      const { authDir } = resolveChannelPaths(ch);
+      const p = path.join(authDir, 'chip-probe.json');
+      if (!fs.existsSync(p)) return null;
+      return JSON.parse(fs.readFileSync(p, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
   function getChannelStatus(ch) {
     const inst = instances.get(ch.id);
     const health = evaluateChannelHealth(ch);
+    const telemetry = store.getChannelTelemetry ? store.getChannelTelemetry(ch.workspaceId, ch.id) : null;
     if (!inst) {
       const paired = hasSavedCreds(ch);
+      const savedProbe = readSavedChipProbe(ch);
       return {
         id: ch.id,
         label: ch.label,
@@ -175,16 +346,29 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
         me: null,
         lastError: ch.lastErrorReason || '',
         ...health,
+        thermometer: computeChipThermometer(ch, health, savedProbe, telemetry),
       };
     }
+    const instSt = inst.getStatus();
     return {
       id: ch.id,
       label: ch.label,
       isDefault: ch.isDefault,
       createdAt: ch.createdAt,
-      ...inst.getStatus(),
+      ...instSt,
       ...health,
+      thermometer: computeChipThermometer(ch, health, instSt.chipProbe || readSavedChipProbe(ch), telemetry),
     };
+  }
+
+  async function analyzeChannel(workspaceId, channelId) {
+    const ch = channelId
+      ? store.getChannelById(workspaceId, channelId)
+      : store.getDefaultChannel(workspaceId);
+    if (!ch) throw new Error('Canal não encontrado.');
+    const inst = getOrCreateInstance(ch);
+    await inst.inspectChipSignals();
+    return getChannelStatus(ch);
   }
 
   function listWorkspaceChannelsStatus(workspaceId) {
@@ -393,6 +577,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
     ensureChannelStarted,
     restartChannel,
     getChannelStatus,
+    analyzeChannel,
     listWorkspaceChannelsStatus,
     pickChannelForSend,
     sendText,

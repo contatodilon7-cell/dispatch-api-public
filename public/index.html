@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp" />
   <link rel="stylesheet" href="/styles.css?v=21" />
-  <link rel="stylesheet" href="/hybrid.css?v=51" />
+  <link rel="stylesheet" href="/hybrid.css?v=52" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -2299,14 +2299,121 @@
           </div>
         </div>
 
-        <!-- VIEW: AUTOMAÇÃO (WEBHOOK UNIVERSAL) -->
+        <!-- VIEW: AUTOMAÇÃO (CHATBOT IA + WEBHOOK UNIVERSAL) -->
         <div id="view-automacao" class="view" role="tabpanel" aria-labelledby="tab-automacao">
           <div class="section-head">
             <div class="section-title-wrap">
-              <h2>Webhook Universal</h2>
+              <h2>Automação &amp; Chatbot</h2>
             </div>
-            <span class="section-meta" id="whModeSummary">Bandeja manual</span>
+            <div class="seg-group" role="group" aria-label="Modo de automação">
+              <button class="seg-btn" type="button" data-auto-pane="chatbot" aria-pressed="true">Chatbot IA</button>
+              <button class="seg-btn" type="button" data-auto-pane="webhook" aria-pressed="false">Webhook Checkout</button>
+            </div>
           </div>
+
+          <div id="autoChatbotPane">
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Resposta automática por Nicho &amp; URL da Página</strong>
+                <div style="display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap">
+                  <span id="chatbotStatsPill" class="mini-tag">0 hoje</span>
+                  <label class="toggle-wrap" for="chatbotEnabled">
+                    <input id="chatbotEnabled" type="checkbox" />
+                    <span class="toggle-track" aria-hidden="true"><i></i></span>
+                    <span class="toggle-label">Chatbot ativo</span>
+                  </label>
+                </div>
+              </div>
+              <p class="helper" style="margin:0 0 10px 0">Lê a mensagem recebida, consulta o conteúdo da sua página e responde com atraso humano mantendo conversa bilateral (ajuda a aquecer o chip).</p>
+
+              <div class="field" style="margin-bottom:8px">
+                <label for="chatbotPageUrl">URL da página / oferta que a IA vai estudar</label>
+                <div class="chatbot-url-row">
+                  <input id="chatbotPageUrl" class="mono" type="url" placeholder="https://suapagina.com.br/oferta" />
+                  <button id="btnChatbotReadUrl" class="btn btn-secondary btn-sm" type="button">Ler página</button>
+                </div>
+                <div id="chatbotPageSummary" class="thermo-subnote" style="display:none"></div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="chatbotNiche">Nicho da operação</label>
+                  <select id="chatbotNiche">
+                    <option value="auto">Automático (detectar da página)</option>
+                    <option value="infoproduto">Infoproduto / Curso / Mentoria</option>
+                    <option value="ecommerce">E-commerce / Produto Físico / Loja</option>
+                    <option value="saude_bemestar">Saúde / Estética / Bem-estar</option>
+                    <option value="financeiro_credito">Financeiro / Crédito / Consórcio</option>
+                    <option value="servicos_local">Serviço Local / Clínica / Delivery</option>
+                    <option value="saas_digital">SaaS / Software / Assinatura</option>
+                    <option value="comunidade_vip">Comunidade / Grupo VIP</option>
+                    <option value="b2b_consultoria">B2B / Agência / Consultoria</option>
+                    <option value="causa_solidaria">Causa Solidária / Apoio</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="chatbotScope">Quem o Chatbot responde</label>
+                  <select id="chatbotScope">
+                    <option value="recent_leads">Só quem recebeu disparo (últimas 72h)</option>
+                    <option value="all_private">Qualquer mensagem privada recebida</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid-3">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="chatbotReplyMode">Formato da resposta</label>
+                  <select id="chatbotReplyMode">
+                    <option value="text_bubbles">Texto em bolhas humanas</option>
+                    <option value="text_single">Texto em 1 mensagem</option>
+                    <option value="voice_ptt">Áudio PTT (voz do painel)</option>
+                  </select>
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="chatbotAgentName">Nome do atendente (opcional)</label>
+                  <input id="chatbotAgentName" type="text" placeholder="Ex.: Juliana" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="chatbotMaxReplies">Limite / contato (24h)</label>
+                  <input id="chatbotMaxReplies" class="mono" type="number" min="1" max="15" value="4" />
+                </div>
+              </div>
+
+              <div class="field" style="margin-bottom:8px">
+                <label for="chatbotDestUrl">Link de checkout / ação para enviar quando pedirem (opcional)</label>
+                <input id="chatbotDestUrl" class="mono" type="url" placeholder="Se vazio, usa a própria URL da página acima" />
+              </div>
+
+              <div class="field" style="margin-bottom:10px">
+                <label for="chatbotInstructions">Regras extras, preços, garantia ou dúvidas comuns (opcional)</label>
+                <textarea id="chatbotInstructions" style="min-height:76px" placeholder="Ex.: Garantia de 7 dias, entrega imediata no e-mail/WhatsApp após o Pix. Se pedirem humano, avise que já vai chamar."></textarea>
+              </div>
+
+              <div class="btn-row">
+                <button id="btnSaveChatbot" class="btn btn-primary btn-sm" type="button">Salvar Chatbot</button>
+                <span id="chatbotSaveStatus" class="inline-status"></span>
+              </div>
+            </div>
+
+            <div class="panel-box">
+              <div class="panel-box-head">
+                <strong>Simulador (teste como o bot vai responder antes de ativar)</strong>
+              </div>
+              <div class="chatbot-url-row" style="margin-bottom:8px">
+                <input id="chatbotSimQuestion" type="text" placeholder="Ex.: Oi, qual o valor e como funciona?" />
+                <button id="btnSimChatbot" class="btn btn-secondary btn-sm" type="button">Simular</button>
+              </div>
+              <div id="chatbotSimOutput" class="chatbot-sim-output" style="display:none"></div>
+            </div>
+          </div>
+
+          <div id="autoWebhookPane" style="display:none">
+            <div class="section-head" style="margin-top:2px">
+              <div class="section-title-wrap">
+                <h2>Webhook Universal</h2>
+              </div>
+              <span class="section-meta" id="whModeSummary">Bandeja manual</span>
+            </div>
 
           <div class="panel-box">
             <div class="panel-box-head">
@@ -2502,6 +2609,7 @@
           <div id="whEventsList" class="item-list">
             <div class="stage-feed-empty">Nenhum evento de webhook recebido ainda. Cole a URL acima no seu checkout ou clique em "Testar agora".</div>
           </div>
+          </div>
         </div>
 
         <!-- VIEW: RASTRO -->
@@ -2589,7 +2697,37 @@
             <div id="selfTestStatus" class="inline-status" style="margin-top:6px"></div>
 
             <div class="chip-health-box">
-              <div class="panel-box-head" style="margin-bottom:8px">
+              <div class="thermo-card">
+                <div class="thermo-head">
+                  <div>
+                    <strong>Termômetro do Chip (Raio-X real)</strong>
+                    <span id="chipThermoMeta" class="thermo-meta">Precisão estimada 75%-85%</span>
+                  </div>
+                  <div class="thermo-badges">
+                    <span id="chipThermoBadge" class="thermo-tier is-morno">Aguardando leitura</span>
+                    <span id="chipThermoScore" class="mono thermo-score">--/100</span>
+                  </div>
+                </div>
+                <div class="thermo-meter" aria-hidden="true">
+                  <div id="chipThermoFill" class="thermo-meter-fill" style="width:20%"></div>
+                </div>
+                <div id="chipThermoStats" class="thermo-stats-grid">
+                  <div><span>Tempo visível</span><strong id="thStatAge">--</strong></div>
+                  <div><span>Grupos</span><strong id="thStatGroups">--</strong></div>
+                  <div><span>Perfil</span><strong id="thStatProfile">--</strong></div>
+                  <div><span>Respostas 7d</span><strong id="thStatReplies">--</strong></div>
+                </div>
+                <ul id="chipThermoReasons" class="thermo-reasons"></ul>
+                <div class="thermo-actions">
+                  <span id="chipThermoRecLine" class="thermo-rec">Conecte o QR e clique em Analisar chip para medir maturidade e ritmo seguro.</span>
+                  <div class="btn-row" style="margin:0">
+                    <button id="btnAnalyzeChip" class="btn btn-secondary btn-sm" type="button">Analisar chip</button>
+                    <button id="btnApplyChipRec" class="btn btn-primary btn-sm" type="button">Aplicar ritmo seguro</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel-box-head" style="margin-bottom:8px;margin-top:12px">
                 <strong>Proteção do Chip (Rampa, Proxy, Teto &amp; Circuit-Breaker)</strong>
                 <span id="chipHealthPill" class="ai-pill ok">saudável</span>
               </div>
@@ -3039,12 +3177,16 @@
 
           <div class="panel-box" style="margin-top:12px">
             <div class="panel-box-head">
-              <strong>Backups automáticos (a cada 6h · últimos 14)</strong>
+              <strong>Cofre de Backup Total (Banco + Sessões QR + Vozes · cada 6h)</strong>
               <span id="adminBackupsPill" class="ai-pill warn">carregando</span>
             </div>
             <div class="btn-row" style="margin-bottom:8px">
-              <button id="btnRunBackupNow" class="btn btn-primary btn-sm" type="button">Gerar backup agora</button>
-              <a class="btn btn-secondary btn-sm" href="/v1/admin/backup/db" download><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Baixar .db completo</a>
+              <button id="btnRunBackupNow" class="btn btn-primary btn-sm" type="button">Gerar cofre completo</button>
+              <label class="btn btn-secondary btn-sm" style="cursor:pointer;margin:0">
+                <input id="backupRestoreUpload" type="file" accept=".gz,.tgz,application/gzip,application/x-gzip" style="display:none" />
+                Importar e restaurar
+              </label>
+              <a class="btn btn-secondary btn-sm" href="/v1/admin/backup/db" download><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Só SQLite (.db)</a>
               <button id="btnReloadBackups" class="link-btn" type="button">Atualizar</button>
               <span id="adminBackupsStatus" class="inline-status"></span>
             </div>
@@ -4076,7 +4218,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=58" defer></script>
-  <script src="/workspace.js?v=27" defer></script>
+  <script src="/workspace.js?v=28" defer></script>
   <script src="/voice-studio.js?v=11" defer></script>
 </body>
 </html>

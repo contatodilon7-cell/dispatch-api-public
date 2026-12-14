@@ -2641,6 +2641,119 @@ export async function rewriteWithAI({
   };
 }
 
+export async function generateChatbotReplyWithAI({
+  aiConfig,
+  niche = 'auto',
+  agentName = '',
+  pageBrief = null,
+  instructions = '',
+  destinationUrl = '',
+  leadName = '',
+  leadMessage = '',
+  timeline = [],
+  forVoice = false,
+  timeoutMs = 22000,
+}) {
+  const activeCfg = isAiConfigRunnable(aiConfig) ? aiConfig : FREE_BUILTIN_AI_CONFIG;
+  const nicheObj = NICHE_PRESETS[niche] || NICHE_PRESETS.auto;
+
+  const briefLines = [];
+  if (pageBrief && pageBrief.ok) {
+    briefLines.push(`=== PÁGINA / OFERTA (${pageBrief.url || destinationUrl || ''}) ===`);
+    if (pageBrief.title) briefLines.push(`Título: ${pageBrief.title}`);
+    if (pageBrief.siteName) briefLines.push(`Marca: ${pageBrief.siteName}`);
+    if (pageBrief.description) briefLines.push(`Resumo: ${pageBrief.description}`);
+    if (pageBrief.prices?.length) briefLines.push(`Preços/Valores na página: ${pageBrief.prices.join(' | ')}`);
+    if (pageBrief.headings?.length) briefLines.push(`Tópicos: ${pageBrief.headings.slice(0, 10).join(' | ')}`);
+    if (pageBrief.bullets?.length) briefLines.push(`Benefícios: ${pageBrief.bullets.slice(0, 10).join(' | ')}`);
+    if (pageBrief.text) briefLines.push(`Conteúdo da página:\n${String(pageBrief.text).slice(0, 2600)}`);
+  }
+  if (destinationUrl) {
+    briefLines.push(`Link oficial para enviar quando fizer sentido (checkout/página): ${destinationUrl}`);
+  }
+  if (instructions) {
+    briefLines.push(`=== REGRAS E CONTEXTO DO OPERADOR ===\n${String(instructions).slice(0, 2000)}`);
+  }
+
+  const historyText = Array.isArray(timeline) && timeline.length
+    ? timeline
+        .slice(-6)
+        .map((t) => `${t.role === 'lead' ? 'Cliente' : 'Atendimento'}: ${String(t.text || '').slice(0, 320)}`)
+        .join('\n')
+    : '(início do atendimento)';
+
+  const personaLine = agentName
+    ? `Você atende no WhatsApp em nome de "${agentName}".`
+    : 'Você é o atendimento humano oficial desta oferta no WhatsApp.';
+
+  const systemPrompt = [
+    personaLine,
+    nicheObj.strategy,
+    'Responda à última mensagem do cliente de forma 100% humana, direta, natural e prestativa, como alguém digitando no WhatsApp.',
+    'Regras obrigatórias:',
+    '1. Retorne SOMENTE a resposta pronta para o cliente, sem aspas em volta, sem rótulos ("Atendimento:") e sem explicações.',
+    '2. Responda exatamente o que o cliente perguntou usando os dados reais da página/contexto. NUNCA invente preços, prazos, garantias ou links que não estejam no contexto.',
+    '3. Se uma informação não estiver na página/contexto, seja honesto de forma leve e conduza para o próximo passo ou para o link oficial.',
+    '4. Mensagens enxutas de WhatsApp (2 a 4 frases curtas, fáceis de ler no celular). Se já cumprimentou no histórico recente, NÃO repita "Oi, tudo bem?" de novo.',
+    '5. ZERO emojis artificiais (foguete, fogo, brilho, robô, check colorido). Texto limpo de pessoa real.',
+    destinationUrl
+      ? (forVoice
+          ? `6. MODO ÁUDIO PTT: escreva a fala natural sem soletrar URL, e se precisar mandar o link coloque "${destinationUrl}" sozinho na última linha.`
+          : `6. Quando o cliente demonstrar interesse, pedir link, preço ou como acessar/comprar, inclua o link exato: ${destinationUrl}`)
+      : '6. Feche conduzindo a conversa com naturalidade.',
+  ].join('\n');
+
+  const userPrompt = [
+    briefLines.length ? briefLines.join('\n\n') : 'Contexto: atendimento consultivo direto no WhatsApp.',
+    `Histórico recente:\n${historyText}`,
+    `Cliente (${leadName || 'Lead'}) acabou de enviar:\n${String(leadMessage || '').slice(0, 800)}`,
+  ].join('\n\n');
+
+  let res = await callAiCompletion({
+    aiConfig: activeCfg,
+    systemPrompt,
+    userPrompt,
+    temperature: 0.55,
+    maxTokens: 480,
+    timeoutMs,
+    jsonMode: false,
+  });
+
+  if (!res.ok && activeCfg.provider !== 'free_auto') {
+    const freeRes = await callAiCompletion({
+      aiConfig: FREE_BUILTIN_AI_CONFIG,
+      systemPrompt,
+      userPrompt,
+      temperature: 0.55,
+      maxTokens: 480,
+      timeoutMs: Math.max(timeoutMs, 22000),
+      jsonMode: false,
+    });
+    if (freeRes.ok) res = freeRes;
+  }
+
+  if (!res.ok) {
+    return { ok: false, error: res.error || 'Falha ao gerar resposta automática.' };
+  }
+
+  const cleaned = cleanRenderedText(
+    stripWrappingQuotes(res.text)
+      .replace(/^(atendimento|resposta|assistente)\s*:\s*/i, '')
+      .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
+      .replace(/[ \t]{2,}/g, ' ')
+  );
+  if (!cleaned) {
+    return { ok: false, error: 'Resposta vazia da IA.' };
+  }
+  return {
+    ok: true,
+    reply: cleaned,
+    provider: res.provider,
+    model: res.model,
+    latencyMs: res.latencyMs,
+  };
+}
+
 export async function runWithConcurrency(items, concurrency, worker) {
   const results = new Array(items.length);
   let nextIdx = 0;

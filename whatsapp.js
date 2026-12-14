@@ -107,6 +107,24 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
   const instanceId = crypto.randomUUID();
   const tag = String(channelTag || path.basename(authDir) || 'wa').slice(0, 32);
   const ownerFile = customOwnerFile || path.join(path.dirname(authDir), 'wa-owner.json');
+  const historyMetaFile = path.join(authDir, 'chip-history-meta.json');
+  const probeCacheFile = path.join(authDir, 'chip-probe.json');
+
+  function readJsonSafe(filePath) {
+    try {
+      if (!fs.existsSync(filePath)) return null;
+      return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch {
+      return null;
+    }
+  }
+
+  function writeJsonSafe(filePath, obj) {
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, JSON.stringify(obj), 'utf8');
+    } catch {}
+  }
 
   const state = {
     sock: null,
@@ -298,6 +316,33 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
         sock.ev.on('creds.update', () => {
           if (state.sock !== sock || state.stopped || state.yielded || !isOwner()) return;
           enqueueSaveCreds(saveCreds);
+        });
+
+        // Captura leve de metadados do historico (contagem de chats e data mais antiga, zero texto salvo)
+        sock.ev.on('messaging-history.set', ({ chats = [], contacts = [], messages = [] } = {}) => {
+          try {
+            if (state.sock !== sock || state.stopped || state.yielded) return;
+            const prev = readJsonSafe(historyMetaFile) || { chatsCount: 0, contactsCount: 0, oldestTimestampSec: 0 };
+            let privChats = 0;
+            let oldestSec = Number(prev.oldestTimestampSec || 0);
+            const minValidSec = 1262304000; // 2010-01-01
+            for (const c of chats) {
+              const id = String(c?.id || '');
+              if (id && !id.endsWith('@g.us') && id !== 'status@broadcast') privChats += 1;
+              const ts = Number(c?.conversationTimestamp?.low || c?.conversationTimestamp || 0);
+              if (ts > minValidSec && (!oldestSec || ts < oldestSec)) oldestSec = ts;
+            }
+            for (const m of messages) {
+              const ts = Number(m?.messageTimestamp?.low || m?.messageTimestamp || 0);
+              if (ts > minValidSec && (!oldestSec || ts < oldestSec)) oldestSec = ts;
+            }
+            writeJsonSafe(historyMetaFile, {
+              chatsCount: Math.max(Number(prev.chatsCount || 0), privChats),
+              contactsCount: Math.max(Number(prev.contactsCount || 0), Array.isArray(contacts) ? contacts.length : 0),
+              oldestTimestampSec: oldestSec,
+              updatedAt: new Date().toISOString(),
+            });
+          } catch {}
         });
 
         // Escuta de respostas recebidas (Auto-Stop de cadencia + Auto Opt-Out)
@@ -538,7 +583,67 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
       lastError: state.lastError,
       retryCount: state.retryCount,
       lastDisconnectCode: state.lastDisconnectCode,
+      chipProbe: readJsonSafe(probeCacheFile),
     };
+  }
+
+  async function inspectChipSignals() {
+    await ensureStarted();
+    if (state.status !== 'ready' || !state.sock) {
+      throw new Error('Conecte o chip pelo QR Code primeiro para analisar.');
+    }
+    const sock = state.sock;
+    const rawMeId = String(state.me?.id || sock.user?.id || '');
+    const meJid = rawMeId ? jidNormalizedUser(rawMeId) : '';
+    const withTimeout = (promise, ms, fallback = null) =>
+      Promise.race([
+        promise.catch(() => fallback),
+        new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+      ]);
+
+    const [groupsMap, avatarUrl, statusRes, bizProfile] = await Promise.all([
+      withTimeout(sock.groupFetchAllParticipating(), 8000, null),
+      meJid ? withTimeout(sock.profilePictureUrl(meJid, 'preview'), 4500, '') : Promise.resolve(''),
+      meJid ? withTimeout(sock.fetchStatus(meJid), 4500, null) : Promise.resolve(null),
+      meJid && typeof sock.getBusinessProfile === 'function'
+        ? withTimeout(sock.getBusinessProfile(meJid), 4500, null)
+        : Promise.resolve(null),
+    ]);
+
+    let groupsCount = 0;
+    let oldestGroupTimestampSec = 0;
+    const minValidSec = 1262304000;
+    if (groupsMap && typeof groupsMap === 'object') {
+      const list = Object.values(groupsMap);
+      groupsCount = list.length;
+      for (const g of list) {
+        const cr = Number(g?.creation || g?.subjectTime || 0);
+        if (cr > minValidSec && (!oldestGroupTimestampSec || cr < oldestGroupTimestampSec)) {
+          oldestGroupTimestampSec = cr;
+        }
+      }
+    }
+
+    const bioObj = Array.isArray(statusRes) ? statusRes[0] : statusRes;
+    const bioText = String(bioObj?.status?.status ?? bioObj?.status ?? '').trim();
+    const histMeta = readJsonSafe(historyMetaFile) || {};
+    const probe = {
+      analyzedAt: new Date().toISOString(),
+      meJid,
+      pushName: String(state.me?.name || sock.user?.name || '').trim(),
+      hasAvatar: Boolean(avatarUrl),
+      hasBio: Boolean(bioText),
+      isBusiness: Boolean(bizProfile && (bizProfile.wid || bizProfile.description || bizProfile.category || bizProfile.address)),
+      hasBusinessDetails: Boolean(bizProfile && (bizProfile.description || bizProfile.category || bizProfile.website?.length)),
+      groupsCount,
+      oldestGroupTimestampSec,
+      chatsCount: Number(histMeta.chatsCount || 0),
+      contactsCount: Number(histMeta.contactsCount || 0),
+      oldestHistoryTimestampSec: Number(histMeta.oldestTimestampSec || 0),
+      platform: String(state.authState?.creds?.platform || '').trim(),
+    };
+    writeJsonSafe(probeCacheFile, probe);
+    return probe;
   }
 
   async function resolveJid(phoneDigits) {
@@ -978,6 +1083,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     sendText,
     sendMedia,
     checkNumbersOnWhatsApp,
+    inspectChipSignals,
     logout,
     shutdown,
   };

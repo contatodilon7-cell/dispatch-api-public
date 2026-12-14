@@ -31,8 +31,15 @@ import {
   renderTemplate,
   resolveOccasionTemplate,
   rewriteWithAI,
+  generateChatbotReplyWithAI,
   runWithConcurrency,
 } from './personalizer.js';
+import {
+  createFullVaultBackup,
+  listVaultBackups,
+  stageAndRestoreVault,
+} from './backup-vault.js';
+import { createChatbotEngine } from './chatbot-engine.js';
 import {
   WEBHOOK_PLATFORMS,
   buildSimulatedWebhookPayload,
@@ -201,6 +208,17 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
     const actionTaken = claimCheck.isClaim
       ? (claimRecord?.status === 'matched' ? 'payment_confirmed' : 'payment_claim')
       : (canceledWh > 0 ? 'stopped_cadence' : 'replied');
+    const botSched = chatbot
+      ? chatbot.scheduleAutoReply({
+          workspaceId: ws.id,
+          channelId: channel?.id || '',
+          cleanPhone,
+          pushName,
+          text,
+          mediaType,
+        })
+      : { scheduled: false };
+    const finalAction = botSched.scheduled && actionTaken === 'replied' ? 'chatbot_scheduled' : actionTaken;
     store.insertIncomingReply(ws.id, {
       channelId: channel?.id || '',
       phone: cleanPhone,
@@ -208,10 +226,10 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
       text: text || (mediaType ? `[${mediaType}]` : ''),
       mediaType,
       paymentClaim: Boolean(claimCheck.isClaim),
-      actionTaken,
+      actionTaken: finalAction,
       createdAt: at,
     });
-    return { actionTaken, canceled: canceledWh, paymentClaim: Boolean(claimCheck.isClaim), claim: claimRecord };
+    return { actionTaken: finalAction, canceled: canceledWh, paymentClaim: Boolean(claimCheck.isClaim), claim: claimRecord, chatbotScheduled: Boolean(botSched.scheduled) };
   } catch (err) {
     console.error('[reply-listener]', err?.message || err);
     return { actionTaken: 'error', canceled: 0, paymentClaim: false };
@@ -220,6 +238,7 @@ function handleIncomingWhatsAppReply({ workspaceId, channel, phone, pushName = '
 
 let opsAlerts = null;
 
+let chatbot = null;
 const waManager = createWhatsAppManager({
   dataDir: DATA_DIR,
   store,
@@ -248,6 +267,19 @@ const waManager = createWhatsAppManager({
 });
 const sec = createSecurityEngine({ store, waManager });
 opsAlerts = createOpsAlertEngine({ store, sec, waManager, adminWorkspaceId: ADMIN_WORKSPACE_ID });
+chatbot = createChatbotEngine({
+  store,
+  resolveWorkspaceAi: (wsId) => resolveWorkspaceAi(wsId),
+  generateChatbotReplyWithAI,
+  dispatchForWorkspace: (...args) => dispatchForWorkspace(...args),
+  readConfig: () => readConfig(),
+  checkWorkspaceCanDispatch: (wsId) => {
+    const q = store.getSendQuotaState(wsId);
+    return { allowed: !q.exceeded, quota: q };
+  },
+  maybeWrapRecoveryLinks: (...args) => maybeWrapRecoveryLinks(...args),
+  phoneMatchKeys,
+});
 
 // ---- Public Base URL Cache & Tracked Link Auto-Wrapper ----
 let cachedPublicBaseUrl = String(process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -1481,6 +1513,30 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
         cfg,
         camp.channelId
       );
+      if (!result.ok && (result.status === 429 || result.status === 503)) {
+        // Protecao anti-queima de lista: teto diario, circuit-breaker ou chip desconectado pausa a fila mantendo o contato na fila
+        const pauseReason = `Pausa automática de segurança: ${String(result.response || 'canal indisponível ou limite atingido')}`;
+        store.updateCampaignItem(item.id, { status: 'queued', error: pauseReason });
+        store.updateCampaignRow(campaignId, {
+          status: 'paused',
+          lastPhone: finalPhone,
+          lastOk: false,
+          lastAt: new Date().toISOString(),
+          lastError: pauseReason,
+          nextSendAt: '',
+        });
+        activeRunners.delete(workspaceId);
+        if (opsAlerts) {
+          const wsObj = store.getWorkspaceById(workspaceId);
+          opsAlerts.sendAlert({
+            title: 'Fila pausada automaticamente (proteção de lista/chip)',
+            body: `Conta: ${wsObj ? wsObj.name : workspaceId}\nMotivo: ${pauseReason}`,
+            throttleKey: `camp_guard:${workspaceId}`,
+            cooldownMs: 15 * 60_000,
+          }).catch(() => {});
+        }
+        return;
+      }
       lastOk = Boolean(result.ok);
       lastAt = new Date().toISOString();
       lastError = result.ok ? '' : String(result.response || '');
@@ -1571,14 +1627,57 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
     return;
   }
 
-  const floorSec = Math.max(Number(cfg.minIntervalSec || 5), camp.intervalSec);
+  // Termometro & freio inteligente de cadencia (respeita temperatura do chip para evitar restricao)
+  const useMicroPause = camp.ai?.microPause !== false;
+  let thermometerFloor = 0;
+  let batchEvery = 15;
+  let batchBaseSec = 35;
+  let batchSpanSec = 41;
+  if (useMicroPause) {
+    try {
+      const chStatuses = waManager.listWorkspaceChannelsStatus(workspaceId);
+      const activeChSt = (camp.channelId && camp.channelId !== 'rotate'
+        ? chStatuses.find((c) => c.id === camp.channelId)
+        : chStatuses.find((c) => c.ready && c.canSend)) || chStatuses[0];
+      const th = activeChSt?.thermometer;
+      if (th) {
+        if (th.tier === 'em_risco') {
+          if (th.sent6h >= 45 && th.replies6h === 0 && (activeChSt.consecutiveFails || 0) >= 2) {
+            const brakeMsg = 'Pausa preventiva: 45+ envios recentes sem respostas e com oscilação de entrega. Aguarde antes de retomar.';
+            store.updateCampaignRow(campaignId, {
+              status: 'paused',
+              index: nextIndex,
+              sent: nextSent,
+              failed: nextFailed,
+              lastPhone: finalPhone,
+              lastOk,
+              lastAt,
+              lastError: brakeMsg,
+              nextSendAt: '',
+            });
+            activeRunners.delete(workspaceId);
+            return;
+          }
+          thermometerFloor = 32;
+          batchEvery = 10;
+          batchBaseSec = 95;
+          batchSpanSec = 55;
+        } else if (th.tier === 'frio' && th.analyzed) {
+          thermometerFloor = 22;
+          batchEvery = 12;
+          batchBaseSec = 70;
+          batchSpanSec = 45;
+        }
+      }
+    } catch {}
+  }
+
+  const floorSec = Math.max(Number(cfg.minIntervalSec || 5), camp.intervalSec, thermometerFloor);
   const ceilSec = Math.max(floorSec, camp.intervalMaxSec || floorSec);
   const chosenSec =
     ceilSec > floorSec ? floorSec + Math.floor(Math.random() * (ceilSec - floorSec + 1)) : floorSec;
-  // Anti-ban human coffee-break micro-pause every 15 successful deliveries (+35s to +75s organic breather)
-  const useMicroPause = camp.ai?.microPause !== false;
-  const breatherSec = (!skippedInvalidNumber && sentDelta > 0 && useMicroPause && nextSent > 0 && nextSent % 15 === 0)
-    ? (35 + Math.floor(Math.random() * 41))
+  const breatherSec = (!skippedInvalidNumber && sentDelta > 0 && useMicroPause && nextSent > 0 && nextSent % batchEvery === 0)
+    ? (batchBaseSec + Math.floor(Math.random() * batchSpanSec))
     : 0;
   const waitMs = skippedInvalidNumber ? 2500 : (chosenSec + breatherSec) * 1000;
   const nextSendAt = new Date(Date.now() + waitMs).toISOString();
@@ -2119,7 +2218,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.1.15',
+    version: '4.2.0',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2887,6 +2986,92 @@ app.patch('/v1/whatsapp/channels/:id/settings', requireAuth, async (req, res) =>
     });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+// Live Chip Thermometer Probe (groups, profile, Business, history age + 7d telemetry)
+app.post('/v1/whatsapp/channels/:id/analyze', requireAuth, async (req, res) => {
+  try {
+    const wsId = req.ctx.workspace.id;
+    let status = await waManager.analyzeChannel(wsId, req.params.id);
+    let applied = false;
+    if (req.body?.applyRecommended && status?.thermometer?.recommended) {
+      const rec = status.thermometer.recommended;
+      const updated = store.updateChannelSettings(wsId, req.params.id, {
+        dailyLimit: rec.dailyLimit,
+        warmupEnabled: rec.warmupEnabled,
+      });
+      status = waManager.getChannelStatus(updated);
+      applied = true;
+      audit(req, 'CHANNEL_THERMOMETER_APPLIED', updated.label, `Tier=${status.thermometer?.tierLabel}, score=${status.thermometer?.score}, teto=${rec.dailyLimit}`);
+    } else {
+      audit(req, 'CHANNEL_ANALYZED', status.label, `Tier=${status.thermometer?.tierLabel}, score=${status.thermometer?.score}`);
+    }
+    return res.json({
+      ok: true,
+      applied,
+      channel: status,
+      channels: waManager.listWorkspaceChannelsStatus(wsId),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+// ---- Chatbot Auto-Reply (Niche + Scraped Page URL) ----
+app.get('/v1/chatbot/config', requireAuth, (req, res) => {
+  const wsId = req.ctx.workspace.id;
+  return res.json({
+    ok: true,
+    config: chatbot.getConfig(wsId),
+    stats: chatbot.countStats24h(wsId),
+  });
+});
+
+app.post('/v1/chatbot/config', requireAuth, async (req, res) => {
+  try {
+    const wsId = req.ctx.workspace.id;
+    const refreshUrl = Boolean(req.body?.refreshUrl);
+    const { config, urlWarning } = await chatbot.saveConfig(wsId, req.body?.config || req.body || {}, { refreshUrl });
+    audit(req, 'CHATBOT_UPDATED', config.enabled ? 'ativo' : 'pausado', `nicho=${config.niche}, url=${config.pageUrl || 'sem-url'}`);
+    return res.json({
+      ok: true,
+      config,
+      urlWarning,
+      stats: chatbot.countStats24h(wsId),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/chatbot/test', requireAuth, async (req, res) => {
+  try {
+    const wsId = req.ctx.workspace.id;
+    const sampleMessage = String(req.body?.sampleMessage || '').trim();
+    if (!sampleMessage) {
+      return res.status(400).json({ ok: false, error: 'Digite uma pergunta de exemplo do cliente para simular.' });
+    }
+    const leadName = String(req.body?.leadName || 'Carlos').trim().slice(0, 40);
+    const draftCfg = req.body?.config && typeof req.body.config === 'object' ? req.body.config : null;
+    const out = await chatbot.synthesizeReply(wsId, {
+      leadName,
+      leadMessage: sampleMessage,
+      timeline: [],
+      overrideConfig: draftCfg,
+    });
+    if (!out.ok) {
+      return res.status(422).json({ ok: false, error: out.error || 'Não foi possível simular a resposta.' });
+    }
+    return res.json({
+      ok: true,
+      reply: out.reply,
+      provider: out.provider,
+      model: out.model,
+      latencyMs: out.latencyMs,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message || String(err) });
   }
 });
 
@@ -5325,7 +5510,7 @@ app.post('/v1/admin/impersonate/:id', requireAuth, requireAdmin, (req, res) => {
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 const BACKUP_INTERVAL_HOURS = 6;
 const BACKUP_KEEP_COUNT = 14;
-const SAFE_BACKUP_RE = /^dispatch-\d{8}-\d{6}-[a-z0-9-]+\.db\.gz$/;
+const SAFE_BACKUP_RE = /^dispatch-(?:full-)?\d{8}-\d{6}-[a-z0-9-]+\.(?:tar\.gz|db\.gz)$/;
 
 function getCloudBackupConfig() {
   const saved = store.platformGet('cloud_backup_config')?.value || {};
@@ -5366,15 +5551,15 @@ async function syncSnapshotOffsite(filename) {
 
 async function runAutoBackupIfDue(force = false, label = 'auto') {
   try {
-    const info = store.listBackups(BACKUPS_DIR);
+    const info = listVaultBackups(BACKUPS_DIR, store.dbPath);
     if (!force && info.backups.length > 0) {
       const latestMs = new Date(info.backups[0].createdAt).getTime();
       if (Number.isFinite(latestMs) && (Date.now() - latestMs) < (BACKUP_INTERVAL_HOURS * 60 * 60 * 1000 - 5 * 60 * 1000)) {
         return null;
       }
     }
-    const created = store.createScheduledBackup(BACKUPS_DIR, { label, keep: BACKUP_KEEP_COUNT });
-    console.log(`[backup] ${label} snapshot salvo: ${created.filename} (${Math.round(created.sizeBytes / 1024)} KB)`);
+    const created = createFullVaultBackup({ dataDir: DATA_DIR, backupDir: BACKUPS_DIR, store, label, keep: BACKUP_KEEP_COUNT });
+    console.log(`[backup] ${label} cofre completo salvo: ${created.filename} (${Math.round(created.sizeBytes / 1024)} KB · ${created.includedSessions} sessoes QR)`);
     syncSnapshotOffsite(created.filename).catch(() => {});
     return created;
   } catch (err) {
@@ -5426,7 +5611,7 @@ const backupInterval = setInterval(() => {
 if (typeof backupInterval.unref === 'function') backupInterval.unref();
 
 app.get('/v1/admin/backups', requireAuth, requireAdmin, (_req, res) => {
-  const info = store.listBackups(BACKUPS_DIR);
+  const info = listVaultBackups(BACKUPS_DIR, store.dbPath);
   return res.json({
     ok: true,
     intervalHours: BACKUP_INTERVAL_HOURS,
@@ -5440,10 +5625,10 @@ app.get('/v1/admin/backups', requireAuth, requireAdmin, (_req, res) => {
 
 app.post('/v1/admin/backups/run', requireAuth, requireAdmin, async (req, res) => {
   try {
-    const created = store.createScheduledBackup(BACKUPS_DIR, { label: 'manual', keep: BACKUP_KEEP_COUNT });
-    audit(req, 'DB_BACKUP_CREATED', created.filename, `Snapshot manual (${Math.round(created.sizeBytes / 1024)} KB)`);
+    const created = createFullVaultBackup({ dataDir: DATA_DIR, backupDir: BACKUPS_DIR, store, label: 'manual', keep: BACKUP_KEEP_COUNT });
+    audit(req, 'DB_BACKUP_CREATED', created.filename, `Cofre completo (${Math.round(created.sizeBytes / 1024)} KB · ${created.includedSessions} sessões QR · ${created.includedVoices} arquivos de voz)`);
     const cloudSync = await syncSnapshotOffsite(created.filename);
-    const info = store.listBackups(BACKUPS_DIR);
+    const info = listVaultBackups(BACKUPS_DIR, store.dbPath);
     return res.json({
       ok: true,
       created,
@@ -5457,6 +5642,67 @@ app.post('/v1/admin/backups/run', requireAuth, requireAdmin, async (req, res) =>
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || 'Falha ao criar snapshot.' });
+  }
+});
+
+app.post('/v1/admin/backups/restore', express.raw({ type: ['application/gzip', 'application/x-gzip', 'application/octet-stream'], limit: '80mb' }), requireAuth, requireAdmin, async (req, res) => {
+  try {
+    let archiveBuffer = null;
+    let sourceName = '';
+
+    if (Buffer.isBuffer(req.body) && req.body.length > 0) {
+      archiveBuffer = req.body;
+      sourceName = String(req.query.filename || req.headers['x-backup-filename'] || 'upload.tar.gz').trim();
+    } else if (req.body && typeof req.body === 'object') {
+      const snapName = String(req.body.filename || '').trim();
+      if (snapName && SAFE_BACKUP_RE.test(snapName)) {
+        const snapPath = path.join(BACKUPS_DIR, snapName);
+        if (!fs.existsSync(snapPath)) return res.status(404).json({ ok: false, error: 'Snapshot não encontrado no disco.' });
+        archiveBuffer = fs.readFileSync(snapPath);
+        sourceName = snapName;
+      } else if (req.body.base64) {
+        archiveBuffer = Buffer.from(String(req.body.base64), 'base64');
+        sourceName = String(req.body.uploadName || 'upload.tar.gz').trim();
+      }
+    }
+
+    if (!archiveBuffer || !archiveBuffer.length) {
+      return res.status(400).json({ ok: false, error: 'Envie um arquivo de backup (.tar.gz / .db.gz) ou selecione um snapshot.' });
+    }
+
+    // Safety pre-restore snapshot before replacing live data
+    try {
+      createFullVaultBackup({ dataDir: DATA_DIR, backupDir: BACKUPS_DIR, store, label: 'prerestore', keep: BACKUP_KEEP_COUNT + 2 });
+    } catch {}
+    audit(req, 'VAULT_RESTORE_STARTED', sourceName, `Tamanho=${Math.round(archiveBuffer.length / 1024)} KB`);
+
+    const restored = stageAndRestoreVault({
+      archiveBuffer,
+      filename: sourceName,
+      dataDir: DATA_DIR,
+      dbPath: store.dbPath,
+      shutdownBeforeWrite: () => {
+        for (const runner of activeRunners.values()) {
+          runner.stop = true;
+          if (runner.timer) clearTimeout(runner.timer);
+        }
+        activeRunners.clear();
+        try { waManager.shutdownAll(); } catch {}
+        try { store.checkpointAndClose(); } catch {}
+      },
+    });
+
+    res.json({
+      ok: true,
+      restored,
+      message: `Cofre restaurado (${restored.restoredFiles} arquivo(s), ${restored.restoredSessions} sessão(ões) QR). Reiniciando servidor em 1s...`,
+    });
+
+    setTimeout(() => {
+      process.exit(0);
+    }, 900).unref();
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Falha ao restaurar backup.' });
   }
 });
 

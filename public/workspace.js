@@ -403,6 +403,7 @@
       loadBlacklist(),
       loadWebhookConfig(),
       loadWebhookEvents(),
+      loadChatbotConfig(),
       loadClientBillingCatalog(),
       isAdmin ? loadAdminWorkspaces() : Promise.resolve(),
       isAdmin ? loadAdminBackups() : Promise.resolve(),
@@ -1041,9 +1042,93 @@
       if ($('btnResetChipHealth')) {
         $('btnResetChipHealth').style.display = (activeCh.circuitOpen || activeCh.consecutiveFails > 0) ? '' : 'none';
       }
+      renderChipThermometer(activeCh);
     }
     renderChannelSelectors();
   }
+
+  function renderChipThermometer(ch) {
+    const th = ch?.thermometer;
+    if (!th || !$('chipThermoBadge')) return;
+    const tier = th.tier || 'frio';
+    $('chipThermoBadge').className = `thermo-tier is-${tier}`;
+    $('chipThermoBadge').textContent = th.analyzed ? th.tierLabel : `${th.tierLabel} (prévia)`;
+    if ($('chipThermoScore')) $('chipThermoScore').textContent = `${th.score}/100`;
+    if ($('chipThermoFill')) {
+      $('chipThermoFill').style.width = `${Math.max(6, Math.min(100, th.score))}%`;
+      $('chipThermoFill').style.background =
+        tier === 'quente' ? '#22c55e' : tier === 'morno' ? '#f59e0b' : tier === 'em_risco' ? '#ef4444' : '#38bdf8';
+    }
+    if ($('chipThermoMeta')) {
+      $('chipThermoMeta').textContent = th.analyzed && th.analyzedAt
+        ? `Lido em ${fmtT(th.analyzedAt)} · precisão estimada 75%-85%`
+        : 'Estimativa inicial · clique em Analisar chip com o QR conectado';
+    }
+    if ($('thStatAge')) {
+      $('thStatAge').textContent = th.apparentAgeDays >= 30
+        ? `${Math.round(th.apparentAgeDays / 30)} mês(es)`
+        : `${th.apparentAgeDays || 0} dia(s)`;
+    }
+    if ($('thStatGroups')) {
+      $('thStatGroups').textContent = th.groupsCount !== null && th.groupsCount !== undefined ? String(th.groupsCount) : '--';
+    }
+    if ($('thStatProfile')) {
+      if (th.hasAvatar === null || th.hasAvatar === undefined) {
+        $('thStatProfile').textContent = '--';
+      } else {
+        const parts = [];
+        parts.push(th.hasAvatar ? 'Foto OK' : 'Sem foto');
+        if (th.isBusiness) parts.push('Business');
+        $('thStatProfile').textContent = parts.join(' · ');
+      }
+    }
+    if ($('thStatReplies')) {
+      $('thStatReplies').textContent = `${th.replies7d || 0} (${th.replyRate7d || 0}%)`;
+    }
+    if ($('chipThermoReasons')) {
+      const items = [
+        ...(th.reasons || []).map((r) => `<li>+ ${esc(r)}</li>`),
+        ...(th.warnings || []).map((w) => `<li class="is-warn">! ${esc(w)}</li>`),
+      ];
+      $('chipThermoReasons').innerHTML = items.slice(0, 6).join('');
+    }
+    if ($('chipThermoRecLine') && th.recommended) {
+      const r = th.recommended;
+      $('chipThermoRecLine').textContent =
+        `Ritmo seguro sugerido: até ${r.dailyLimit}/dia · intervalo mín. ${r.minIntervalSec}s · pausa de ${r.batchRestSec}s a cada ${r.batchEvery} envios.`;
+    }
+  }
+
+  async function runChipAnalysis(applyRecommended = false) {
+    const id = core()?.getSelectedChannelId() || channelsCache[0]?.id;
+    if (!id) return;
+    const btn = applyRecommended ? $('btnApplyChipRec') : $('btnAnalyzeChip');
+    if (btn) btn.disabled = true;
+    setSt($('chipLimitsStatus'), applyRecommended ? 'Analisando chip e aplicando ritmo seguro...' : 'Lendo sinais reais do chip...', 'warn');
+    try {
+      const { res, data } = await apiFetch(`/v1/whatsapp/channels/${encodeURIComponent(id)}/analyze`, {
+        method: 'POST',
+        body: JSON.stringify({ applyRecommended }),
+      });
+      if (res.ok && data.ok) {
+        channelsCache = data.channels || channelsCache;
+        renderWaChipsBar();
+        const th = data.channel?.thermometer;
+        const msg = applyRecommended
+          ? `Chip ${th?.tierLabel || ''} (${th?.score || 0}/100) — teto seguro aplicado (${th?.recommended?.dailyLimit || 0}/dia).`
+          : `Leitura concluída: ${th?.tierLabel || ''} (${th?.score || 0}/100).`;
+        setSt($('chipLimitsStatus'), msg, 'ok');
+        toast(msg, 'ok');
+      } else {
+        setSt($('chipLimitsStatus'), data.error || 'Não foi possível analisar o chip agora.', 'err');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  $('btnAnalyzeChip')?.addEventListener('click', () => runChipAnalysis(false));
+  $('btnApplyChipRec')?.addEventListener('click', () => runChipAnalysis(true));
 
   $('chipProxyUrl')?.addEventListener('input', () => {
     if ($('chipProxyUrl')) $('chipProxyUrl').dataset.dirty = '1';
@@ -2291,12 +2376,14 @@
         <div class="item-row-main">
           <div class="item-row-title">
             <span class="mono">${esc(b.filename)}</span>
+            <span class="mini-tag">${b.kind === 'full_vault' ? 'COFRE TOTAL' : 'SÓ SQLITE'}</span>
             <span class="mini-tag">${esc(b.label)}</span>
             <span class="mini-tag">${fmtBytes(b.sizeBytes)}</span>
           </div>
           <div class="item-row-meta">${esc(fmtT(b.createdAt))}</div>
         </div>
         <div class="item-row-actions">
+          <button class="btn btn-secondary btn-sm" type="button" data-restore-snap="${esc(b.filename)}">Restaurar</button>
           <a class="btn btn-secondary btn-sm" href="/v1/admin/backups/${encodeURIComponent(b.filename)}/download" download>Baixar</a>
         </div>
       </div>
@@ -2309,6 +2396,58 @@
   }
 
   $('btnReloadBackups')?.addEventListener('click', loadAdminBackups);
+
+  $('adminBackupsList')?.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-restore-snap]');
+    if (!btn) return;
+    const filename = btn.dataset.restoreSnap;
+    if (!filename) return;
+    if (!window.confirm(`Restaurar o cofre "${filename}" agora? O sistema salvará um backup automático do estado atual antes de substituir e reiniciará em 3 segundos.`)) return;
+    btn.disabled = true;
+    setSt($('adminBackupsStatus'), `Restaurando ${filename}...`, 'warn');
+    try {
+      const { res, data } = await apiFetch('/v1/admin/backups/restore', {
+        method: 'POST',
+        body: JSON.stringify({ filename }),
+      });
+      if (res.ok && data.ok) {
+        setSt($('adminBackupsStatus'), data.message || 'Restaurado! Reconectando...', 'ok');
+        toast('Backup restaurado. Recarregando painel...', 'ok');
+        setTimeout(() => location.reload(), 3500);
+      } else {
+        setSt($('adminBackupsStatus'), data.error || 'Falha ao restaurar.', 'err');
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('backupRestoreUpload')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!window.confirm(`Importar e restaurar o arquivo "${file.name}" (${fmtBytes(file.size)})? Um snapshot do estado atual será salvo antes da troca.`)) return;
+    setSt($('adminBackupsStatus'), `Enviando e restaurando ${file.name}...`, 'warn');
+    try {
+      const buf = await file.arrayBuffer();
+      const res = await fetch(`/v1/admin/backups/restore?filename=${encodeURIComponent(file.name)}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Backup-Filename': file.name },
+        body: buf,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        setSt($('adminBackupsStatus'), data.message || 'Restaurado! Reiniciando...', 'ok');
+        toast('Cofre importado com sucesso. Recarregando...', 'ok');
+        setTimeout(() => location.reload(), 3500);
+      } else {
+        setSt($('adminBackupsStatus'), data.error || 'Erro ao restaurar arquivo.', 'err');
+      }
+    } catch (err) {
+      setSt($('adminBackupsStatus'), err?.message || 'Falha de rede na restauração.', 'err');
+    }
+  });
   $('btnRunBackupNow')?.addEventListener('click', async () => {
     setSt($('adminBackupsStatus'), 'Gerando snapshot...', 'warn');
     const { res, data } = await apiFetch('/v1/admin/backups/run', { method: 'POST', body: '{}' });
@@ -4068,6 +4207,120 @@
       await loadSplitSummary();
     } else {
       setSt($('spCfgStatus'), data.error || 'Erro ao salvar regras.', 'err');
+    }
+  });
+
+  // ===== CHATBOT IA (AUTO-REPLY POR NICHO + URL DA PÁGINA) =====
+  document.querySelectorAll('[data-auto-pane]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pane = btn.dataset.autoPane;
+      document.querySelectorAll('[data-auto-pane]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      if ($('autoChatbotPane')) $('autoChatbotPane').style.display = pane === 'chatbot' ? '' : 'none';
+      if ($('autoWebhookPane')) $('autoWebhookPane').style.display = pane === 'webhook' ? '' : 'none';
+    });
+  });
+
+  function collectChatbotDraft() {
+    return {
+      enabled: Boolean($('chatbotEnabled')?.checked),
+      pageUrl: ($('chatbotPageUrl')?.value || '').trim(),
+      niche: $('chatbotNiche')?.value || 'auto',
+      scope: $('chatbotScope')?.value || 'recent_leads',
+      replyMode: $('chatbotReplyMode')?.value || 'text_bubbles',
+      agentName: ($('chatbotAgentName')?.value || '').trim(),
+      maxRepliesPerContact24h: Number($('chatbotMaxReplies')?.value || 4),
+      destinationUrl: ($('chatbotDestUrl')?.value || '').trim(),
+      instructions: ($('chatbotInstructions')?.value || '').trim(),
+      voiceId: $('voiceSelect')?.value || '',
+    };
+  }
+
+  function renderChatbotConfig(cfg, stats) {
+    if (!cfg) return;
+    if ($('chatbotEnabled')) $('chatbotEnabled').checked = Boolean(cfg.enabled);
+    if ($('chatbotPageUrl') && !$('chatbotPageUrl').matches(':focus')) $('chatbotPageUrl').value = cfg.pageUrl || '';
+    if ($('chatbotNiche')) $('chatbotNiche').value = cfg.niche || 'auto';
+    if ($('chatbotScope')) $('chatbotScope').value = cfg.scope || 'recent_leads';
+    if ($('chatbotReplyMode')) $('chatbotReplyMode').value = cfg.replyMode || 'text_bubbles';
+    if ($('chatbotAgentName') && !$('chatbotAgentName').matches(':focus')) $('chatbotAgentName').value = cfg.agentName || '';
+    if ($('chatbotMaxReplies') && !$('chatbotMaxReplies').matches(':focus')) $('chatbotMaxReplies').value = String(cfg.maxRepliesPerContact24h || 4);
+    if ($('chatbotDestUrl') && !$('chatbotDestUrl').matches(':focus')) $('chatbotDestUrl').value = cfg.destinationUrl || '';
+    if ($('chatbotInstructions') && !$('chatbotInstructions').matches(':focus')) $('chatbotInstructions').value = cfg.instructions || '';
+    if ($('chatbotStatsPill')) {
+      $('chatbotStatsPill').textContent = `${stats?.sent24h || 0} auto-resposta(s) 24h`;
+    }
+    const sumEl = $('chatbotPageSummary');
+    if (sumEl) {
+      if (cfg.pageBrief?.ok) {
+        const prices = cfg.pageBrief.prices?.length ? ` · Preços: ${cfg.pageBrief.prices.slice(0, 3).join(', ')}` : '';
+        sumEl.style.display = '';
+        sumEl.textContent = `Página lida: ${cfg.pageBrief.title || cfg.pageBrief.url}${prices}`;
+      } else {
+        sumEl.style.display = 'none';
+        sumEl.textContent = '';
+      }
+    }
+  }
+
+  async function loadChatbotConfig() {
+    const { res, data } = await apiFetch('/v1/chatbot/config');
+    if (res.ok && data.ok) renderChatbotConfig(data.config, data.stats);
+  }
+
+  async function saveChatbotNow(refreshUrl = false) {
+    const btn = refreshUrl ? $('btnChatbotReadUrl') : $('btnSaveChatbot');
+    if (btn) btn.disabled = true;
+    setSt($('chatbotSaveStatus'), refreshUrl ? 'Lendo conteúdo da página...' : 'Salvando Chatbot...', 'warn');
+    try {
+      const { res, data } = await apiFetch('/v1/chatbot/config', {
+        method: 'POST',
+        body: JSON.stringify({ config: collectChatbotDraft(), refreshUrl }),
+      });
+      if (res.ok && data.ok) {
+        renderChatbotConfig(data.config, data.stats);
+        if (data.urlWarning) {
+          setSt($('chatbotSaveStatus'), `Salvo (aviso na URL: ${data.urlWarning})`, 'warn');
+        } else {
+          setSt($('chatbotSaveStatus'), refreshUrl ? 'Página lida e memorizada no Chatbot.' : 'Chatbot salvo na VPS.', 'ok');
+          toast(refreshUrl ? 'Página estudada com sucesso.' : 'Chatbot atualizado.', 'ok');
+        }
+      } else {
+        setSt($('chatbotSaveStatus'), data.error || 'Erro ao salvar Chatbot.', 'err');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  $('btnSaveChatbot')?.addEventListener('click', () => saveChatbotNow(false));
+  $('btnChatbotReadUrl')?.addEventListener('click', () => saveChatbotNow(true));
+  $('chatbotEnabled')?.addEventListener('change', () => saveChatbotNow(false));
+
+  $('btnSimChatbot')?.addEventListener('click', async () => {
+    const q = ($('chatbotSimQuestion')?.value || '').trim();
+    const outBox = $('chatbotSimOutput');
+    if (!q) {
+      toast('Digite uma pergunta de teste primeiro.', 'warn');
+      return;
+    }
+    const btn = $('btnSimChatbot');
+    if (btn) btn.disabled = true;
+    if (outBox) {
+      outBox.style.display = '';
+      outBox.textContent = 'Gerando resposta com base no nicho e na URL...';
+    }
+    try {
+      const { res, data } = await apiFetch('/v1/chatbot/test', {
+        method: 'POST',
+        body: JSON.stringify({ sampleMessage: q, config: collectChatbotDraft() }),
+      });
+      if (res.ok && data.ok) {
+        if (outBox) outBox.textContent = data.reply;
+      } else if (outBox) {
+        outBox.textContent = `Erro: ${data.error || 'não foi possível simular agora.'}`;
+      }
+    } finally {
+      if (btn) btn.disabled = false;
     }
   });
 

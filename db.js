@@ -1892,6 +1892,67 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     );
   }
 
+  function getChannelTelemetry(workspaceId, channelId) {
+    const now = Date.now();
+    const iso24h = new Date(now - 24 * 3600_000).toISOString();
+    const iso6h = new Date(now - 6 * 3600_000).toISOString();
+    const iso7d = new Date(now - 7 * 86400_000).toISOString();
+
+    const s7 = db.prepare(`
+      SELECT
+        SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS sent7d,
+        SUM(CASE WHEN ok = 0 AND mode != 'auto_skip' THEN 1 ELSE 0 END) AS failed7d,
+        MIN(at) AS firstAt
+      FROM send_logs
+      WHERE workspace_id = ? AND (channel_id = ? OR channel_id = '') AND at >= ?
+    `).get(workspaceId, channelId, iso7d) || {};
+
+    const s24 = db.prepare(`
+      SELECT
+        SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS sent24h,
+        SUM(CASE WHEN ok = 0 AND mode != 'auto_skip' THEN 1 ELSE 0 END) AS failed24h
+      FROM send_logs
+      WHERE workspace_id = ? AND channel_id = ? AND at >= ?
+    `).get(workspaceId, channelId, iso24h) || {};
+
+    const s6 = db.prepare(`
+      SELECT SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS sent6h
+      FROM send_logs
+      WHERE workspace_id = ? AND channel_id = ? AND at >= ?
+    `).get(workspaceId, channelId, iso6h) || {};
+
+    const earliestRow = db.prepare(`
+      SELECT MIN(at) AS firstEverAt FROM send_logs WHERE workspace_id = ? AND channel_id = ? AND ok = 1
+    `).get(workspaceId, channelId) || {};
+
+    const r7 = db.prepare(`
+      SELECT COUNT(*) AS n FROM incoming_replies
+      WHERE workspace_id = ? AND (channel_id = ? OR channel_id = '') AND created_at >= ?
+    `).get(workspaceId, channelId, iso7d) || {};
+
+    const r24 = db.prepare(`
+      SELECT COUNT(*) AS n FROM incoming_replies
+      WHERE workspace_id = ? AND (channel_id = ? OR channel_id = '') AND created_at >= ?
+    `).get(workspaceId, channelId, iso24h) || {};
+
+    const r6 = db.prepare(`
+      SELECT COUNT(*) AS n FROM incoming_replies
+      WHERE workspace_id = ? AND (channel_id = ? OR channel_id = '') AND created_at >= ?
+    `).get(workspaceId, channelId, iso6h) || {};
+
+    return {
+      sent7d: Number(s7.sent7d || 0),
+      failed7d: Number(s7.failed7d || 0),
+      sent24h: Number(s24.sent24h || 0),
+      failed24h: Number(s24.failed24h || 0),
+      sent6h: Number(s6.sent6h || 0),
+      replies7d: Number(r7.n || 0),
+      replies24h: Number(r24.n || 0),
+      replies6h: Number(r6.n || 0),
+      firstEverSendAt: earliestRow.firstEverAt || s7.firstAt || '',
+    };
+  }
+
   function updateChannelSettings(workspaceId, channelId, patch = {}) {
     const ch = getChannelById(workspaceId, channelId);
     if (!ch) throw new Error('Canal não encontrado.');
@@ -4502,6 +4563,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     deleteChannel,
     setDefaultChannel,
     countChannelSentToday,
+    getChannelTelemetry,
     updateChannelSettings,
     recordChannelSendOutcome,
     appendSendLog,
