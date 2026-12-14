@@ -1058,8 +1058,8 @@ body.is-theme-owner .theme-client-only { display: none !important; }
   gap: 3px;
   border-radius: 5px;
   border: 1px solid transparent;
-  font-size: 0.66rem;
-  letter-spacing: 0.03em;
+  font-size: 0.8rem;
+  letter-spacing: -0.011em;
   white-space: nowrap;
 }
 .tab-btn[aria-selected="true"] {
@@ -2986,13 +2986,13 @@ html[data-layout="wide"] .tab-bar {
   scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 html[data-layout="wide"] .tab-bar::before {
-  content: "NAVEGAÇÃO";
+  content: "Navegação";
   display: block;
   padding: 2px 10px 8px;
-  font-family: var(--font-mono);
-  font-size: 0.62rem;
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.12em;
+  letter-spacing: -0.006em;
   color: var(--ink-3);
   border-bottom: 1px solid var(--line);
   margin-bottom: 6px;
@@ -3008,8 +3008,8 @@ html[data-layout="wide"] .tab-btn {
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
-  font-size: 0.74rem;
-  letter-spacing: 0.05em;
+  font-size: 0.9rem;
+  letter-spacing: -0.014em;
   color: var(--ink-3);
   text-align: left;
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
@@ -6698,13 +6698,14 @@ html[data-layout="wide"] .tab-sep {
   background: rgba(37, 211, 102, 0.09);
 }
 .qg-num {
-  width: 21px;
-  height: 21px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.1);
   color: #f8fafc;
-  font-size: 0.7rem;
-  font-weight: 800;
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
   display: grid;
   place-items: center;
   flex-shrink: 0;
@@ -6720,15 +6721,18 @@ html[data-layout="wide"] .tab-sep {
   line-height: 1.18;
 }
 .qg-copy strong {
-  font-size: 0.74rem;
-  font-weight: 700;
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  letter-spacing: -0.012em;
   color: #f1f5f9;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .qg-copy small {
-  font-size: 0.65rem;
+  font-family: inherit;
+  font-size: 0.75rem;
   color: #94a3b8;
   white-space: nowrap;
   overflow: hidden;
@@ -7479,16 +7483,16 @@ html[data-stealth="1"] {
   --err: #DC2626 !important;
 
   /* Crisp Inter everywhere — eliminate hacker monospace & military display fonts */
-  --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-  --font-motto: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-  --font-mono: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  --font-display: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  --font-motto: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  --font-ui: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  --font-mono: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
 }
 
 html[data-stealth="1"] body {
   background: #F4F6FA !important;
   color: #0F172A !important;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -7553,7 +7557,7 @@ html[data-stealth="1"] .brand-mark {
   height: 34px !important;
 }
 html[data-stealth="1"] .brand-name {
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
   font-size: 1.04rem !important;
   font-weight: 700 !important;
   text-transform: none !important;
@@ -7567,7 +7571,7 @@ html[data-stealth="1"] .brand-badge {
   border: 1px solid #BFDBFE !important;
   border-radius: 6px !important;
   padding: 2px 8px !important;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
   font-size: 0.68rem !important;
   font-weight: 600 !important;
   letter-spacing: 0.03em !important;
@@ -7589,7 +7593,7 @@ html[data-stealth="1"] .status-chip,
 html[data-stealth="1"] .topbar .icon-btn {
   height: 32px !important;
   border-radius: 8px !important;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
   font-size: 0.78rem !important;
   font-weight: 500 !important;
   letter-spacing: -0.005em !important;
@@ -7662,7 +7666,7 @@ html[data-stealth="1"][data-layout="wide"] .wide-telemetry .metric {
 }
 html[data-stealth="1"] .wide-telemetry .metric-label,
 html[data-stealth="1"] .wide-telemetry .metric span {
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   font-size: 0.7rem !important;
   font-weight: 500 !important;
   text-transform: none !important;
@@ -7671,7 +7675,7 @@ html[data-stealth="1"] .wide-telemetry .metric span {
 }
 html[data-stealth="1"] .wide-telemetry .metric-val,
 html[data-stealth="1"] .wide-telemetry .metric strong {
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   font-size: 0.94rem !important;
   font-weight: 600 !important;
   letter-spacing: -0.015em !important;
@@ -7692,7 +7696,7 @@ html[data-stealth="1"][data-layout="wide"] .tab-bar {
 html[data-stealth="1"] .tab-bar::before,
 html[data-stealth="1"][data-layout="wide"] .tab-bar::before {
   content: "Navegação" !important;
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   font-size: 0.7rem !important;
   font-weight: 600 !important;
   text-transform: none !important;
@@ -7710,7 +7714,7 @@ html[data-stealth="1"][data-layout="wide"] .tab-btn {
   border: 1px solid transparent !important;
   border-radius: 8px !important;
   height: 36px !important;
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   font-size: 0.835rem !important;
   font-weight: 500 !important;
   text-transform: none !important;
@@ -7744,7 +7748,7 @@ html[data-stealth="1"] .tab-count {
   color: #475569 !important;
   border: 0 !important;
   border-radius: 999px !important;
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   font-size: 0.7rem !important;
   font-weight: 600 !important;
   padding: 1px 7px !important;
@@ -7765,8 +7769,8 @@ html[data-stealth="1"] .panel-box-head h3,
 html[data-stealth="1"] .drawer-head h2,
 html[data-stealth="1"] .drawer-group-title,
 html[data-stealth="1"] .modal-head h3 {
-  font-family: "Inter", sans-serif !important;
-  font-weight: 650 !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
+  font-weight: 600 !important;
   text-transform: none !important;
   letter-spacing: -0.02em !important;
   color: #0F172A !important;
@@ -7794,7 +7798,7 @@ html[data-stealth="1"] .field-label,
 html[data-stealth="1"] .helper,
 html[data-stealth="1"] .hint,
 html[data-stealth="1"] .panel-head .hint {
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   text-transform: none !important;
   letter-spacing: -0.005em !important;
 }
@@ -7860,7 +7864,7 @@ html[data-stealth="1"] .seg-group .seg-btn {
   color: #475569 !important;
   background: transparent !important;
   border-radius: 6px !important;
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   font-size: 0.78rem !important;
   font-weight: 500 !important;
   text-transform: none !important;
@@ -8062,7 +8066,7 @@ html[data-stealth="1"] th {
   background: #F8FAFC !important;
   border-color: #E2E8F0 !important;
   color: #475569 !important;
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   font-size: 0.74rem !important;
   font-weight: 600 !important;
   text-transform: none !important;
@@ -8079,7 +8083,7 @@ html[data-stealth="1"] pre {
   color: #0F172A !important;
   border: 1px solid #CBD5E1 !important;
   border-radius: 8px !important;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
   font-size: 0.875rem !important;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02) !important;
 }
@@ -8105,7 +8109,7 @@ html[data-stealth="1"] .btn-primary {
   color: #FFFFFF !important;
   border: 1px solid #1D4ED8 !important;
   border-radius: 8px !important;
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   font-size: 0.85rem !important;
   font-weight: 600 !important;
   text-transform: none !important;
@@ -8126,7 +8130,7 @@ html[data-stealth="1"] .user-chip-btn {
   color: #1E293B !important;
   border: 1px solid #CBD5E1 !important;
   border-radius: 8px !important;
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   font-weight: 500 !important;
   text-transform: none !important;
   letter-spacing: -0.005em !important;
@@ -8152,7 +8156,7 @@ html[data-stealth="1"] #btnDirectMedia {
   color: #334155 !important;
   border: 1px solid #CBD5E1 !important;
   border-radius: 8px !important;
-  font-family: "Inter", sans-serif !important;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
   font-weight: 500 !important;
 }
 html[data-stealth="1"] .btn-mic-cta:hover,
@@ -8305,4 +8309,76 @@ html[data-stealth="1"] .auth-art-mode-btn {
 html[data-stealth="1"] .auth-art-mode-btn:hover {
   color: #0F172A !important;
   background: #F1F5F9 !important;
+}
+
+/* Type floor: one face, nothing under 12px, headings that actually read as headings */
+html[data-stealth="1"] body {
+  font-size: 15px !important;
+  line-height: 1.5 !important;
+}
+html[data-stealth="1"] button,
+html[data-stealth="1"] input,
+html[data-stealth="1"] select,
+html[data-stealth="1"] textarea {
+  font-family: inherit !important;
+}
+html[data-stealth="1"] .brand-name {
+  font-size: 1.15rem !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.032em !important;
+}
+html[data-stealth="1"] .brand-badge,
+html[data-stealth="1"] .user-role-tag,
+html[data-stealth="1"] .ai-pill,
+html[data-stealth="1"] .metric-label,
+html[data-stealth="1"] .wide-telemetry .metric-label,
+html[data-stealth="1"] .wide-telemetry .metric span,
+html[data-stealth="1"] .qg-copy small,
+html[data-stealth="1"] .tab-count,
+html[data-stealth="1"] .section-meta,
+html[data-stealth="1"] .field-meta {
+  font-size: 12px !important;
+  letter-spacing: -0.006em !important;
+}
+html[data-stealth="1"] .qg-copy strong {
+  font-size: 13.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.014em !important;
+}
+html[data-stealth="1"] .wide-telemetry .metric-val,
+html[data-stealth="1"] .wide-telemetry .metric strong {
+  font-size: 1.08rem !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.02em !important;
+}
+html[data-stealth="1"] .panel-head h2,
+html[data-stealth="1"] .section-head h2,
+html[data-stealth="1"] .section-title,
+html[data-stealth="1"] .section-title-wrap h2 {
+  font-size: 1.35rem !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.028em !important;
+}
+html[data-stealth="1"] input,
+html[data-stealth="1"] textarea,
+html[data-stealth="1"] select {
+  font-size: 15px !important;
+  letter-spacing: -0.011em !important;
+}
+html[data-stealth="1"] .tab-btn,
+html[data-stealth="1"][data-layout="wide"] .tab-btn {
+  font-size: 0.92rem !important;
+  height: 38px !important;
+  font-weight: 500 !important;
+}
+html[data-stealth="1"] .tab-btn[aria-selected="true"],
+html[data-stealth="1"][data-layout="wide"] .tab-btn[aria-selected="true"] {
+  font-weight: 600 !important;
+}
+html[data-stealth="1"] .auth-art-submit {
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
+  font-size: 0.95rem !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.012em !important;
+  text-transform: none !important;
 }
