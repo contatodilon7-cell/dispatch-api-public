@@ -184,6 +184,7 @@
     '/assets/dispatch-art-duo.webp',
     '/assets/dispatch-art-par.webp',
     '/assets/dispatch-art-oficial.webp',
+    ...Array.from({ length: 18 }, (_, i) => `/assets/dispatch-art-${String(i + 1).padStart(2, '0')}.webp`),
   ]);
 
   const OFFICIAL_ART = {
@@ -1261,6 +1262,35 @@
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, flagBar: btn.dataset.flagBarOpt }));
   });
   $('rngLogoSize').addEventListener('input', (e) => applyTheme({ ...themeCfg, logoSize: Number(e.target.value) }));
+
+  function makeArtCard(src, attr, label) {
+    const btn = document.createElement('button');
+    btn.className = 'art-card';
+    btn.type = 'button';
+    btn.dataset[attr] = src;
+    btn.setAttribute('aria-pressed', 'false');
+    const img = document.createElement('img');
+    img.className = 'art-thumb';
+    img.src = src;
+    img.alt = 'Arte ' + label;
+    img.loading = 'lazy';
+    const cap = document.createElement('span');
+    cap.className = 'art-caption';
+    cap.textContent = label;
+    btn.append(img, cap);
+    return btn;
+  }
+  const extraArts = Array.from({ length: 18 }, (_, i) => `/assets/dispatch-art-${String(i + 1).padStart(2, '0')}.webp`);
+  const clientArtGrid = document.querySelector('[aria-label="Artes do cliente"]');
+  const adminArtGrid = document.querySelector('[aria-label="Fundo oficial"]');
+  extraArts.forEach((src, i) => {
+    const label = String(i + 1).padStart(2, '0');
+    if (clientArtGrid) clientArtGrid.append(makeArtCard(src, 'clientBg', label));
+    if (adminArtGrid) {
+      const blank = adminArtGrid.querySelector('[data-bg-preset="none"]');
+      adminArtGrid.insertBefore(makeArtCard(src, 'bgPreset', label), blank);
+    }
+  });
 
   document.querySelectorAll('[data-bg-preset]').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, bgSrc: btn.dataset.bgPreset }));

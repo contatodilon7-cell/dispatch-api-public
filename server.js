@@ -945,6 +945,7 @@ const CLIENT_ARTS = [
   '/assets/dispatch-art-duo.webp',
   '/assets/dispatch-art-par.webp',
   '/assets/dispatch-art-oficial.webp',
+  ...Array.from({ length: 18 }, (_, i) => `/assets/dispatch-art-${String(i + 1).padStart(2, '0')}.webp`),
 ];
 
 const OFFICIAL_ART = {
@@ -2102,7 +2103,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.1.9',
+    version: '4.1.10',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
