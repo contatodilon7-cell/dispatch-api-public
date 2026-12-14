@@ -3967,8 +3967,11 @@ html[data-layout="wide"] .preview-list {
   flex: 1 1 190px;
   min-width: 160px;
   max-width: 290px;
-  height: 31px;
-  font-size: 0.75rem;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 28px 0 10px;
+  line-height: 1.2;
+  font-size: 0.76rem;
 }
 .live-name-check {
   font-size: 0.73rem;
