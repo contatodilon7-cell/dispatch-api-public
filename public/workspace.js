@@ -4504,9 +4504,23 @@
     return s;
   }
 
+  if (!window.__waAvListenerBound) {
+    window.__waAvListenerBound = true;
+    document.addEventListener('load', (e) => {
+      if (e.target && e.target.classList && e.target.classList.contains('wa-av-img')) {
+        e.target.classList.add('is-loaded');
+      }
+    }, true);
+    document.addEventListener('error', (e) => {
+      if (e.target && e.target.classList && e.target.classList.contains('wa-av-img')) {
+        e.target.remove();
+      }
+    }, true);
+  }
+
   function renderAvatarHtml(initials, hue, avatarUrl, extraCls = '') {
     const imgTag = avatarUrl
-      ? `<img class="wa-av-img" src="${esc(avatarUrl)}" alt="" loading="lazy" onload="this.classList.add('is-loaded')" onerror="this.remove()" />`
+      ? `<img class="wa-av-img" src="${esc(avatarUrl)}" alt="" loading="lazy" />`
       : '';
     return `<span class="wa-av-box ${extraCls}" style="--av-h:${hue}"><span class="wa-av-fallback">${esc(initials)}</span>${imgTag}</span>`;
   }
@@ -4721,7 +4735,7 @@
         peerAv.style.setProperty('--av-h', String(peerHue));
         peerAv.innerHTML = `<span class="wa-av-fallback">${esc(peerInit)}</span>${
           active.avatarUrl
-            ? `<img class="wa-av-img" src="${esc(active.avatarUrl)}" alt="" loading="lazy" data-wa-zoom="${esc(active.avatarUrl)}" data-wa-cap="${esc(active.name || active.phone)}" onload="this.classList.add('is-loaded')" onerror="this.remove()" />`
+            ? `<img class="wa-av-img" src="${esc(active.avatarUrl)}" alt="" loading="lazy" data-wa-zoom="${esc(active.avatarUrl)}" data-wa-cap="${esc(active.name || active.phone)}" />`
             : ''
         }`;
       }

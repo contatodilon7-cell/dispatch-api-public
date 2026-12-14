@@ -793,7 +793,7 @@
       liveGlass.style.setProperty('-webkit-backdrop-filter', 'blur(' + blurPx + 'px) saturate(140%)', 'important');
     }
 
-    const t = isStealth ? 'WORKSPACE' : (themeCfg.title || 'DISPATCH').trim();
+    const t = isStealth ? 'Workspace' : (themeCfg.title || 'DISPATCH').trim();
     const tag = isStealth ? '' : (themeCfg.tag || '').trim();
     const motto = isStealth ? '' : (themeCfg.motto || '').trim();
     const wordsHtml = buildFlagWordsHtml(motto);
@@ -802,7 +802,7 @@
     $('stageEmptyTitle').textContent = t;
     if ($('authCardTitle')) $('authCardTitle').textContent = t;
     const sessionTag = String(window.__dispatchSessionTag || '').trim();
-    const shownTag = isStealth ? (sessionTag || 'CRM') : (sessionTag || tag);
+    const shownTag = isStealth ? 'CRM' : (sessionTag || tag);
     $('brandTagEl').textContent = shownTag;
     $('brandTagEl').style.display = shownTag ? '' : 'none';
     $('stageSigilTag').textContent = tag || t;
