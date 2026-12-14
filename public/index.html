@@ -114,7 +114,7 @@
                 <path d="M4.5 20a7.5 7.5 0 0 1 15 0H4.5Z"/>
               </svg>
             </span>
-            <input id="loginEmail" type="email" placeholder="Usuário" aria-label="Usuário ou e-mail" autocomplete="username" required />
+            <input id="loginEmail" type="text" placeholder="Usuário ou e-mail" aria-label="Usuário ou e-mail" autocomplete="username" required />
           </div>
 
           <div class="auth-art-field">
@@ -175,20 +175,25 @@
 
         <div id="registerFields" class="auth-art-fields is-register-mode" style="display:none">
           <div class="auth-art-field">
-            <input id="regName" type="text" placeholder="Seu nome ou empresa" aria-label="Nome ou empresa" autocomplete="organization" />
+            <input id="regUsername" type="text" placeholder="Usuário" aria-label="Usuário" autocomplete="username" maxlength="24" />
           </div>
           <div class="auth-art-field">
-            <input id="regPhone" class="mono" type="tel" placeholder="WhatsApp com DDD (ex: 11999999999)" aria-label="WhatsApp" autocomplete="tel" />
+            <input id="regEmail" type="email" placeholder="E-mail" aria-label="E-mail" autocomplete="email" />
           </div>
           <div class="auth-art-field">
-            <input id="regEmail" type="email" placeholder="Seu melhor e-mail" aria-label="E-mail" autocomplete="email" />
+            <input id="regPassword" type="password" placeholder="Senha (mín. 6)" aria-label="Senha" autocomplete="new-password" />
           </div>
           <div class="auth-art-field">
-            <input id="regPassword" type="password" placeholder="Crie uma senha (mín. 6)" aria-label="Senha" autocomplete="new-password" />
+            <input id="regPhone" class="mono" type="tel" placeholder="WhatsApp com DDD" aria-label="WhatsApp" autocomplete="tel" />
           </div>
           <button id="btnRegisterSubmit" class="auth-art-submit" type="button">
             <span>CRIAR CONTA</span>
           </button>
+        </div>
+
+        <div id="signupProcessing" class="auth-art-fields" style="display:none">
+          <p id="signupProcessingTitle" style="margin:8px 0 6px;text-align:center;font-weight:700">Cadastro em processamento</p>
+          <p id="signupProcessingDesc" class="helper" style="text-align:center;margin-top:0">A solicitação chegou. A entrada abre quando o administrador aceitar.</p>
         </div>
 
         <div id="login2faWrap" class="auth-art-2fa" style="display:none">
@@ -206,7 +211,6 @@
 
       <div id="loginModeTabs" class="auth-art-mode-bar">
         <button id="btnToggleRegisterMode" class="auth-art-mode-btn is-signup" type="button">Criar conta</button>
-        <button id="btnToggleLoginMode" class="auth-art-mode-btn" type="button">Entrar com API Key</button>
         <button id="btnOpenForgotPw" class="auth-art-mode-btn" type="button">Esqueci a senha</button>
       </div>
     </div>
@@ -3018,6 +3022,7 @@
             <div class="occ-label-actions">
               <div class="seg-group" role="group" aria-label="Filtrar contas">
                 <button class="seg-btn" type="button" data-ws-filter="all" aria-pressed="true">Todas</button>
+                <button class="seg-btn" type="button" data-ws-filter="review" aria-pressed="false">Solicitações</button>
                 <button class="seg-btn" type="button" data-ws-filter="active" aria-pressed="false">Ativas</button>
                 <button class="seg-btn" type="button" data-ws-filter="pending" aria-pressed="false">Aguardando Pix</button>
                 <button class="seg-btn" type="button" data-ws-filter="expired" aria-pressed="false">Vencidas</button>
@@ -4071,7 +4076,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=50" defer></script>
-  <script src="/workspace.js?v=24" defer></script>
+  <script src="/workspace.js?v=25" defer></script>
   <script src="/voice-studio.js?v=11" defer></script>
 </body>
 </html>

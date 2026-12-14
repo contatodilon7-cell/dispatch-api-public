@@ -70,13 +70,35 @@
     if ($('loginEmailFields')) $('loginEmailFields').style.display = (!registerMode && !loginWithKeyMode) ? '' : 'none';
     if ($('loginKeyFields')) $('loginKeyFields').style.display = (!registerMode && loginWithKeyMode) ? '' : 'none';
     if ($('registerFields')) $('registerFields').style.display = registerMode ? '' : 'none';
+    if ($('signupProcessing')) $('signupProcessing').style.display = 'none';
+    if ($('loginModeTabs')) $('loginModeTabs').style.display = '';
     if ($('login2faWrap')) $('login2faWrap').style.display = 'none';
     if ($('btnToggleRegisterMode')) $('btnToggleRegisterMode').textContent = registerMode ? 'Já tenho conta (Entrar)' : 'Criar conta';
-    if ($('btnToggleLoginMode')) $('btnToggleLoginMode').textContent = loginWithKeyMode ? 'Usar Usuário e Senha' : 'Entrar com API Key';
     setSt($('loginStatus'), '', '');
     if (focusInput) {
-      if (registerMode) $('regName')?.focus();
+      if (registerMode) $('regUsername')?.focus();
       else $('loginEmail')?.focus();
+    }
+  }
+
+  function showSignupProcessing(kind) {
+    registerMode = false;
+    loginWithKeyMode = false;
+    if ($('loginEmailFields')) $('loginEmailFields').style.display = 'none';
+    if ($('loginKeyFields')) $('loginKeyFields').style.display = 'none';
+    if ($('registerFields')) $('registerFields').style.display = 'none';
+    if ($('login2faWrap')) $('login2faWrap').style.display = 'none';
+    if ($('signupProcessing')) $('signupProcessing').style.display = '';
+    if ($('loginModeTabs')) $('loginModeTabs').style.display = '';
+    if ($('btnToggleRegisterMode')) $('btnToggleRegisterMode').textContent = 'Já tenho conta (Entrar)';
+    if (kind === 'refused') {
+      if ($('signupProcessingTitle')) $('signupProcessingTitle').textContent = 'Cadastro recusado';
+      if ($('signupProcessingDesc')) $('signupProcessingDesc').textContent = 'O administrador recusou esta solicitação.';
+      setSt($('loginStatus'), 'Cadastro recusado.', 'err');
+    } else {
+      if ($('signupProcessingTitle')) $('signupProcessingTitle').textContent = 'Cadastro em processamento';
+      if ($('signupProcessingDesc')) $('signupProcessingDesc').textContent = 'A solicitação chegou. A entrada abre quando o administrador aceitar.';
+      setSt($('loginStatus'), 'Cadastro em processamento.', 'warn');
     }
   }
 
@@ -84,12 +106,13 @@
     registerMode = false;
     loginWithKeyMode = Boolean(useKey);
     if ($('registerFields')) $('registerFields').style.display = 'none';
+    if ($('signupProcessing')) $('signupProcessing').style.display = 'none';
+    if ($('loginModeTabs')) $('loginModeTabs').style.display = '';
     if ($('loginEmailFields')) $('loginEmailFields').style.display = loginWithKeyMode ? 'none' : '';
     if ($('loginKeyFields')) $('loginKeyFields').style.display = loginWithKeyMode ? '' : 'none';
     if ($('tabLoginEmail')) $('tabLoginEmail').setAttribute('aria-selected', String(!loginWithKeyMode));
     if ($('tabLoginKey')) $('tabLoginKey').setAttribute('aria-selected', String(loginWithKeyMode));
     if ($('btnToggleRegisterMode')) $('btnToggleRegisterMode').textContent = 'Criar conta';
-    if ($('btnToggleLoginMode')) $('btnToggleLoginMode').textContent = loginWithKeyMode ? 'Usar Usuário e Senha' : 'Entrar com API Key';
     if ($('loginModeHint')) $('loginModeHint').textContent = loginWithKeyMode ? 'Acesso via chave da conta' : 'Sessão protegida por conta';
     setSt($('loginStatus'), '', '');
     if (focusInput) {
@@ -519,7 +542,7 @@
     const company_code = ($('loginCompanyCode')?.value || '').trim();
     const totpCode = ($('loginTotpCode')?.value || '').trim();
     if (!email || !password) {
-      setSt($('loginStatus'), 'Preencha seu e-mail e senha.', 'err');
+      setSt($('loginStatus'), 'Preencha usuário e senha.', 'err');
       return;
     }
     const btn = $('btnLoginSubmit');
@@ -538,6 +561,10 @@
         return;
       }
       if (!res.ok || !data.ok) {
+        if (data.signupState === 'processing' || data.signupState === 'refused') {
+          showSignupProcessing(data.signupState === 'refused' ? 'refused' : 'processing');
+          return;
+        }
         setSt($('loginStatus'), data.error || 'Falha no login.', 'err');
         return;
       }
@@ -555,19 +582,14 @@
   });
 
   $('btnRegisterSubmit')?.addEventListener('click', async () => {
-    const name = ($('regName')?.value || '').trim();
+    const username = ($('regUsername')?.value || '').trim();
     const phone = ($('regPhone')?.value || '').trim();
     const email = ($('regEmail')?.value || '').trim();
     const password = $('regPassword')?.value || '';
     const company_code = ($('loginCompanyCode')?.value || '').trim();
-    if (name.length < 2) {
-      setSt($('loginStatus'), 'Informe seu nome ou empresa.', 'err');
-      $('regName')?.focus();
-      return;
-    }
-    if (phone.replace(/\D/g, '').length < 10) {
-      setSt($('loginStatus'), 'Informe um WhatsApp válido com DDD.', 'err');
-      $('regPhone')?.focus();
+    if (!/^[a-zA-Z0-9._-]{3,24}$/.test(username)) {
+      setSt($('loginStatus'), 'Usuário: 3 a 24 letras ou números, sem espaço.', 'err');
+      $('regUsername')?.focus();
       return;
     }
     if (!email || !email.includes('@')) {
@@ -580,23 +602,26 @@
       $('regPassword')?.focus();
       return;
     }
+    if (phone.replace(/\D/g, '').length < 10) {
+      setSt($('loginStatus'), 'Informe um WhatsApp válido com DDD.', 'err');
+      $('regPhone')?.focus();
+      return;
+    }
     const btn = $('btnRegisterSubmit');
     btn.disabled = true;
-    setBtnLabel(btn, 'Criando...');
-    setSt($('loginStatus'), 'Criando conta...', 'warn');
+    setBtnLabel(btn, 'Enviando...');
+    setSt($('loginStatus'), 'Enviando solicitação...', 'warn');
     try {
       const { res, data } = await apiFetch('/v1/auth/register', {
         method: 'POST',
-        body: JSON.stringify({ name, phone, email, password, company_code, planHint: signupPlanHint }),
+        body: JSON.stringify({ username, phone, email, password, company_code, planHint: signupPlanHint }),
       });
       if (!res.ok || !data.ok) {
         setSt($('loginStatus'), data.error || 'Não foi possível criar a conta.', 'err');
         return;
       }
       if ($('regPassword')) $('regPassword').value = '';
-      const me = await apiFetch('/v1/auth/me');
-      if (me.data?.authenticated) await handleLoggedIn(me.data);
-      toast('Conta criada. Escolha um plano ou um pacote de créditos para disparar.', 'ok');
+      showSignupProcessing('processing');
     } catch {
       setSt($('loginStatus'), 'Sem conexão com o servidor.', 'err');
     } finally {
@@ -641,57 +666,6 @@
     } finally {
       btn.disabled = false;
       setBtnLabel(btn, 'ENTRAR');
-    }
-  });
-
-  $('btnRegisterSubmit')?.addEventListener('click', async () => {
-    const name = ($('regName')?.value || '').trim();
-    const phone = ($('regPhone')?.value || '').trim();
-    const email = ($('regEmail')?.value || '').trim();
-    const password = $('regPassword')?.value || '';
-    const company_code = ($('loginCompanyCode')?.value || '').trim();
-    if (name.length < 2) {
-      setSt($('loginStatus'), 'Informe seu nome ou empresa.', 'err');
-      $('regName')?.focus();
-      return;
-    }
-    if (phone.replace(/\D/g, '').length < 10) {
-      setSt($('loginStatus'), 'Informe um WhatsApp válido com DDD.', 'err');
-      $('regPhone')?.focus();
-      return;
-    }
-    if (!email || !email.includes('@')) {
-      setSt($('loginStatus'), 'Informe um e-mail válido.', 'err');
-      $('regEmail')?.focus();
-      return;
-    }
-    if (password.length < 6) {
-      setSt($('loginStatus'), 'A senha precisa ter ao menos 6 caracteres.', 'err');
-      $('regPassword')?.focus();
-      return;
-    }
-    const btn = $('btnRegisterSubmit');
-    btn.disabled = true;
-    setBtnLabel(btn, 'Criando...');
-    setSt($('loginStatus'), 'Criando conta...', 'warn');
-    try {
-      const { res, data } = await apiFetch('/v1/auth/register', {
-        method: 'POST',
-        body: JSON.stringify({ name, phone, email, password, company_code, planHint: signupPlanHint }),
-      });
-      if (!res.ok || !data.ok) {
-        setSt($('loginStatus'), data.error || 'Não foi possível criar a conta.', 'err');
-        return;
-      }
-      if ($('regPassword')) $('regPassword').value = '';
-      const me = await apiFetch('/v1/auth/me');
-      if (me.data?.authenticated) await handleLoggedIn(me.data);
-      toast('Conta criada. Escolha um plano ou um pacote de créditos para disparar.', 'ok');
-    } catch {
-      setSt($('loginStatus'), 'Sem conexão com o servidor.', 'err');
-    } finally {
-      btn.disabled = false;
-      setBtnLabel(btn, 'CRIAR CONTA');
     }
   });
 
@@ -1903,6 +1877,7 @@
     if (!box) return;
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
     const list = adminWorkspacesCache.filter((w) => {
+      if (adminWsFilter === 'review') return w.status === 'pending_review';
       if (adminWsFilter === 'pending') return w.status === 'pending_payment';
       if (adminWsFilter === 'active') return w.status === 'active' && (!w.planExpiresAt || w.planExpiresAt >= today);
       if (adminWsFilter === 'expired') return Boolean(w.planExpiresAt && w.planExpiresAt < today);
@@ -1914,6 +1889,8 @@
     }
     box.innerHTML = list.map((w) => {
       const isAdminWs = w.id === 'ws_admin';
+      const isReview = w.status === 'pending_review';
+      const isRefused = w.status === 'refused';
       const isPending = w.status === 'pending_payment';
       const isExpired = Boolean(!isAdminWs && w.planExpiresAt && w.planExpiresAt < today);
       const paused = w.status !== 'active';
@@ -1921,16 +1898,24 @@
         ? (w.aiMonthlyQuota === 0 ? 'IA inclusa ∞' : `IA ${w.aiUsedCount}/${w.aiMonthlyQuota}`)
         : w.aiMode === 'byok' ? 'BYOK' : 'Sem IA';
       const ciclo = w.planCycle === 'weekly' ? 'Semana' : 'Mês';
-      const sendTxt = isPending
-        ? 'Aguardando Pix'
-        : (w.monthlySendLimit > 0 ? `${ciclo} ${w.sendUsedCount || 0}/${w.monthlySendLimit}` : 'Envios ∞');
+      const sendTxt = isReview
+        ? 'Aguardando decisão'
+        : isRefused
+          ? 'Recusada'
+          : isPending
+            ? 'Aguardando Pix'
+            : (w.monthlySendLimit > 0 ? `${ciclo} ${w.sendUsedCount || 0}/${w.monthlySendLimit}` : 'Sem cota de plano');
       const cred = Number(w.creditBalance || 0);
       const expTag = w.planExpiresAt ? `<span class="mini-tag ${isExpired ? 'err' : 'warn'}">${isExpired ? 'Venceu' : 'Vence'} ${esc(w.planExpiresAt)}</span>` : '';
       const planTag = `<span class="mini-tag">${esc(w.planName || 'Plano')}</span>`;
       const credTag = `<span class="mini-tag">crédito ${cred}</span>`;
       const statusBadge = isAdminWs
         ? '<span class="mini-tag ok">ADMIN</span>'
-        : isPending
+        : isReview
+          ? '<span class="mini-tag warn">SOLICITAÇÃO</span>'
+          : isRefused
+            ? '<span class="mini-tag err">RECUSADA</span>'
+            : isPending
           ? '<span class="mini-tag warn">AGUARDANDO PIX</span>'
           : isExpired
             ? '<span class="mini-tag err">VENCIDA</span>'
@@ -1957,11 +1942,12 @@
               ${expTag}
             </div>
             <div class="item-row-meta">
-              ${esc(w.ownerEmail)}${w.ownerPhone ? ' · WA ' + esc(w.ownerPhone) : ''} · ${w.totalSent} envio(s) OK · ${w.totalContacts} contato(s)${w.lastLoginAt ? ' · Último acesso ' + esc(fmtT(w.lastLoginAt)) : ''}
+              ${w.ownerUsername ? 'usuário ' + esc(w.ownerUsername) + ' · ' : ''}${esc(w.ownerEmail)}${w.ownerPhone ? ' · WA ' + esc(w.ownerPhone) : ''} · ${w.totalSent} envio(s) OK · ${w.totalContacts} contato(s)${w.lastLoginAt ? ' · Último acesso ' + esc(fmtT(w.lastLoginAt)) : ''}
             </div>
           </div>
           ${isAdminWs ? '' : `
           <div class="item-row-actions">
+            ${isReview ? `<button class="btn btn-primary btn-sm" type="button" data-ws-review="accept" data-ws-id="${esc(w.id)}">Aceitar</button><button class="btn btn-danger btn-sm" type="button" data-ws-review="refuse" data-ws-id="${esc(w.id)}">Recusar</button>` : ''}
             <button class="btn btn-primary btn-sm" type="button" data-ws-impersonate="${esc(w.id)}" data-ws-name="${esc(w.name)}">Ver como</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-edit="${esc(w.id)}" data-ws-name="${esc(w.name)}" data-ws-limit="${w.monthlySendLimit || 0}" data-ws-exp="${esc(w.planExpiresAt || '')}" data-ws-chips="${w.maxChannels || 1}" data-ws-cycle="${esc(w.planCycle || 'monthly')}" data-ws-credits="${cred}" data-ws-plan="${esc(w.planName || '')}">Plano</button>
             <button class="btn btn-secondary btn-sm" type="button" data-ws-toggle="${esc(w.id)}" data-ws-next="${paused ? 'active' : 'paused'}">${paused ? 'Ativar' : 'Pausar'}</button>
@@ -2081,6 +2067,21 @@
   $('btnReloadWorkspaces')?.addEventListener('click', loadAdminWorkspaces);
 
   $('adminWorkspacesList')?.addEventListener('click', async (e) => {
+    const review = e.target.closest('[data-ws-review]');
+    if (review) {
+      const accept = review.dataset.wsReview === 'accept';
+      const { res, data } = await apiFetch(`/v1/admin/workspaces/${encodeURIComponent(review.dataset.wsId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: accept ? 'pending_payment' : 'refused' }),
+      });
+      if (res.ok) {
+        toast(accept ? 'Solicitação aceita. A pessoa já pode entrar.' : 'Solicitação recusada.', 'ok');
+        await loadAdminWorkspaces();
+      } else {
+        toast(data.error || 'Não foi possível decidir a solicitação.', 'err');
+      }
+      return;
+    }
     const imp = e.target.closest('[data-ws-impersonate]');
     if (imp) {
       const { res, data } = await apiFetch(`/v1/admin/impersonate/${encodeURIComponent(imp.dataset.wsImpersonate)}`, {

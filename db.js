@@ -613,6 +613,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     addColIfMissing('users', 'totp_enabled', 'totp_enabled INTEGER NOT NULL DEFAULT 0');
     addColIfMissing('users', 'totp_backup_codes_json', "totp_backup_codes_json TEXT NOT NULL DEFAULT '[]'");
     addColIfMissing('users', 'login_claimed', 'login_claimed INTEGER NOT NULL DEFAULT 0');
+    addColIfMissing('users', 'username', "username TEXT NOT NULL DEFAULT ''");
+    try { db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username) WHERE username != ''"); } catch {}
 
     addColIfMissing('channels', 'daily_limit', 'daily_limit INTEGER NOT NULL DEFAULT 0');
     addColIfMissing('channels', 'consecutive_fails', 'consecutive_fails INTEGER NOT NULL DEFAULT 0');
@@ -881,6 +883,26 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     }
     if (ws.id === ADMIN_WORKSPACE_ID) {
       return { active: true, canLogin: true, locked: false, pendingPayment: false, expired: false, reason: '' };
+    }
+    if (ws.status === 'pending_review') {
+      return {
+        active: false,
+        canLogin: false,
+        locked: true,
+        pendingPayment: false,
+        expired: false,
+        reason: 'Cadastro em processamento. Aguarde a liberação.',
+      };
+    }
+    if (ws.status === 'refused') {
+      return {
+        active: false,
+        canLogin: false,
+        locked: true,
+        pendingPayment: false,
+        expired: false,
+        reason: 'Cadastro recusado.',
+      };
     }
     if (ws.status === 'pending_payment') {
       return {
@@ -1199,6 +1221,14 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
   function getUserByEmail(email) {
     return db.prepare('SELECT * FROM users WHERE email = ?').get(String(email || '').trim().toLowerCase()) || null;
+  }
+
+  function getUserByLogin(login) {
+    const clean = String(login || '').trim().toLowerCase();
+    if (!clean) return null;
+    const byEmail = getUserByEmail(clean);
+    if (byEmail) return byEmail;
+    return db.prepare('SELECT * FROM users WHERE username = ?').get(clean) || null;
   }
 
   function getUserById(id) {
@@ -1529,25 +1559,26 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     };
   }
 
-  function registerPublicAccount({ name, email, password, phone = '', planHint = '' }) {
-    const cleanName = String(name || '').trim().slice(0, 80);
+  function registerPublicAccount({ username, name, email, password, phone = '', planHint = '' }) {
+    const cleanUser = String(username || name || '').trim().toLowerCase().replace(/\s+/g, '');
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanPass = String(password || '');
     const cleanPhone = String(phone || '').replace(/\D/g, '').slice(0, 20);
     const cleanHint = ['teste', 'semanal', 'mensal', 'pro'].includes(String(planHint || '').trim().toLowerCase())
       ? String(planHint || '').trim().toLowerCase()
       : '';
-    if (cleanName.length < 2) throw new Error('Informe seu nome ou nome da empresa.');
+    if (!/^[a-z0-9._-]{3,24}$/.test(cleanUser)) throw new Error('Usuário: 3 a 24 letras ou números, sem espaço.');
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) throw new Error('Informe um e-mail válido.');
     if (cleanPass.length < 6) throw new Error('A senha precisa ter ao menos 6 caracteres.');
     if (cleanPhone.length < 10) throw new Error('Informe um WhatsApp válido com DDD.');
-    if (getUserByEmail(cleanEmail)) throw new Error('Este e-mail já está cadastrado. Faça login ou use Esqueci a senha.');
+    if (getUserByEmail(cleanEmail)) throw new Error('Este e-mail já está cadastrado.');
+    if (db.prepare('SELECT id FROM users WHERE username = ?').get(cleanUser)) throw new Error('Este usuário já existe. Escolha outro.');
 
     const now = new Date().toISOString();
     const wsId = 'ws_' + crypto.randomBytes(6).toString('hex');
     const userId = 'usr_' + crypto.randomBytes(6).toString('hex');
     const chId = 'ch_' + crypto.randomBytes(6).toString('hex');
-    const baseSlug = slugify(cleanName);
+    const baseSlug = slugify(cleanUser);
     let slug = baseSlug;
     let suffix = 1;
     while (db.prepare('SELECT id FROM workspaces WHERE slug = ?').get(slug)) {
@@ -1564,10 +1595,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         monthly_send_limit, send_used_month, send_used_count, plan_expires_at, plan_name,
         plan_cycle, credit_balance, max_channels, phone_prefix,
         owner_phone, recovery_notified_at, signup_plan_hint, created_at
-      ) VALUES (?, ?, ?, 'pending_payment', ?, ?, 'included', 0, ?, 0, 0, ?, 0, '', 'Aguardando Pix', 'monthly', 0, 1, '55', ?, '', ?, ?)
+      ) VALUES (?, ?, ?, 'pending_review', ?, ?, 'included', 0, ?, 0, 0, ?, 0, '', 'Em análise', 'monthly', 0, 1, '55', ?, '', ?, ?)
     `).run(
       wsId,
-      cleanName,
+      cleanUser,
       slug,
       randomToken('dsp_', 20),
       randomToken('whk_', 18),
@@ -1579,9 +1610,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     );
 
     db.prepare(`
-      INSERT INTO users (id, workspace_id, email, name, role, password_hash, active, login_claimed, created_at)
-      VALUES (?, ?, ?, ?, 'client', ?, 1, 1, ?)
-    `).run(userId, wsId, cleanEmail, cleanName, hashPassword(cleanPass), now);
+      INSERT INTO users (id, workspace_id, email, name, role, password_hash, active, login_claimed, username, created_at)
+      VALUES (?, ?, ?, ?, 'client', ?, 1, 1, ?, ?)
+    `).run(userId, wsId, cleanEmail, cleanUser, hashPassword(cleanPass), cleanUser, now);
 
     db.prepare(`
       INSERT INTO channels (id, workspace_id, label, auth_rel_dir, is_default, created_at)
@@ -1652,6 +1683,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         (SELECT id FROM users u WHERE u.workspace_id = w.id ORDER BY role ASC, created_at ASC LIMIT 1) AS owner_user_id,
         (SELECT role FROM users u WHERE u.workspace_id = w.id ORDER BY role ASC, created_at ASC LIMIT 1) AS owner_role,
         (SELECT login_claimed FROM users u WHERE u.workspace_id = w.id ORDER BY role ASC, created_at ASC LIMIT 1) AS owner_login_claimed,
+        (SELECT username FROM users u WHERE u.workspace_id = w.id ORDER BY role ASC, created_at ASC LIMIT 1) AS owner_username,
         (SELECT last_login_at FROM users u WHERE u.workspace_id = w.id ORDER BY role ASC, created_at ASC LIMIT 1) AS last_login_at,
         (SELECT COUNT(*) FROM channels c WHERE c.workspace_id = w.id) AS channel_count,
         (SELECT COUNT(*) FROM send_logs l WHERE l.workspace_id = w.id AND l.ok = 1) AS total_sent,
@@ -1666,6 +1698,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       ownerUserId: r.owner_user_id || '',
       ownerRole: r.owner_role || 'client',
       ownerLoginClaimed: Boolean(r.owner_login_claimed),
+      ownerUsername: r.owner_username || '',
       lastLoginAt: r.last_login_at || '',
       channelCount: Number(r.channel_count || 0),
       totalSent: Number(r.total_sent || 0),
@@ -1681,7 +1714,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const status =
       workspaceId === ADMIN_WORKSPACE_ID
         ? 'active'
-        : ['active', 'paused', 'pending_payment'].includes(patch.status)
+        : ['active', 'paused', 'pending_payment', 'pending_review', 'refused'].includes(patch.status)
           ? patch.status
           : ws.status;
     const aiMode = ['included', 'byok', 'disabled'].includes(patch.aiMode) ? patch.aiMode : ws.aiMode;
@@ -4429,6 +4462,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     getWorkspaceById,
     getWorkspaceByWebhookToken,
     getUserByEmail,
+    getUserByLogin,
     getUserById,
     updateUserPassword,
     claimUserLogin,

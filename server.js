@@ -2101,7 +2101,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.1.6',
+    version: '4.1.7',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2191,9 +2191,9 @@ app.post('/v1/auth/login', (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   if (!email || !password) {
-    return res.status(400).json({ ok: false, error: 'Informe e-mail e senha.' });
+    return res.status(400).json({ ok: false, error: 'Informe usuário e senha.' });
   }
-  const user = store.getUserByEmail(email);
+  const user = store.getUserByLogin(email);
   if (!user || !user.active || !verifyPassword(password, user.password_hash)) {
     const fail = sec.recordAuthFailure(req, {
       ruleId: 'LOGIN_FAIL',
@@ -2205,7 +2205,7 @@ app.post('/v1/auth/login', (req, res) => {
       : fail.remainingAttempts > 0 && fail.remainingAttempts <= 2
         ? ` (${fail.remainingAttempts} tentativa(s) restante(s))`
         : '';
-    return res.status(fail.banned ? 429 : 401).json({ ok: false, error: `E-mail ou senha incorretos.${extra}` });
+    return res.status(fail.banned ? 429 : 401).json({ ok: false, error: `Usuário ou senha incorretos.${extra}` });
   }
   const ws = store.getWorkspaceById(user.workspace_id);
   const planCheck = store.checkWorkspacePlanStatus(ws);
@@ -2221,7 +2221,12 @@ app.post('/v1/auth/login', (req, res) => {
       actionTaken: 'blocked',
       suppressExternalAlert: true,
     });
-    return res.status(403).json({ ok: false, error: planCheck.reason || 'Esta conta está pausada. Fale com o administrador.' });
+    const signupState = ws?.status === 'pending_review' ? 'processing' : ws?.status === 'refused' ? 'refused' : '';
+    return res.status(403).json({
+      ok: false,
+      signupState,
+      error: planCheck.reason || 'Esta conta está pausada. Fale com o administrador.',
+    });
   }
   if (secCfg.lockdownMode && user.role !== 'admin') {
     sec.recordEvent(req, {
@@ -2457,25 +2462,13 @@ app.post('/v1/auth/register', (req, res) => {
 
   try {
     const created = store.registerPublicAccount({
-      name: req.body?.name,
+      username: req.body?.username || req.body?.name,
       email: req.body?.email,
       password: req.body?.password,
       phone: req.body?.phone,
       planHint: req.body?.planHint,
     });
     capturePublicBaseUrl(req);
-    const ua = String(req.headers['user-agent'] || '');
-    const geo = store.getIpIntelCache(ip);
-    const sess = store.createSession(created.user, {
-      ip,
-      userAgent: ua,
-      deviceLabel: parseDeviceLabel(ua),
-      uaFamily: extractUaFamily(ua),
-      country: String(req.headers['cf-ipcountry'] || geo?.countryCode || geo?.country || ''),
-      asn: String(geo?.asn || ''),
-      authMethod: 'register',
-    });
-    setSessionCookie(req, res, sess.token);
 
     try {
       store.appendAuditLog({
@@ -2484,29 +2477,23 @@ app.post('/v1/auth/register', (req, res) => {
         actorRole: 'client',
         action: 'PUBLIC_SIGNUP',
         target: created.workspace.name,
-        detail: `Aguardando Pix · WA ${created.workspace.ownerPhone || '—'}${created.workspace.signupPlanHint ? ` · plano ${created.workspace.signupPlanHint}` : ''}`,
+        detail: `Solicitação em análise · WA ${created.workspace.ownerPhone || '—'}`,
         ip,
       });
     } catch {}
 
     opsAlerts.sendAlert({
-      title: 'Novo Cadastro (Aguardando Pix)',
-      body: `Conta: ${created.workspace.name}\nE-mail: ${created.user.email}\nWhatsApp: ${created.workspace.ownerPhone || '—'}${created.workspace.signupPlanHint ? `\nPlano escolhido: ${created.workspace.signupPlanHint}` : ''}`,
+      title: 'Nova solicitação de cadastro',
+      body: `Usuário: ${created.workspace.name}\nE-mail: ${created.user.email}\nWhatsApp: ${created.workspace.ownerPhone || '—'}`,
       throttleKey: `signup:${created.workspace.id}`,
       force: true,
     }).catch(() => {});
 
     return res.status(201).json({
       ok: true,
-      accessLocked: true,
-      lockReason: 'pending_payment',
-      workspace: publicWorkspaceSummary(created.workspace),
-      user: {
-        id: created.user.id,
-        email: created.user.email,
-        name: created.user.name,
-        role: created.user.role,
-      },
+      pendingReview: true,
+      signupState: 'processing',
+      message: 'Cadastro em processamento',
     });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || 'Falha ao criar conta.' });
