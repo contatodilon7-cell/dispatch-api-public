@@ -904,7 +904,7 @@
       targetSub = 'pacotes';
     }
     if (document.body.classList.contains('account-locked') && name !== 'plano') {
-      showToast('Ative um plano via Pix para liberar esta aba.', 'warn');
+      showToast('Escolha um plano ou um pacote de créditos para liberar esta aba.', 'warn');
       name = 'plano';
     }
     document.querySelectorAll('.tab-btn').forEach((btn) => {

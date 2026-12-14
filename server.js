@@ -933,6 +933,10 @@ function deepReplace(value, phone, message) {
 }
 
 function sendQuotaBlockMessage(sendQuota) {
+  if (sendQuota?.lockMessage) return String(sendQuota.lockMessage);
+  if (!Number(sendQuota?.limit || 0)) {
+    return 'Sem plano e sem créditos. Escolha um plano ou um pacote para disparar.';
+  }
   const ciclo = sendQuota?.cycle === 'weekly' ? 'semanal' : 'mensal';
   return `Limite ${ciclo} de disparos atingido (${sendQuota?.used || 0}/${sendQuota?.limit || 0}) e sem crédito extra.`;
 }
@@ -1882,7 +1886,7 @@ function requireAuth(req, res, next) {
         ok: false,
         paymentRequired: true,
         lockReason: ctx.lockReason || 'pending_payment',
-        error: ctx.lockMessage || 'Ative um plano via Pix para liberar o painel.',
+        error: ctx.lockMessage || 'Escolha um plano ou um pacote de créditos para liberar o painel.',
       });
     }
   }
@@ -1907,15 +1911,16 @@ function requireAdmin(req, res, next) {
 }
 
 function publicWorkspaceSummary(ws) {
-  const planCheck = store.checkWorkspacePlanStatus(ws);
+  const quota = store.getSendQuotaState(ws.id);
+  const dispatchLocked = ws.id !== ADMIN_WORKSPACE_ID && Boolean(quota.exceeded);
   return {
     id: ws.id,
     name: ws.name,
     slug: ws.slug,
     status: ws.status,
-    accessLocked: Boolean(planCheck.locked),
-    lockReason: planCheck.locked ? (planCheck.pendingPayment ? 'pending_payment' : planCheck.expired ? 'plan_expired' : 'paused') : '',
-    lockMessage: planCheck.reason || '',
+    accessLocked: dispatchLocked,
+    lockReason: dispatchLocked ? (quota.lockReason || 'no_balance') : '',
+    lockMessage: dispatchLocked ? (quota.lockMessage || '') : '',
     ownerPhone: ws.ownerPhone || '',
     signupPlanHint: ws.signupPlanHint || '',
     aiMode: ws.aiMode,
@@ -2096,7 +2101,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.1.5',
+    version: '4.1.6',
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -6481,7 +6486,7 @@ const signupRecoveryInterval = setInterval(async () => {
     const baseUrl = store.platformGet('public_base_url')?.value || 'https://dispatchbrazil.sbs';
     for (const ws of pending) {
       const firstName = String(ws.ownerName || ws.name || '').trim().split(/\s+/)[0] || 'tudo bem';
-      const text = `Oi ${firstName}, seu acesso no DispatchBrazil já está criado.\n\nAssim que escolher seu plano via Pix (a partir de R$ 37), o painel e o chip liberam automaticamente em segundos:\n${baseUrl}`;
+      const text = `Oi ${firstName}, seu acesso no DispatchBrazil já está criado.\n\nEscolha um plano ou um pacote de créditos para liberar o disparo:\n${baseUrl}`;
       try {
         const sent = await waManager.sendText(ADMIN_WORKSPACE_ID, ws.ownerPhone, text, '');
         if (sent && sent.ok !== false) {

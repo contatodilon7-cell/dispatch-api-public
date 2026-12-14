@@ -889,7 +889,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         locked: true,
         pendingPayment: true,
         expired: false,
-        reason: 'Conta criada. Ative um plano via Pix para liberar o painel e o WhatsApp.',
+        reason: 'Escolha um plano ou um pacote de créditos para disparar.',
       };
     }
     if (ws.status !== 'active') {
@@ -911,7 +911,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
           locked: true,
           pendingPayment: false,
           expired: true,
-          reason: `Plano vencido em ${ws.planExpiresAt}. Renove via Pix para voltar a disparar.`,
+          reason: `Plano vencido em ${ws.planExpiresAt}. Renove o plano ou compre um pacote de créditos.`,
         };
       }
     }
@@ -1006,7 +1006,8 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       } catch {}
     }
 
-    const activePlanCheck = checkWorkspacePlanStatus(activeWs);
+    const dispatchQuota = getSendQuotaState(activeWs.id);
+    const dispatchLocked = row.role !== 'admin' && !impersonating && Boolean(dispatchQuota.exceeded);
     return {
       authType: 'session',
       sessionHash: tokenHash,
@@ -1020,9 +1021,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         deviceLabel: row.device_label || '',
       },
       impersonating,
-      accessLocked: Boolean(row.role !== 'admin' && !impersonating && activePlanCheck.locked),
-      lockReason: activePlanCheck.locked ? (activePlanCheck.pendingPayment ? 'pending_payment' : activePlanCheck.expired ? 'plan_expired' : 'paused') : '',
-      lockMessage: activePlanCheck.reason || '',
+      accessLocked: dispatchLocked,
+      lockReason: dispatchLocked ? (dispatchQuota.lockReason || 'no_balance') : '',
+      lockMessage: dispatchLocked ? (dispatchQuota.lockMessage || '') : '',
       user: {
         id: row.user_id,
         email: row.email,
@@ -1032,7 +1033,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         loginClaimed: Boolean(row.login_claimed),
         needsLoginSetup: row.role === 'client'
           && !Number(row.login_claimed)
-          && String(row.auth_method || '').startsWith('apikey'),
+          && !impersonating,
         workspaceId: activeWs.id,
         realWorkspaceId: baseWs.id,
       },
@@ -1127,12 +1128,17 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     if (!wsRow) return null;
     const ws = extractWorkspaceRow(wsRow);
     const planCheck = checkWorkspacePlanStatus(ws);
-    if (!planCheck.active) return null;
+    if (!planCheck.canLogin) return null;
+    const quota = getSendQuotaState(ws.id);
+    const dispatchLocked = ws.id !== ADMIN_WORKSPACE_ID && Boolean(quota.exceeded);
     const owner = db
       .prepare('SELECT id, email, name, role, totp_enabled, login_claimed FROM users WHERE workspace_id = ? AND active = 1 ORDER BY role ASC, created_at ASC LIMIT 1')
       .get(ws.id);
     return {
       authType: 'apikey',
+      accessLocked: dispatchLocked,
+      lockReason: dispatchLocked ? (quota.lockReason || 'no_balance') : '',
+      lockMessage: dispatchLocked ? (quota.lockMessage || '') : '',
       user: owner
         ? { id: owner.id, email: owner.email, name: owner.name, role: owner.role, totpEnabled: Boolean(owner.totp_enabled), loginClaimed: Boolean(owner.login_claimed), workspaceId: ws.id, realWorkspaceId: ws.id }
         : { id: 'api', email: 'api@key', name: ws.name, role: ws.id === ADMIN_WORKSPACE_ID ? 'admin' : 'client', totpEnabled: false, workspaceId: ws.id, realWorkspaceId: ws.id },
@@ -1315,7 +1321,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const cycle = ws?.planCycle === 'weekly' ? 'weekly' : 'monthly';
     const period = periodKeyForCycle(cycle);
     if (!ws) {
-      return { limit: 0, used: 0, remaining: 0, credits: 0, totalRemaining: 0, unlimited: true, exceeded: false, month: period, period, cycle, planName: '' };
+      return {
+        limit: 0, used: 0, remaining: 0, credits: 0, planRemaining: 0, totalRemaining: 0,
+        unlimited: false, exceeded: true, locked: true, lockReason: 'paused',
+        lockMessage: 'Conta não encontrada.', month: period, period, cycle, planName: '',
+      };
     }
     let used = ws.sendUsedCount;
     if (ws.sendUsedMonth !== period) {
@@ -1324,36 +1334,36 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     }
     const credits = Math.max(0, Number(ws.creditBalance || 0));
     const planCheck = checkWorkspacePlanStatus(ws);
-    if (!planCheck.active) {
-      return {
-        limit: 0,
-        used,
-        remaining: 0,
-        credits,
-        planRemaining: 0,
-        totalRemaining: 0,
-        unlimited: false,
-        exceeded: true,
-        locked: true,
-        lockReason: planCheck.pendingPayment ? 'pending_payment' : (planCheck.expired ? 'plan_expired' : 'paused'),
-        month: period,
-        period,
-        cycle,
-        planName: ws.planName || '',
-      };
-    }
-    const unlimited = ws.id === ADMIN_WORKSPACE_ID || ws.monthlySendLimit <= 0;
-    const planRemaining = unlimited ? 9999999 : Math.max(0, ws.monthlySendLimit - used);
+    const isAdmin = ws.id === ADMIN_WORKSPACE_ID;
+    const planOpen = isAdmin || planCheck.active;
+    const unlimited = isAdmin;
+    const limit = planOpen && !unlimited ? Math.max(0, Number(ws.monthlySendLimit || 0)) : 0;
+    const planRemaining = unlimited ? 9999999 : (limit > 0 ? Math.max(0, limit - used) : 0);
     const totalRemaining = unlimited ? 9999999 : planRemaining + credits;
+    const exceeded = !unlimited && totalRemaining <= 0;
+    let lockReason = '';
+    let lockMessage = '';
+    if (exceeded) {
+      if (!planCheck.active) {
+        lockReason = planCheck.pendingPayment ? 'pending_payment' : (planCheck.expired ? 'plan_expired' : 'paused');
+        lockMessage = planCheck.reason || 'Escolha um plano ou um pacote de créditos para disparar.';
+      } else {
+        lockReason = 'no_balance';
+        lockMessage = 'A cota do plano acabou e não há créditos. Escolha um plano ou um pacote para voltar a disparar.';
+      }
+    }
     return {
-      limit: ws.monthlySendLimit,
+      limit: unlimited ? 0 : limit,
       used,
       remaining: planRemaining,
       credits,
       planRemaining,
       totalRemaining,
       unlimited,
-      exceeded: !unlimited && planRemaining <= 0 && credits <= 0,
+      exceeded,
+      locked: exceeded,
+      lockReason,
+      lockMessage,
       month: period,
       period,
       cycle,
@@ -1370,12 +1380,13 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const period = periodKeyForCycle(cycle);
     let used = ws.sendUsedMonth === period ? ws.sendUsedCount : 0;
     let credits = Math.max(0, Number(ws.creditBalance || 0));
-    const unlimited = ws.id === ADMIN_WORKSPACE_ID || ws.monthlySendLimit <= 0;
+    const unlimited = ws.id === ADMIN_WORKSPACE_ID;
     if (unlimited) {
       db.prepare('UPDATE workspaces SET send_used_month = ?, send_used_count = ? WHERE id = ?').run(period, used + n, workspaceId);
       return;
     }
-    const room = Math.max(0, ws.monthlySendLimit - used);
+    const planOpen = checkWorkspacePlanStatus(ws).active;
+    const room = planOpen && ws.monthlySendLimit > 0 ? Math.max(0, ws.monthlySendLimit - used) : 0;
     const fromPlan = Math.min(n, room);
     const fromCredit = Math.min(Math.max(0, n - fromPlan), credits);
     db.prepare('UPDATE workspaces SET send_used_month = ?, send_used_count = ?, credit_balance = ? WHERE id = ?')

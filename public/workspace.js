@@ -98,28 +98,52 @@
     }
   }
 
+  function paywallCopy(lockReason = '', lockMessage = '') {
+    if (lockReason === 'plan_expired') {
+      return {
+        title: 'Plano vencido',
+        desc: lockMessage || 'Renove o plano ou compre um pacote de créditos para voltar a disparar.',
+      };
+    }
+    if (lockReason === 'no_balance') {
+      return {
+        title: 'Sem cota e sem créditos',
+        desc: lockMessage || 'Escolha um plano ou um pacote de créditos para liberar o disparo.',
+      };
+    }
+    if (lockReason === 'paused') {
+      return {
+        title: 'Conta pausada',
+        desc: lockMessage || 'Esta conta está pausada. Fale com o administrador.',
+      };
+    }
+    return {
+      title: 'Escolha um plano ou um pacote',
+      desc: lockMessage || 'O disparo só sai com plano ativo ou créditos. Os dois estão abaixo.',
+    };
+  }
+
   function applyAccountLockUI(locked, lockReason = '', lockMessage = '') {
     document.body.classList.toggle('account-locked', Boolean(locked));
     const bar = $('paywallBar');
     if (bar) {
       bar.style.display = locked ? '' : 'none';
       if (locked) {
-        if ($('paywallBarTitle')) {
-          $('paywallBarTitle').textContent = lockReason === 'plan_expired'
-            ? 'Plano vencido · Renove para continuar disparando'
-            : 'Conta criada · Ative um plano para liberar o painel';
-        }
-        if ($('paywallBarDesc')) {
-          $('paywallBarDesc').textContent = lockMessage || 'Escolha um plano abaixo via Pix. A liberação do painel e do WhatsApp acontece em segundos.';
-        }
+        const copy = paywallCopy(lockReason, lockMessage);
+        if ($('paywallBarTitle')) $('paywallBarTitle').textContent = copy.title;
+        if ($('paywallBarDesc')) $('paywallBarDesc').textContent = copy.desc;
       }
     }
+    document.querySelectorAll('[data-plano-sub="guia"]').forEach((btn) => {
+      btn.style.display = locked ? 'none' : '';
+    });
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       const tab = btn.dataset.tab || '';
       btn.classList.toggle('is-locked', Boolean(locked && tab !== 'plano'));
     });
     if (locked) {
       core()?.switchTab?.('plano');
+      switchPlanoSub('ambos');
     }
   }
 
@@ -305,6 +329,8 @@
     if (accessLocked) {
       applyAccountLockUI(true, authState.lockReason, authState.lockMessage);
       await loadClientBillingCatalog();
+      switchPlanoSub('ambos');
+      maybeOpenClaimLogin(meData);
       return;
     }
 
@@ -570,7 +596,7 @@
       if ($('regPassword')) $('regPassword').value = '';
       const me = await apiFetch('/v1/auth/me');
       if (me.data?.authenticated) await handleLoggedIn(me.data);
-      toast('Conta criada! Escolha seu plano via Pix para liberar o painel.', 'ok');
+      toast('Conta criada. Escolha um plano ou um pacote de créditos para disparar.', 'ok');
     } catch {
       setSt($('loginStatus'), 'Sem conexão com o servidor.', 'err');
     } finally {
@@ -609,7 +635,7 @@
       if ($('loginTotpCode')) $('loginTotpCode').value = '';
       const me = await apiFetch('/v1/auth/me');
       if (me.data?.authenticated) await handleLoggedIn(me.data);
-      if (!me.data?.user?.needsLoginSetup) toast('Acesso liberado.', 'ok');
+      if (!me.data?.user?.needsLoginSetup && !me.data?.accessLocked) toast('Acesso liberado.', 'ok');
     } catch {
       setSt($('loginStatus'), 'Erro de rede.', 'err');
     } finally {
@@ -660,7 +686,7 @@
       if ($('regPassword')) $('regPassword').value = '';
       const me = await apiFetch('/v1/auth/me');
       if (me.data?.authenticated) await handleLoggedIn(me.data);
-      toast('Conta criada! Escolha seu plano via Pix para liberar o painel.', 'ok');
+      toast('Conta criada. Escolha um plano ou um pacote de créditos para disparar.', 'ok');
     } catch {
       setSt($('loginStatus'), 'Sem conexão com o servidor.', 'err');
     } finally {
@@ -751,7 +777,7 @@
     const password = $('claimPassword')?.value || '';
     const password2 = $('claimPassword2')?.value || '';
     if (!email || !password) {
-      setSt($('claimLoginStatus'), 'Preencha e-mail e senha.', 'err');
+      setSt($('claimLoginStatus'), 'Preencha usuário e senha.', 'err');
       return;
     }
     if (password.length < 6) {
@@ -783,7 +809,12 @@
         authState.user.loginClaimed = true;
       }
       fillAccountModal();
-      toast('Acesso gravado. Da próxima vez entre com e-mail e senha.', 'ok');
+      if (authState.accessLocked) {
+        switchPlanoSub('ambos');
+        toast('Usuário gravado. Escolha um plano ou um pacote para liberar o disparo.', 'ok');
+      } else {
+        toast('Usuário gravado. Da próxima vez entre com usuário e senha.', 'ok');
+      }
     } catch {
       setSt($('claimLoginStatus'), 'Sem conexão com o servidor.', 'err');
     } finally {
@@ -2377,7 +2408,7 @@
     if (isAdminOwner || sq?.unlimited) {
       return { level: 5, key: 'admin', badge: 'Admin · Ilimitado', cls: 'is-active' };
     }
-    if (ws?.accessLocked || sq?.locked || ws?.status === 'pending_payment') {
+    if (ws?.accessLocked || sq?.locked) {
       return { level: 0, key: 'pending', badge: 'Ativar plano', cls: 'is-pending' };
     }
     const raw = String(ws.planName || sq.planName || '').toLowerCase();
@@ -2547,12 +2578,16 @@
   }
 
   function switchPlanoSub(sub) {
+    const both = sub === 'ambos';
     document.querySelectorAll('[data-plano-sub]').forEach((b) => {
-      b.setAttribute('aria-selected', String(b.dataset.planoSub === sub));
+      const on = both
+        ? (b.dataset.planoSub === 'planos' || b.dataset.planoSub === 'pacotes')
+        : b.dataset.planoSub === sub;
+      b.setAttribute('aria-selected', String(on));
     });
-    if ($('planoPanePlanos')) $('planoPanePlanos').style.display = sub === 'planos' ? '' : 'none';
-    if ($('planoPanePacotes')) $('planoPanePacotes').style.display = sub === 'pacotes' ? '' : 'none';
-    if ($('planoPaneGuia')) $('planoPaneGuia').style.display = sub === 'guia' ? '' : 'none';
+    if ($('planoPanePlanos')) $('planoPanePlanos').style.display = (both || sub === 'planos') ? '' : 'none';
+    if ($('planoPanePacotes')) $('planoPanePacotes').style.display = (both || sub === 'pacotes') ? '' : 'none';
+    if ($('planoPaneGuia')) $('planoPaneGuia').style.display = (!both && sub === 'guia') ? '' : 'none';
   }
 
   document.querySelectorAll('[data-plano-sub]').forEach((btn) => {
@@ -2601,7 +2636,7 @@
     }
     if ($('cliPlanCycleMeta')) {
       $('cliPlanCycleMeta').textContent = sq.locked
-        ? 'Ative um plano abaixo'
+        ? 'Escolha um plano ou um pacote'
         : sq.unlimited
           ? 'Conta sem trava de cota'
           : `${cyc} · usado ${Number(sq.used || 0).toLocaleString('pt-BR')} / ${Number(sq.limit || 0).toLocaleString('pt-BR')}`;
