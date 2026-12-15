@@ -416,6 +416,7 @@ chatbot = createChatbotEngine({
     return { allowed: !q.exceeded, quota: q };
   },
   maybeWrapRecoveryLinks: (...args) => maybeWrapRecoveryLinks(...args),
+  saveChatMedia: saveIncomingChatMedia,
   phoneMatchKeys,
 });
 
@@ -3135,9 +3136,13 @@ app.post('/v1/panel-config', requireAuth, (req, res) => {
 
 // ---- Multi-WhatsApp Endpoints ----
 app.get('/v1/whatsapp/channels', requireAuth, async (req, res) => {
-  const wsId = req.ctx.workspace.id;
-  const channels = waManager.listWorkspaceChannelsStatus(wsId);
-  return res.json({ ok: true, maxChannels: req.ctx.workspace.maxChannels, channels });
+  try {
+    const wsId = req.ctx.workspace.id;
+    const channels = waManager.listWorkspaceChannelsStatus(wsId);
+    return res.json({ ok: true, maxChannels: req.ctx.workspace.maxChannels, channels });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
 });
 
 app.post('/v1/whatsapp/channels', requireAuth, async (req, res) => {
@@ -3596,8 +3601,10 @@ app.post('/v1/chatbot/conversations/:phone/reply', requireAuth, async (req, res)
       );
       loggedMediaKind = kind;
       loggedText = text || `[${kind}]`;
-      if (result?.ok && kind === 'image') {
-        const ext = rawMime.includes('png') ? '.png' : rawMime.includes('webp') ? '.webp' : rawMime.includes('gif') ? '.gif' : '.jpg';
+      if (result?.ok && (kind === 'image' || kind === 'audio')) {
+        const ext = kind === 'image'
+          ? (rawMime.includes('png') ? '.png' : rawMime.includes('webp') ? '.webp' : rawMime.includes('gif') ? '.gif' : '.jpg')
+          : (rawMime.includes('mpeg') || rawMime.includes('mp3') ? '.mp3' : rawMime.includes('mp4') || rawMime.includes('m4a') ? '.m4a' : rawMime.includes('wav') ? '.wav' : rawMime.includes('webm') ? '.webm' : '.ogg');
         savedMediaFile = saveIncomingChatMedia(ws.id, decoded.buffer, ext);
       }
     } else {
@@ -3830,27 +3837,31 @@ app.get('/v1/replies', requireAuth, (req, res) => {
 });
 
 app.post('/v1/whatsapp/simulate-reply', requireAuth, async (req, res) => {
-  const ws = req.ctx.workspace;
-  const cfg = readConfig();
-  const rawPhone = String(req.body?.phone || '').trim();
-  const text = String(req.body?.text || '').trim();
-  const mediaType = ['image', 'document', 'audio', 'video'].includes(String(req.body?.mediaType || '').toLowerCase())
-    ? String(req.body.mediaType).toLowerCase()
-    : '';
-  if (!rawPhone || (!text && !mediaType)) {
-    return res.status(400).json({ ok: false, error: 'Informe telefone e texto ou mídia da resposta simulada.' });
+  try {
+    const ws = req.ctx.workspace;
+    const cfg = readConfig();
+    const rawPhone = String(req.body?.phone || '').trim();
+    const text = String(req.body?.text || '').trim();
+    const mediaType = ['image', 'document', 'audio', 'video'].includes(String(req.body?.mediaType || '').toLowerCase())
+      ? String(req.body.mediaType).toLowerCase()
+      : '';
+    if (!rawPhone || (!text && !mediaType)) {
+      return res.status(400).json({ ok: false, error: 'Informe telefone e texto ou mídia da resposta simulada.' });
+    }
+    const phone = normalizePhone(rawPhone, ws.phonePrefix || cfg.phoneCountryPrefix);
+    const outcome = await handleIncomingWhatsAppReply({
+      workspaceId: ws.id,
+      channel: store.getDefaultChannel(ws.id),
+      phone,
+      pushName: String(req.body?.name || 'Simulado'),
+      text,
+      mediaType,
+      at: new Date().toISOString(),
+    });
+    return res.json({ ok: true, phone, ...outcome });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || String(err) });
   }
-  const phone = normalizePhone(rawPhone, ws.phonePrefix || cfg.phoneCountryPrefix);
-  const outcome = await handleIncomingWhatsAppReply({
-    workspaceId: ws.id,
-    channel: store.getDefaultChannel(ws.id),
-    phone,
-    pushName: String(req.body?.name || 'Simulado'),
-    text,
-    mediaType,
-    at: new Date().toISOString(),
-  });
-  return res.json({ ok: true, phone, ...outcome });
 });
 
 // ---- Media Assets (PTT Audio / Image / PDF) ----
@@ -3957,18 +3968,22 @@ app.delete('/v1/media/:id', requireAuth, (req, res) => {
 
 // ---- Open-Source Voice Cloning & WhatsApp PTT Humanizer Studio Endpoints ----
 app.get('/v1/voices', requireAuth, async (req, res) => {
-  const wsId = req.ctx.workspace.id;
-  const profiles = store.listVoiceProfiles(wsId);
-  const engine = await getWorkspaceVoiceEnginePublicStatus(wsId);
-  return res.json({
-    ok: true,
-    profiles,
-    presets: PRESET_VOICES,
-    languages: VOICE_LANGUAGES,
-    styles: Object.values(VOICE_STYLES),
-    micProfiles: Object.values(MIC_PROFILES),
-    engine,
-  });
+  try {
+    const wsId = req.ctx.workspace.id;
+    const profiles = store.listVoiceProfiles(wsId);
+    const engine = await getWorkspaceVoiceEnginePublicStatus(wsId);
+    return res.json({
+      ok: true,
+      profiles,
+      presets: PRESET_VOICES,
+      languages: VOICE_LANGUAGES,
+      styles: Object.values(VOICE_STYLES),
+      micProfiles: Object.values(MIC_PROFILES),
+      engine,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
 });
 
 app.post('/v1/voices/clone', requireAuth, async (req, res) => {
@@ -4449,12 +4464,16 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
 
 // Backward-compatible WA status / logout
 app.get('/v1/whatsapp/status', requireAuth, async (req, res) => {
-  const wsId = req.ctx.workspace.id;
-  const requestedId = String(req.query.channelId || '').trim();
-  const started = await waManager.ensureChannelStarted(wsId, requestedId || undefined);
-  const channels = waManager.listWorkspaceChannelsStatus(wsId);
-  const active = started ? waManager.getChannelStatus(started.ch) : (channels[0] || { status: 'idle', ready: false, hasQr: false, qrDataUrl: null, me: null, lastError: '' });
-  return res.json({ ok: true, ...active, maxChannels: req.ctx.workspace.maxChannels, channels });
+  try {
+    const wsId = req.ctx.workspace.id;
+    const requestedId = String(req.query.channelId || '').trim();
+    const started = await waManager.ensureChannelStarted(wsId, requestedId || undefined);
+    const channels = waManager.listWorkspaceChannelsStatus(wsId);
+    const active = started ? waManager.getChannelStatus(started.ch) : (channels[0] || { status: 'idle', ready: false, hasQr: false, qrDataUrl: null, me: null, lastError: '' });
+    return res.json({ ok: true, ...active, maxChannels: req.ctx.workspace.maxChannels, channels });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
 });
 
 app.post('/v1/whatsapp/logout', requireAuth, async (req, res) => {
@@ -5229,6 +5248,7 @@ app.delete('/v1/webhooks/events', requireAuth, (req, res) => {
 
 // ---- Campaign Preview / Start / Stop / Status ----
 app.post('/v1/campaign/preview', requireAuth, async (req, res) => {
+  try {
   const ws = req.ctx.workspace;
   const cfg = readConfig();
   const message = String(req.body?.message || '').trim();
@@ -5356,6 +5376,9 @@ app.post('/v1/campaign/preview', requireAuth, async (req, res) => {
     aiFallbacks,
     items,
   });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
 });
 
 app.get('/v1/campaign', requireAuth, (req, res) => {
@@ -5385,6 +5408,7 @@ app.post('/v1/campaign/stop', requireAuth, (req, res) => {
 });
 
 app.post('/v1/campaign/start', requireAuth, async (req, res) => {
+  try {
   const ws = req.ctx.workspace;
   const existingRunner = activeRunners.get(ws.id);
   if (existingRunner && !existingRunner.stop) {
@@ -5415,21 +5439,16 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
       : null;
   const channelId = String(req.body?.channelId || '').trim();
   const usingRecipientsArray = Array.isArray(req.body?.recipients) && req.body.recipients.length > 0;
-  const rawInput = usingRecipientsArray ? req.body.recipients : req.body?.phones;
+  // Filter skippedRecent / blacklisted BEFORE parseRecipientList so deduplication/invalid-line removal never shifts indices!
+  const rawInput = usingRecipientsArray
+    ? req.body.recipients.filter((r) => !(r && typeof r === 'object' && (r.skippedRecent || r.blacklisted)))
+    : req.body?.phones;
 
   let parsed = parseRecipientList(rawInput, {
     normalizePhoneFn: normalizePhone,
     prefix: ws.phonePrefix || cfg.phoneCountryPrefix,
     transport: cfg.transport,
   });
-
-  if (usingRecipientsArray) {
-    const skippedSet = new Set();
-    req.body.recipients.forEach((r, idx) => {
-      if (r && typeof r === 'object' && (r.skippedRecent || r.blacklisted)) skippedSet.add(idx);
-    });
-    if (skippedSet.size) parsed = parsed.filter((_p, idx) => !skippedSet.has(idx));
-  }
 
   // Always enforce workspace blacklist
   const blSet = store.buildBlacklistSet(ws.id, phoneMatchKeys);
@@ -5522,6 +5541,9 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
   }
   audit(req, scheduledStartAt ? 'CAMPAIGN_SCHEDULED' : 'CAMPAIGN_STARTED', camp.id, `${parsed.length} contato(s)${voiceOpts.enabled ? ' · Áudio PTT (' + voiceOpts.targetLang + ')' : mediaId ? ' + mídia' : ''}${scheduledStartAt ? ' · agendada p/ ' + scheduledStartAt : ''}`);
   return res.json({ ...campaignStatusForWorkspace(ws.id), skippedRecentTotal, skippedBlacklistTotal });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
 });
 
 // ---- Direct Single Message & Live 1-Click Test (Text + Spintax/Vars + Presence + Optional Media/PTT/PDF) ----
@@ -5918,17 +5940,21 @@ app.post('/v1/split/share/rotate', requireAuth, requireAdmin, (req, res) => {
 });
 
 app.post('/v1/split/reconcile/noctra', requireAuth, requireAdmin, async (req, res) => {
-  const wsId = req.ctx.workspace.id;
-  const days = [0, 1, 7, 30, 90].includes(Number(req.body?.days)) ? Number(req.body.days) : 30;
-  const projectId = String(req.body?.projectId || '').trim();
-  const environment = String(req.body?.environment || 'LIVE').toUpperCase();
-  const result = await reconcileWorkspaceWithNoctra(wsId, { days, projectId, environment });
-  if (!result.ok) {
-    return res.status(result.skipped ? 400 : (result.status || 502)).json({ ok: false, error: result.error });
+  try {
+    const wsId = req.ctx.workspace.id;
+    const days = [0, 1, 7, 30, 90].includes(Number(req.body?.days)) ? Number(req.body.days) : 30;
+    const projectId = String(req.body?.projectId || '').trim();
+    const environment = String(req.body?.environment || 'LIVE').toUpperCase();
+    const result = await reconcileWorkspaceWithNoctra(wsId, { days, projectId, environment });
+    if (!result.ok) {
+      return res.status(result.skipped ? 400 : (result.status || 502)).json({ ok: false, error: result.error });
+    }
+    const divRes = await evaluatePaymentClaimDivergences({ workspaceId: wsId, forceImmediate: false });
+    audit(req, 'SPLIT_NOCTRA_SYNC', req.ctx.workspace.name, result.message);
+    return res.json({ ok: true, ...result, claimCheck: divRes });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || String(err) });
   }
-  const divRes = await evaluatePaymentClaimDivergences({ workspaceId: wsId, forceImmediate: false });
-  audit(req, 'SPLIT_NOCTRA_SYNC', req.ctx.workspace.name, result.message);
-  return res.json({ ok: true, ...result, claimCheck: divRes });
 });
 
 app.post('/v1/split/links', requireAuth, requireAdmin, (req, res) => {
@@ -6016,11 +6042,15 @@ app.patch('/v1/split/ledger/:id', requireAuth, requireAdmin, (req, res) => {
 });
 
 app.post('/v1/split/claims/check-now', requireAuth, requireAdmin, async (req, res) => {
-  const result = await evaluatePaymentClaimDivergences({
-    workspaceId: req.ctx.workspace.id,
-    forceImmediate: Boolean(req.body?.forceImmediate),
-  });
-  return res.json({ ok: true, ...result });
+  try {
+    const result = await evaluatePaymentClaimDivergences({
+      workspaceId: req.ctx.workspace.id,
+      forceImmediate: Boolean(req.body?.forceImmediate),
+    });
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
 });
 
 app.post('/v1/split/claims/:id/resolve', requireAuth, requireAdmin, (req, res) => {
@@ -6429,12 +6459,16 @@ app.post('/v1/admin/ops-alerts', requireAuth, requireAdmin, (req, res) => {
 });
 
 app.post('/v1/admin/ops-alerts/test', requireAuth, requireAdmin, async (_req, res) => {
-  const delivery = await opsAlerts.sendAlert({
-    title: 'Teste de Alerta Operacional',
-    body: `Alerta funcionando!\nServidor ativo em ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}.`,
-    force: true,
-  });
-  return res.json({ ok: true, delivery });
+  try {
+    const delivery = await opsAlerts.sendAlert({
+      title: 'Teste de Alerta Operacional',
+      body: `Alerta funcionando!\nServidor ativo em ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}.`,
+      force: true,
+    });
+    return res.json({ ok: true, delivery });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
 });
 
 // ---- Admin & Public: Automatic Billing (Pix + Stripe Renewal & Credits) ----
@@ -7360,20 +7394,24 @@ app.get('/v1/admin/security/export', requireAuth, requireAdmin, (req, res) => {
 });
 
 app.post('/v1/admin/security/test-alert', requireAuth, requireAdmin, async (req, res) => {
-  const fakeEv = sec.recordEvent(req, {
-    category: 'honeypot',
-    severity: 'critical',
-    ruleId: 'TEST_TRAP_ALERT',
-    score: 100,
-    ip: String(req.body?.sampleIp || '198.51.100.42'),
-    path: '/.env (teste de ratoeira)',
-    payloadSnippet: 'Disparo de teste do painel de segurança Dispatch · J & Yuba',
-    actionTaken: 'logged',
-    acknowledged: false,
-    suppressExternalAlert: true,
-  });
-  const delivery = await sec.sendExternalAlert(fakeEv, { force: true });
-  return res.json({ ok: true, event: fakeEv, delivery, summary: store.getSecuritySummary() });
+  try {
+    const fakeEv = sec.recordEvent(req, {
+      category: 'honeypot',
+      severity: 'critical',
+      ruleId: 'TEST_TRAP_ALERT',
+      score: 100,
+      ip: String(req.body?.sampleIp || '198.51.100.42'),
+      path: '/.env (teste de ratoeira)',
+      payloadSnippet: 'Disparo de teste do painel de segurança Dispatch · J & Yuba',
+      actionTaken: 'logged',
+      acknowledged: false,
+      suppressExternalAlert: true,
+    });
+    const delivery = await sec.sendExternalAlert(fakeEv, { force: true });
+    return res.json({ ok: true, event: fakeEv, delivery, summary: store.getSecuritySummary() });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
 });
 
 // Clean catch-all 404 (prevents Express default HTML route reflection & stack leakage)

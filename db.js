@@ -3251,6 +3251,66 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       }));
   }
 
+  function listContactTranscriptData(workspaceId, phoneKeys = [], tail8 = '') {
+    const cleanKeys = [...new Set((phoneKeys || []).map((k) => String(k || '').replace(/\D/g, '')).filter(Boolean))];
+    const cleanTail = String(tail8 || '').replace(/\D/g, '');
+    if (!cleanKeys.length && cleanTail.length < 8) {
+      return { recentIn: [], recentOut: [], botReplies24h: 0, hasRecentDispatch72h: false };
+    }
+    const clauses = [];
+    const params = [workspaceId];
+    if (cleanKeys.length) {
+      clauses.push(`phone IN (${cleanKeys.map(() => '?').join(',')})`);
+      params.push(...cleanKeys);
+    }
+    if (cleanTail.length === 8) {
+      clauses.push('phone LIKE ?');
+      params.push(`%${cleanTail}`);
+    }
+    const wherePhone = `(${clauses.join(' OR ')})`;
+    const cutoff24h = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const cutoff72h = new Date(Date.now() - 72 * 3600_000).toISOString();
+
+    const inRows = db
+      .prepare(`SELECT id, phone, push_name, text, media_type, media_file, created_at FROM incoming_replies WHERE workspace_id = ? AND ${wherePhone} ORDER BY id DESC LIMIT 10`)
+      .all(...params)
+      .map((r) => ({
+        id: r.id,
+        phone: r.phone,
+        pushName: r.push_name,
+        text: r.text,
+        mediaType: r.media_type || '',
+        mediaFile: r.media_file || '',
+        createdAt: r.created_at,
+      }));
+
+    const outRows = db
+      .prepare(`SELECT id, phone, at, mode, message, ok FROM send_logs WHERE workspace_id = ? AND ok = 1 AND ${wherePhone} ORDER BY id DESC LIMIT 12`)
+      .all(...params)
+      .map((r) => ({
+        id: r.id,
+        phone: r.phone,
+        at: r.at,
+        mode: r.mode || '',
+        message: r.message || '',
+        ok: Boolean(r.ok),
+      }));
+
+    const botReplies24h = Number(
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM send_logs WHERE workspace_id = ? AND ok = 1 AND mode = 'chatbot' AND at >= ? AND ${wherePhone}`)
+        .get(workspaceId, cutoff24h, ...params.slice(1))?.n || 0
+    );
+
+    const hasRecentDispatch72h = Boolean(
+      db
+        .prepare(`SELECT 1 AS hit FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ? AND ${wherePhone} LIMIT 1`)
+        .get(workspaceId, cutoff72h, ...params.slice(1))
+    );
+
+    return { recentIn: inRows, recentOut: outRows, botReplies24h, hasRecentDispatch72h };
+  }
+
   // ---- Canary Tokens (Honeypot API Keys) ----
   function listCanaryTokens() {
     return db.prepare('SELECT * FROM canary_tokens ORDER BY created_at DESC LIMIT 50').all().map((r) => ({
@@ -4943,5 +5003,6 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     listPendingSignupRecovery,
     markWorkspaceRecoveryNotified,
     cleanupAbandonedPendingWorkspaces,
+    listContactTranscriptData,
   };
 }

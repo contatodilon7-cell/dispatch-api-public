@@ -958,7 +958,10 @@
       const data = await r.json();
       if (data?.config) {
         const localRaw = localStorage.getItem(THEME_LS);
-        const localTs = localRaw ? Number(JSON.parse(localRaw)?.updatedAt || 0) : 0;
+        let localTs = 0;
+        if (localRaw) {
+          try { localTs = Number(JSON.parse(localRaw)?.updatedAt || 0); } catch {}
+        }
         const srvTs = Number(data.config.updatedAt || 0);
         if (!localRaw || srvTs > localTs) {
           applyTheme(data.config, false);

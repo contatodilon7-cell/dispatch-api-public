@@ -8125,6 +8125,26 @@ html[data-stealth="1"] select:focus {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14) !important;
 }
 
+/* Preserve native dark WhatsApp iOS inputs/selects inside the iPhone frame in Stealth Mode */
+html[data-stealth="1"] .ip18-screen input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+html[data-stealth="1"] .ip18-screen textarea,
+html[data-stealth="1"] .ip18-screen select {
+  background: #232F37 !important;
+  color: #E9EDEF !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: none !important;
+}
+html[data-stealth="1"] .ip18-screen input::placeholder,
+html[data-stealth="1"] .ip18-screen textarea::placeholder {
+  color: #8696A0 !important;
+}
+html[data-stealth="1"] .ip18-screen input:focus,
+html[data-stealth="1"] .ip18-screen textarea:focus,
+html[data-stealth="1"] .ip18-screen select:focus {
+  border-color: #25D366 !important;
+  box-shadow: 0 0 0 2px rgba(37, 211, 102, 0.22) !important;
+}
+
 /* Buttons & Topbar pills */
 html[data-stealth="1"] .btn-primary {
   background: #2563EB !important;

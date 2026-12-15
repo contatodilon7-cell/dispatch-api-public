@@ -130,7 +130,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
 
   const state = {
     sock: null,
-    status: 'starting',
+    status: 'idle',
     qrDataUrl: null,
     lastError: '',
     me: null,
@@ -408,8 +408,9 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
               const downloadMedia = imgNode && (!imgFileLength || imgFileLength <= 5 * 1024 * 1024)
                 ? makeDownloader(15000)
                 : (thumbBuffer && thumbBuffer.length >= 120 ? async () => thumbBuffer : null);
-              const at = msg.messageTimestamp
-                ? new Date(Number(msg.messageTimestamp) * 1000).toISOString()
+              const tsRaw = Number(msg.messageTimestamp?.low ?? msg.messageTimestamp ?? 0);
+              const at = Number.isFinite(tsRaw) && tsRaw > 1000000000
+                ? new Date(tsRaw * 1000).toISOString()
                 : new Date().toISOString();
               Promise.resolve(
                 onIncomingMessage({
@@ -622,9 +623,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
   async function ensureStarted() {
     if (state.stopped || state.yielded) return;
     if (state.sock || state.reconnectTimer || state.starting) return;
-    if (state.status !== 'starting') {
-      await start();
-    }
+    await start();
   }
 
   function getStatus() {
@@ -706,12 +705,24 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     const digits = String(phoneDigits || '').replace(/\D/g, '');
     if (!digits) throw new Error('telefone vazio');
 
+    const remembered = phoneToJidMap.get(digits) || phoneToJidMap.get(`${digits}:alt`);
+    if (remembered && remembered.endsWith('@lid')) {
+      return remembered;
+    }
+
     try {
-      const checked = await sock.onWhatsApp(digits);
+      const lookup = [digits];
+      if (digits.startsWith('55') && digits.length === 13 && digits[4] === '9') {
+        lookup.push(`${digits.slice(0, 4)}${digits.slice(5)}`);
+      } else if (digits.startsWith('55') && digits.length === 12) {
+        lookup.push(`${digits.slice(0, 4)}9${digits.slice(4)}`);
+      }
+      const checked = await sock.onWhatsApp(...lookup);
       const hit = Array.isArray(checked) ? checked.find((c) => c?.exists && c?.jid) : null;
       if (hit?.jid) return hit.jid;
     } catch {}
 
+    if (remembered && remembered.includes('@')) return remembered;
     return `${digits}@s.whatsapp.net`;
   }
 

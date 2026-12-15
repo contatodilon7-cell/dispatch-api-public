@@ -83,6 +83,7 @@ export function createChatbotEngine({
   readConfig,
   checkWorkspaceCanDispatch,
   maybeWrapRecoveryLinks,
+  saveChatMedia,
   phoneMatchKeys,
 }) {
   // Coalesce rapid multi-bubble incoming messages from the same lead (e.g. "Oi" + "Quanto custa?" within 10-18s)
@@ -305,7 +306,32 @@ export function createChatbotEngine({
   function buildRecentTranscript(workspaceId, cleanPhone) {
     const keys = phoneMatchKeys(cleanPhone);
     const tail8 = cleanPhone.slice(-8);
-    const recentIn = store.listIncomingReplies(workspaceId, 40)
+
+    if (typeof store.listContactTranscriptData === 'function') {
+      const sqlData = store.listContactTranscriptData(workspaceId, keys, tail8);
+      const recentIn = (sqlData.recentIn || [])
+        .slice(0, 6)
+        .map((r) => ({ role: 'lead', at: r.createdAt, text: r.text }));
+      const recentOut = (sqlData.recentOut || [])
+        .slice(0, 6)
+        .map((s) => ({
+          role: 'agent',
+          at: s.at,
+          mode: s.mode || '',
+          text: String(s.message || '').replace(/^\[(?:PTT|Áudio) [^\]]+\]\s*/i, ''),
+        }));
+      const timeline = [...recentIn, ...recentOut]
+        .filter((x) => x.text)
+        .sort((a, b) => (a.at < b.at ? -1 : 1))
+        .slice(-7);
+      return {
+        timeline,
+        botReplies24h: Number(sqlData.botReplies24h || 0),
+        hasRecentDispatch72h: Boolean(sqlData.hasRecentDispatch72h),
+      };
+    }
+
+    const recentIn = store.listIncomingReplies(workspaceId, 120)
       .filter((r) => {
         const d = String(r.phone || '').replace(/\D/g, '');
         return keys.includes(d) || (tail8.length === 8 && d.endsWith(tail8));
@@ -313,27 +339,29 @@ export function createChatbotEngine({
       .slice(0, 5)
       .map((r) => ({ role: 'lead', at: r.createdAt, text: r.text }));
 
-    const recentOut = store.recentSendLogs(workspaceId, 80)
+    const allOutForContact = store.recentSendLogs(workspaceId, 300)
       .filter((s) => {
         if (!s.ok) return false;
         const d = String(s.phone || '').replace(/\D/g, '');
         return keys.includes(d) || (tail8.length === 8 && d.endsWith(tail8));
-      })
+      });
+
+    const recentOut = allOutForContact
       .slice(0, 5)
       .map((s) => ({
         role: 'agent',
         at: s.at,
         mode: s.mode || '',
-        text: String(s.message || '').replace(/^\[PTT [^\]]+\]\s*/i, ''),
+        text: String(s.message || '').replace(/^\[(?:PTT|Áudio) [^\]]+\]\s*/i, ''),
       }));
 
-    const botReplies24h = recentOut.filter((o) => {
+    const botReplies24h = allOutForContact.filter((o) => {
       if (o.mode !== 'chatbot') return false;
       const ms = Date.parse(o.at || '');
       return Number.isFinite(ms) && Date.now() - ms < 24 * 3600_000;
     }).length;
 
-    const hasRecentDispatch72h = recentOut.some((o) => {
+    const hasRecentDispatch72h = allOutForContact.some((o) => {
       const ms = Date.parse(o.at || '');
       return Number.isFinite(ms) && Date.now() - ms < 72 * 3600_000;
     });
@@ -403,12 +431,24 @@ export function createChatbotEngine({
     const effectiveVoiceId = useVoice
       ? (freshCfg.voiceId || store.listVoiceProfiles?.(workspaceId)?.[0]?.voiceId || 'edge:pt-BR-AntonioNeural')
       : '';
+    const voiceProfileMeta = useVoice && effectiveVoiceId.startsWith('clone:')
+      ? store.getVoiceProfile?.(workspaceId, effectiveVoiceId, { includeBuffer: false })
+      : null;
     const result = await dispatchForWorkspace(
       workspaceId,
       job.cleanPhone,
       {
         text: wrapped.text,
-        voice: useVoice ? { enabled: true, voiceId: effectiveVoiceId, deliveryMode: 'audio_plus_links' } : null,
+        voice: useVoice
+          ? {
+              enabled: true,
+              voiceId: effectiveVoiceId,
+              targetLang: voiceProfileMeta?.baseLang || undefined,
+              style: voiceProfileMeta?.defaultStyle || undefined,
+              micProfile: voiceProfileMeta?.micProfile || undefined,
+              deliveryMode: 'audio_plus_links',
+            }
+          : null,
         humanPresence: true,
         splitBubbles: freshCfg.replyMode === 'text_bubbles',
       },
@@ -416,20 +456,30 @@ export function createChatbotEngine({
       job.channelId || ''
     );
 
+    let savedMediaFile = '';
+    if (result?.ok && useVoice && Buffer.isBuffer(result.sentMediaBuffer) && typeof saveChatMedia === 'function') {
+      savedMediaFile = saveChatMedia(workspaceId, result.sentMediaBuffer, '.ogg') || '';
+    }
+    const sec = Number(result?.voiceMeta?.seconds || 0);
+    const loggedMessage = useVoice && result?.ok
+      ? `[Áudio${sec ? ` ${Math.round(sec)}s` : ''}] ${wrapped.text}`
+      : wrapped.text;
+
     store.appendSendLog(workspaceId, {
       channelId: result.channelId || job.channelId || '',
       at: new Date().toISOString(),
       phone: job.cleanPhone,
       name: job.pushName || '',
       occasion: 'chatbot',
-      message: wrapped.text,
+      message: loggedMessage,
       source: 'chatbot',
       ok: Boolean(result.ok),
       status: result.status || 200,
       response: result.ok ? 'Auto-resposta Chatbot IA' : String(result.response || ''),
       mode: 'chatbot',
       provider: result.provider || sysCfg.transport,
-      mediaKind: result.mediaKind || '',
+      mediaKind: result.mediaKind || (useVoice ? 'audio' : ''),
+      mediaFile: savedMediaFile,
     });
     return { sent: Boolean(result.ok), reason: result.ok ? 'ok' : 'dispatch_failed' };
   }
@@ -527,7 +577,9 @@ export function createChatbotEngine({
     // Require either readable text or audio voice note
     if (!trimmed && mediaType !== 'audio') return { scheduled: false, reason: 'empty_non_text' };
 
-    const key = `${workspaceId}:${cleanPhone}`;
+    // Unified canonical key (8-digit tail) prevents duplicate buffers on BR 8/9-digit variants
+    const gk = canonicalGroupKey(cleanPhone);
+    const key = `${workspaceId}:${gk || cleanPhone}`;
     if (matchesKeywordList(trimmed, cfg.handoverKeywords)) {
       pauseContact(workspaceId, cleanPhone, 24);
       return { scheduled: false, reason: 'handover_requested' };
@@ -554,7 +606,6 @@ export function createChatbotEngine({
       : '[Cliente enviou um áudio sem fala audível — avise em 1 frase curta e natural que o áudio saiu baixinho ou cortou e peça para mandar de novo ou escrever rapidinho]';
 
     // If this contact is already waiting in the serialized queue, merge the new bubble directly into their queued slot
-    const gk = canonicalGroupKey(cleanPhone);
     const st = getWsQueue(workspaceId);
     const alreadyQueued = st.queue.find((q) => q.groupKey === gk);
     if (alreadyQueued) {
