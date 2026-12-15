@@ -331,6 +331,8 @@
   }
 
   async function handleLoggedIn(meData) {
+    const plansReady = loadClientBillingCatalog();
+    armPlansWatchdog();
     const isAdmin = meData.user?.role === 'admin';
     const isAdminOwner = isAdmin && !meData.impersonating?.active;
     const accessLocked = Boolean((meData.accessLocked || meData.workspace?.accessLocked) && !isAdmin);
@@ -385,20 +387,19 @@
 
     if (accessLocked) {
       applyAccountLockUI(true, authState.lockReason, authState.lockMessage);
-      await loadClientBillingCatalog();
+      await plansReady;
       openPlansAndPackages();
       maybeOpenClaimLogin(meData);
       return;
     }
 
     applyAccountLockUI(false);
-    const catalogPromise = loadClientBillingCatalog();
     await Promise.race([
       core()?.refreshAll() || Promise.resolve(),
       new Promise((resolve) => setTimeout(resolve, 8000)),
     ]);
     await Promise.all([
-      catalogPromise,
+      plansReady,
       loadOverview(),
       isAdmin ? loadSplitSummary() : Promise.resolve(),
       window.DispatchVoice?.loadAll?.() || Promise.resolve(),
@@ -2969,9 +2970,46 @@
     grid.innerHTML = `<div class="stage-feed-empty">Não carregou os planos. ${esc(msg)} <button class="btn btn-secondary btn-sm" type="button" data-retry-catalog>Tentar de novo</button></div>`;
   }
 
+  let plansWatchTimer = null;
+
+  function armPlansWatchdog() {
+    if (plansWatchTimer) return;
+    let tries = 0;
+    plansWatchTimer = setInterval(() => {
+      const grid = $('clientPlansGrid');
+      const pending = grid && /Carregando planos/i.test(grid.textContent || '');
+      if (!authState.authenticated || !pending) {
+        if (!pending && plansWatchTimer) {
+          clearInterval(plansWatchTimer);
+          plansWatchTimer = null;
+        }
+        return;
+      }
+      tries += 1;
+      if (tries >= 4) {
+        clearInterval(plansWatchTimer);
+        plansWatchTimer = null;
+        showCatalogLoadError('Demorou demais.');
+        return;
+      }
+      loadClientBillingCatalog();
+    }, 2000);
+  }
+
+  let catalogFlight = null;
   async function loadClientBillingCatalog() {
+    if (catalogFlight) return catalogFlight;
+    catalogFlight = loadClientBillingCatalogNow();
+    try {
+      return await catalogFlight;
+    } finally {
+      catalogFlight = null;
+    }
+  }
+
+  async function loadClientBillingCatalogNow() {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12000);
+    const timer = setTimeout(() => ctrl.abort(), 6000);
     try {
       const { res, data } = await apiFetch('/v1/billing/catalog', { signal: ctrl.signal });
       if (res.ok && data?.ok) {
