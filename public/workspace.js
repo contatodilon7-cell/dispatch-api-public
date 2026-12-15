@@ -2702,8 +2702,6 @@
     }
   }
 
-  $('btnCheckMpPixNow')?.addEventListener('click', () => checkMpPixPaymentNow(false));
-
   async function openMpPixCheckout(itemKey, targetWorkspaceId = '', targetWorkspaceName = '') {
     toast('Gerando QR Code Pix no Mercado Pago...', 'ok');
     const body = { itemKey };
@@ -2742,14 +2740,6 @@
         $('mpPixQrFrame').style.display = 'inline-flex';
       } else {
         $('mpPixQrFrame').style.display = 'none';
-      }
-    }
-    if ($('mpPixTicketLink')) {
-      if (data.ticketUrl) {
-        $('mpPixTicketLink').href = data.ticketUrl;
-        $('mpPixTicketLink').style.display = '';
-      } else {
-        $('mpPixTicketLink').style.display = 'none';
       }
     }
     if ($('mpPixStatusPill')) {
