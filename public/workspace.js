@@ -392,8 +392,13 @@
     }
 
     applyAccountLockUI(false);
-    await core()?.refreshAll();
+    const catalogPromise = loadClientBillingCatalog();
+    await Promise.race([
+      core()?.refreshAll() || Promise.resolve(),
+      new Promise((resolve) => setTimeout(resolve, 8000)),
+    ]);
     await Promise.all([
+      catalogPromise,
       loadOverview(),
       isAdmin ? loadSplitSummary() : Promise.resolve(),
       window.DispatchVoice?.loadAll?.() || Promise.resolve(),
@@ -405,14 +410,13 @@
       loadWebhookEvents(),
       loadChatbotConfig(),
       loadChatbotConversations(),
-      loadClientBillingCatalog(),
       isAdmin ? loadAdminWorkspaces() : Promise.resolve(),
       isAdmin ? loadAdminBackups() : Promise.resolve(),
       isAdmin ? loadOpsAlerts() : Promise.resolve(),
       isAdmin ? loadAdminBilling() : Promise.resolve(),
       isAdmin ? loadMasterAiConfig() : Promise.resolve(),
       isAdmin ? loadSecurityAll() : Promise.resolve(),
-    ]);
+    ]).catch(() => {});
 
     maybeOpenClaimLogin(meData);
     if (!isAdminOwner) openPlansAndPackages();
@@ -2968,9 +2972,30 @@
     renderOrdersInto($('clientPkgOrdersList'), allOrders.filter((o) => o.itemKind === 'credits'), 'Nenhuma recarga de pacote gerada ainda.');
   }
 
+  function showCatalogLoadError(msg) {
+    if (clientCatalogCache) return;
+    const grid = $('clientPlansGrid');
+    if (!grid) return;
+    grid.innerHTML = `<div class="stage-feed-empty">Não carregou os planos. ${esc(msg)} <button class="btn btn-secondary btn-sm" type="button" data-retry-catalog>Tentar de novo</button></div>`;
+  }
+
   async function loadClientBillingCatalog() {
-    const { res, data } = await apiFetch('/v1/billing/catalog');
-    if (res.ok && data.ok) renderClientBillingCatalog(data);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    try {
+      const { res, data } = await apiFetch('/v1/billing/catalog', { signal: ctrl.signal });
+      if (res.ok && data?.ok) {
+        renderClientBillingCatalog(data);
+        return true;
+      }
+      showCatalogLoadError(data?.error || 'Resposta inválida do servidor.');
+      return false;
+    } catch {
+      showCatalogLoadError('A rede demorou ou caiu.');
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   $('btnReloadPlano')?.addEventListener('click', () => {
@@ -2983,6 +3008,12 @@
   });
 
   async function handleBillingContainerClick(e) {
+    if (e.target.closest('[data-retry-catalog]')) {
+      const grid = $('clientPlansGrid');
+      if (grid) grid.innerHTML = '<div class="stage-feed-empty">Carregando planos...</div>';
+      loadClientBillingCatalog();
+      return;
+    }
     const buyBtn = e.target.closest('[data-buy-pix]');
     if (buyBtn) {
       buyBtn.disabled = true;
