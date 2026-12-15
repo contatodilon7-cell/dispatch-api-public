@@ -645,8 +645,10 @@
     }
     try {
       vsDictateStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimes = ['audio/webm; codecs=opus', 'audio/ogg; codecs=opus', 'audio/webm'];
-      const chosen = mimes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const mimes = ['audio/webm; codecs=opus', 'audio/ogg; codecs=opus', 'audio/webm', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4'];
+      const chosen = typeof MediaRecorder.isTypeSupported === 'function'
+        ? (mimes.find((m) => MediaRecorder.isTypeSupported(m)) || '')
+        : '';
       vsDictateRec = chosen ? new MediaRecorder(vsDictateStream, { mimeType: chosen }) : new MediaRecorder(vsDictateStream);
       vsDictateChunks = [];
       vsDictateHint = '';
@@ -681,7 +683,8 @@
         btn.classList.remove('is-recording');
         btn.innerHTML = '<svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="21"/></svg>Falar no microfone / Gerar Voz';
 
-        const finalMime = chosen || vsDictateRec.mimeType || 'audio/webm';
+        const finalMime = vsDictateRec.mimeType || chosen || 'audio/mp4';
+        const finalExt = finalMime.includes('ogg') ? 'ogg' : (finalMime.includes('mp4') || finalMime.includes('m4a') || finalMime.includes('aac')) ? 'm4a' : 'webm';
         const blob = new Blob(vsDictateChunks, { type: finalMime });
         if (blob.size < 250 && !vsDictateHint) {
           setSt($('vsSynthStatus'), 'Gravação muito curta. Fale por ao menos 2 segundos.', 'warn');
@@ -694,7 +697,7 @@
           body: JSON.stringify({
             dataBase64,
             mimetype: finalMime.split(';')[0].trim(),
-            filename: `studio-speech.${finalMime.includes('ogg') ? 'ogg' : 'webm'}`,
+            filename: `studio-speech.${finalExt}`,
             browserTranscriptHint: vsDictateHint,
             addFirstName: true,
             isCampaign: true,
@@ -824,13 +827,10 @@
       const activeTrackId = cloneRecStream.getAudioTracks?.()[0]?.getSettings?.()?.deviceId || chosenDeviceId;
       refreshMicDevicesList(activeTrackId);
 
-      const mime = MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')
-        ? 'audio/ogg;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : MediaRecorder.isTypeSupported('audio/webm')
-            ? 'audio/webm'
-            : '';
+      const cloneCandidates = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4'];
+      const mime = typeof MediaRecorder.isTypeSupported === 'function'
+        ? (cloneCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '')
+        : '';
       cloneRecChunks = [];
       cloneRecInstance = mime ? new MediaRecorder(cloneRecStream, { mimeType: mime }) : new MediaRecorder(cloneRecStream);
       cloneRecInstance.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) cloneRecChunks.push(ev.data); };
@@ -844,8 +844,8 @@
           btn.textContent = 'Gravar amostra';
         }
         try { cloneRecStream?.getTracks()?.forEach((t) => t.stop()); } catch {}
-        const effectiveMime = (mime || cloneRecInstance?.mimeType || 'audio/webm').split(';')[0].trim();
-        const ext = effectiveMime.includes('ogg') ? 'ogg' : effectiveMime.includes('mp4') ? 'm4a' : 'webm';
+        const effectiveMime = (cloneRecInstance?.mimeType || mime || 'audio/mp4').split(';')[0].trim();
+        const ext = effectiveMime.includes('ogg') ? 'ogg' : (effectiveMime.includes('mp4') || effectiveMime.includes('m4a') || effectiveMime.includes('aac')) ? 'm4a' : 'webm';
         const blob = new Blob(cloneRecChunks, { type: effectiveMime });
         if (blob.size < 512) {
           setSt($('vsCloneStatus'), 'Gravação muito curta — fale por pelo menos 5 segundos antes de parar.', 'err');

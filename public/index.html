@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>DispatchBrazil</title>
   <meta name="theme-color" content="#050706" />
   <meta name="robots" content="noindex, nofollow, noarchive" />
@@ -12,7 +15,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp" />
   <link rel="stylesheet" href="/styles.css?v=24" />
-  <link rel="stylesheet" href="/hybrid.css?v=67" />
+  <link rel="stylesheet" href="/hybrid.css?v=68" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -2568,9 +2571,9 @@
                         <div id="liveChatHeader" class="ip18-wa-header livechat-head" style="display:none">
                           <div class="ip18-wa-header-top">
                             <div class="ip18-wa-peer-left">
-                              <span class="ip18-wa-back" aria-hidden="true">
+                              <button id="btnLiveChatBack" class="ip18-wa-back" type="button" aria-label="Voltar para conversas">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-                              </span>
+                              </button>
                               <div id="liveChatPeerAvatar" class="ip18-wa-avatar">L</div>
                               <div class="livechat-head-info">
                                 <strong id="liveChatPeerName">Selecione uma conversa</strong>
@@ -3674,19 +3677,7 @@
                   <span id="billingPixSecret" class="mono" style="font-size:0.72rem">X-Billing-Secret: ...</span>
                   <button class="link-btn" type="button" data-copy-target="billingPixSecret">Copiar Secret</button>
                 </div>
-                <div class="grid-2" style="margin-bottom:8px">
-              <label class="toggle-wrap" for="billPublicSignup">
-                <input id="billPublicSignup" type="checkbox" checked />
-                <span class="toggle-track" aria-hidden="true"><i></i></span>
-                <span class="toggle-label">Cadastro público ativo (trava até pagar Pix)</span>
-              </label>
-              <label class="toggle-wrap" for="billSignupRecovery">
-                <input id="billSignupRecovery" type="checkbox" checked />
-                <span class="toggle-track" aria-hidden="true"><i></i></span>
-                <span class="toggle-label">Chamar no WhatsApp após 15 min sem pagar</span>
-              </label>
-            </div>
-            <div class="code-line" style="margin-bottom:8px">
+                <div class="code-line" style="margin-bottom:8px">
                   <span id="billingStripeUrl" class="mono" style="font-size:0.72rem">POST /v1/billing/webhook/stripe</span>
                   <button class="link-btn" type="button" data-copy-target="billingStripeUrl">Copiar Stripe</button>
                 </div>
@@ -4561,8 +4552,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=62" defer></script>
-  <script src="/workspace.js?v=42" defer></script>
-  <script src="/voice-studio.js?v=12" defer></script>
+  <script src="/app.js?v=63" defer></script>
+  <script src="/workspace.js?v=43" defer></script>
+  <script src="/voice-studio.js?v=13" defer></script>
 </body>
 </html>

@@ -984,9 +984,15 @@
       if (focusBtn) focusBtn.textContent = 'Tela cheia';
     }
     const viewName = name === 'chat' ? 'automacao' : name;
+    let activeTabBtn = null;
     document.querySelectorAll('.tab-btn').forEach((btn) => {
-      btn.setAttribute('aria-selected', String(btn.dataset.tab === name));
+      const isMatch = btn.dataset.tab === name;
+      btn.setAttribute('aria-selected', String(isMatch));
+      if (isMatch) activeTabBtn = btn;
     });
+    if (activeTabBtn && window.innerWidth <= 960) {
+      try { activeTabBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }); } catch {}
+    }
     document.querySelectorAll('.view').forEach((v) => {
       v.classList.toggle('active', v.id === 'view-' + viewName);
     });
@@ -2050,8 +2056,10 @@
       }
       try {
         recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const mimeCandidates = ['audio/ogg; codecs=opus', 'audio/webm; codecs=opus', 'audio/webm'];
-        const chosenMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        const mimeCandidates = ['audio/ogg; codecs=opus', 'audio/webm; codecs=opus', 'audio/webm', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4'];
+        const chosenMime = typeof MediaRecorder.isTypeSupported === 'function'
+          ? (mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '')
+          : '';
         recorder = chosenMime ? new MediaRecorder(recStream, { mimeType: chosenMime }) : new MediaRecorder(recStream);
         recChunks = [];
         recSec = 0;
@@ -2064,8 +2072,8 @@
           recBtn.classList.remove('is-recording');
           recBtn.textContent = 'Gravar PTT direto';
           recStream?.getTracks().forEach((t) => t.stop());
-          const finalMime = chosenMime || recorder.mimeType || 'audio/ogg; codecs=opus';
-          const ext = finalMime.includes('ogg') ? '.ogg' : '.webm';
+          const finalMime = recorder.mimeType || chosenMime || 'audio/mp4';
+          const ext = finalMime.includes('ogg') ? '.ogg' : (finalMime.includes('mp4') || finalMime.includes('m4a') || finalMime.includes('aac')) ? '.m4a' : '.webm';
           const blob = new Blob(recChunks, { type: finalMime });
           if (blob.size < 200) {
             setStatus(stEl, 'Gravação muito curta.', 'warn');
@@ -2474,8 +2482,10 @@
       }
       try {
         liveStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const mimes = ['audio/webm; codecs=opus', 'audio/ogg; codecs=opus', 'audio/webm'];
-        const chosen = mimes.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        const mimes = ['audio/webm; codecs=opus', 'audio/ogg; codecs=opus', 'audio/webm', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4'];
+        const chosen = typeof MediaRecorder.isTypeSupported === 'function'
+          ? (mimes.find((m) => MediaRecorder.isTypeSupported(m)) || '')
+          : '';
         liveRec = chosen ? new MediaRecorder(liveStream, { mimeType: chosen }) : new MediaRecorder(liveStream);
         liveChunks = [];
         liveSpeechHint = '';
@@ -2514,8 +2524,8 @@
           recBtn.textContent = isDirect ? 'Gravar minha fala' : 'Gravar minha fala agora';
           liveStream?.getTracks().forEach((t) => t.stop());
 
-          const finalMime = chosen || liveRec.mimeType || 'audio/webm';
-          const ext = finalMime.includes('ogg') ? '.ogg' : '.webm';
+          const finalMime = liveRec.mimeType || chosen || 'audio/mp4';
+          const ext = finalMime.includes('ogg') ? '.ogg' : (finalMime.includes('mp4') || finalMime.includes('m4a') || finalMime.includes('aac')) ? '.m4a' : '.webm';
           const blob = new Blob(liveChunks, { type: finalMime });
           if (blob.size < 250 && !liveSpeechHint) {
             setStatus(stEl, 'Gravação muito curta. Fale por pelo menos 2 segundos.', 'warn');
@@ -5802,7 +5812,9 @@
         const avUrl = `/v1/chatbot/avatar/${encodeURIComponent(leadDigits)}`;
         if (focusAv.dataset.avUrl !== avUrl) {
           focusAv.dataset.avUrl = avUrl;
-          focusAv.innerHTML = `<span class="wa-av-fallback">${avInitial}</span><img class="wa-av-img" src="${avUrl}" alt="" loading="lazy" onload="this.classList.add('is-loaded')" onerror="this.remove()" />`;
+          focusAv.innerHTML = `<span class="wa-av-fallback">${escapeHtml(avInitial)}</span><img class="wa-av-img" src="${escapeHtml(avUrl)}" alt="" loading="lazy" />`;
+          const avImg = focusAv.querySelector('.wa-av-img');
+          if (avImg && avImg.complete && avImg.naturalWidth > 0) avImg.classList.add('is-loaded');
         }
       } else {
         focusAv.dataset.avUrl = '';

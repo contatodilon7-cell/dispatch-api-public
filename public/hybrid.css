@@ -3485,7 +3485,7 @@ html[data-layout="wide"] .preview-list {
   max-height: none;
   padding: 8px 14px 16px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
   gap: 10px;
   align-content: start;
 }
@@ -8403,4 +8403,280 @@ html[data-stealth="1"] .auth-art-submit {
   font-weight: 600 !important;
   letter-spacing: -0.012em !important;
   text-transform: none !important;
+}
+
+/* ============================================================================
+   Dispatch v4.5.0 · Physical Mobile Hardening (iPhone / Android Real Devices)
+   - Single-row sticky tab rail (48px instead of 219px multi-row stack)
+   - Zero horizontal blowout in LiveChat (minmax(0, 1fr) + min-width: 0)
+   - Native WhatsApp master-detail on phones (no fake outer phone inside phone)
+   - Keyboard-safe visualViewport height (--vvh) + 16px iOS no-zoom floor
+   ============================================================================ */
+
+/* Global grid/flex overflow guards (desktop + mobile) */
+.livechat-panel-box,
+.livechat-shell,
+.livechat-sidebar,
+.livechat-phone-stage,
+.livechat-thread-list,
+.livechat-thread,
+.ip18-device,
+.ip18-bezel,
+.ip18-screen,
+.ip18-wa-header,
+.ip18-wa-composer,
+.ip18-quick-wrap,
+.ip18-quick-bar {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.ip18-wa-back {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  /* Replace giant 3-5 row grid tab-bar (219px tall!) with a clean 48px single-row swipeable rail */
+  .tab-bar,
+  html[data-layout="wide"] .tab-bar,
+  html[data-stealth="1"] .tab-bar,
+  html[data-stealth="1"][data-layout="wide"] .tab-bar {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+    padding: 6px max(10px, env(safe-area-inset-right, 0px)) 6px max(10px, env(safe-area-inset-left, 0px)) !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    height: auto !important;
+    min-height: 48px;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  .tab-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .tab-bar .tab-sep {
+    flex: 0 0 1px !important;
+    width: 1px !important;
+    height: 20px !important;
+    margin: 0 2px !important;
+    background: var(--line-strong) !important;
+    align-self: center;
+  }
+  .tab-bar .tab-btn,
+  html[data-layout="wide"] .tab-bar .tab-btn,
+  html[data-stealth="1"] .tab-bar .tab-btn,
+  html[data-stealth="1"][data-layout="wide"] .tab-bar .tab-btn {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: max-content !important;
+    height: 36px !important;
+    padding: 0 12px !important;
+    font-size: 0.78rem !important;
+    white-space: nowrap !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    scroll-snap-align: center;
+    border-radius: 999px !important;
+  }
+  .tab-bar .tab-btn::after {
+    display: none !important;
+  }
+
+  /* Fix minmax(0, 1fr) so LiveChat NEVER stretches to 878px */
+  .livechat-shell,
+  html body.livechat-focus-mode .livechat-shell,
+  html[data-stealth="1"] .livechat-shell {
+    grid-template-columns: minmax(0, 1fr) !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  .livechat-sidebar,
+  .livechat-phone-stage {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
+
+@media (max-width: 768px) {
+  /* Strict iOS Safari 16px no-zoom floor across BOTH normal and Modo Oculto */
+  html input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  html select,
+  html textarea,
+  html[data-stealth="1"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  html[data-stealth="1"] select,
+  html[data-stealth="1"] textarea {
+    font-size: 16px !important;
+  }
+
+  /* Compact composer input stays 16px (zero iOS zoom) without bloating the WhatsApp bar */
+  .ip18-wa-composer input {
+    min-height: 36px !important;
+    padding: 6px 10px !important;
+    line-height: 1.25 !important;
+  }
+  .ip18-vt-select,
+  .ip18-quick-add input {
+    min-height: 36px !important;
+    padding: 6px 10px !important;
+  }
+
+  /* Native Physical Phone LiveChat: Master-Detail (List <-> Chat) without fake iPhone bezel inside a real phone */
+  #autoLiveChatPane .livechat-panel-box {
+    padding: 8px !important;
+  }
+  #autoLiveChatPane .livechat-top-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px !important;
+  }
+  #autoLiveChatPane .livechat-top-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  #autoLiveChatPane .livechat-top-actions .btn-sm {
+    flex: 1 1 auto;
+    min-height: 36px;
+  }
+
+  #autoLiveChatPane .livechat-shell[data-mob-pane="list"] .livechat-phone-stage {
+    display: none !important;
+  }
+  #autoLiveChatPane .livechat-shell[data-mob-pane="chat"] .livechat-sidebar {
+    display: none !important;
+  }
+  #autoLiveChatPane .livechat-sidebar {
+    height: auto !important;
+    min-height: min(62dvh, 460px) !important;
+    max-height: calc(var(--vvh, 100dvh) - 180px) !important;
+    border-radius: 14px;
+  }
+  #autoLiveChatPane .livechat-phone-stage {
+    padding: 0 !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+  }
+
+  /* Strip fake Titanium bezel, fake 9:41 statusbar, Dynamic Island & fake home bar on real phones */
+  #autoLiveChatPane .ip18-device {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: min(calc(var(--vvh, 100dvh) - 185px), 640px) !important;
+    min-height: 440px;
+    max-height: calc(var(--vvh, 100dvh) - 160px) !important;
+    padding: 0 !important;
+    border-radius: 14px !important;
+    background: transparent !important;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35) !important;
+  }
+  #autoLiveChatPane .ip18-device::before,
+  #autoLiveChatPane .ip18-hw-btn,
+  #autoLiveChatPane .ip18-statusbar,
+  #autoLiveChatPane .ip18-home-bar {
+    display: none !important;
+  }
+  #autoLiveChatPane .ip18-bezel {
+    padding: 0 !important;
+    border-radius: 14px !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  #autoLiveChatPane .ip18-screen {
+    border-radius: 14px !important;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  #autoLiveChatPane .ip18-wa-back {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #e9edef;
+    margin-right: 2px;
+  }
+  #autoLiveChatPane .ip18-wa-back:active {
+    background: rgba(37, 211, 102, 0.25);
+  }
+
+  /* Fullscreen Call-Center Focus Mode on physical phones: true 100% visualViewport height */
+  html body.livechat-focus-mode .shell,
+  html[data-layout="wide"] body.livechat-focus-mode .shell,
+  html[data-layout="full"] body.livechat-focus-mode .shell {
+    height: var(--vvh, 100dvh) !important;
+    max-height: var(--vvh, 100dvh) !important;
+  }
+  html body.livechat-focus-mode .console-body,
+  html[data-layout="wide"] body.livechat-focus-mode .console-body {
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+  html body.livechat-focus-mode #autoLiveChatPane .livechat-panel-box {
+    padding: 6px 6px env(safe-area-inset-bottom, 0px) 6px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+  }
+  html body.livechat-focus-mode #autoLiveChatPane .livechat-sidebar {
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+  }
+  html body.livechat-focus-mode #autoLiveChatPane .ip18-device {
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+    border-radius: 12px !important;
+  }
+  html body.livechat-focus-mode #autoLiveChatPane .ip18-screen {
+    border-radius: 12px !important;
+  }
+
+  /* Quick guide bar: compact horizontal swipe strip on phones */
+  .quick-guide-bar {
+    padding: 6px 8px !important;
+  }
+  .quick-guide-steps {
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    flex-wrap: nowrap !important;
+  }
+  .quick-guide-steps::-webkit-scrollbar {
+    display: none;
+  }
+  .qg-step {
+    flex: 0 0 auto !important;
+    min-width: 148px;
+  }
+}
+
+@media (max-width: 420px) {
+  /* Keep topbar crisp and zero-clip on 360px-414px physical phones (Galaxy S / iPhone SE / iPhone 15) */
+  #btnShowGuide {
+    display: none !important;
+  }
+  .topbar {
+    gap: 4px !important;
+  }
+  .topbar .brand-name {
+    font-size: 0.92rem !important;
+  }
+  .top-add-credits-btn {
+    padding: 0 6px !important;
+    font-size: 0.66rem !important;
+  }
 }

@@ -104,6 +104,9 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = __dirname;
+const APP_VERSION = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '4.5.0'; } catch { return '4.5.0'; }
+})();
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data');
 
@@ -234,15 +237,13 @@ async function handleIncomingWhatsAppReply({
       }
     }
 
-    if (mediaType === 'audio' && !effectiveText && typeof downloadAudio === 'function') {
-      const shouldTranscribe = Boolean(recentSend72h) || Boolean(botCfg?.enabled && botCfg.scope === 'all_private');
+    if (mediaType === 'audio' && typeof downloadAudio === 'function') {
+      const shouldTranscribe = !effectiveText && (Boolean(recentSend72h) || Boolean(botCfg?.enabled && botCfg.scope === 'all_private'));
       const notBlacklisted = !store.isBlacklisted(ws.id, cleanPhone, phoneMatchKeys);
-      if (shouldTranscribe && notBlacklisted) {
+      if (notBlacklisted) {
         try {
           const audioBuf = await downloadAudio();
-          if (audioBuf && audioBuf.length >= 250) {
-            const aiCfg = resolveWorkspaceAi(ws.id);
-            const vEngine = getWorkspaceVoiceEngineConfig(ws.id);
+          if (audioBuf && audioBuf.length >= 250 && audioBuf.length <= 8 * 1024 * 1024) {
             const mime = String(audioMimetype || 'audio/ogg').toLowerCase();
             const inExt = mime.includes('mpeg') || mime.includes('mp3')
               ? '.mp3'
@@ -254,20 +255,24 @@ async function handleIncomingWhatsAppReply({
                     ? '.webm'
                     : '.ogg';
             savedMediaFile = saveIncomingChatMedia(ws.id, audioBuf, inExt);
-            const briefLang = String(botCfg?.pageBrief?.language || '').toLowerCase();
-            const langHint = briefLang === 'es' ? 'es-MX' : briefLang === 'en' ? 'en-US' : 'auto';
-            const stt = await transcribeSpeechBuffer(audioBuf, {
-              inputExt: inExt,
-              mimetype: mime,
-              langHint,
-              phone: cleanPhone,
-              dataDir: DATA_DIR,
-              aiConfig: aiCfg?.apiKey ? aiCfg : null,
-              hfToken: vEngine?.hfToken || '',
-            });
-            if (stt?.text) {
-              effectiveText = stt.text;
-              isTranscribedAudio = true;
+            if (shouldTranscribe) {
+              const aiCfg = resolveWorkspaceAi(ws.id);
+              const vEngine = getWorkspaceVoiceEngineConfig(ws.id);
+              const briefLang = String(botCfg?.pageBrief?.language || '').toLowerCase();
+              const langHint = briefLang === 'es' ? 'es-MX' : briefLang === 'en' ? 'en-US' : 'auto';
+              const stt = await transcribeSpeechBuffer(audioBuf, {
+                inputExt: inExt,
+                mimetype: mime,
+                langHint,
+                phone: cleanPhone,
+                dataDir: DATA_DIR,
+                aiConfig: aiCfg?.apiKey ? aiCfg : null,
+                hfToken: vEngine?.hfToken || '',
+              });
+              if (stt?.text) {
+                effectiveText = stt.text;
+                isTranscribedAudio = true;
+              }
             }
           }
         } catch (sttErr) {
@@ -2100,8 +2105,11 @@ function setSessionCookie(req, res, token) {
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
 
-function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+function clearSessionCookie(req, res) {
+  const isHttps = req && (req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https'));
+  const attrs = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+  if (isHttps) attrs.push('Secure');
+  res.setHeader('Set-Cookie', attrs.join('; '));
 }
 
 function resolveRequestAuth(req) {
@@ -2251,7 +2259,7 @@ const jsonLargeUploadParser = express.json({
 });
 app.use((req, res, next) => {
   const p = String(req.path || '');
-  if (/^\/v1\/(media|messages|campaign|panel-config|admin\/backups|whatsapp|bases)(\/|$)/i.test(p)) {
+  if (/^\/v1\/(media|messages|campaign|panel-config|admin\/backups|whatsapp|bases|voices|chatbot)(\/|$)/i.test(p)) {
     return jsonLargeUploadParser(req, res, next);
   }
   return jsonSmallParser(req, res, next);
@@ -2265,10 +2273,14 @@ app.get('/robots.txt', (_req, res) => {
 
 // ---- Public Tracked Recovery Redirect (/r/:code) ----
 app.get('/r/:code', (req, res) => {
+  const ip = extractClientIp(req);
+  if (!sec.checkRateLimit('public_redirect', ip, 80, 60_000).allowed) {
+    return res.status(429).type('text/plain').send('Muitas requisições.');
+  }
   const code = String(req.params.code || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
   if (!code) return res.status(404).type('text/plain').send('Not Found');
   const link = store.recordTrackedLinkClick(code, {
-    ip: extractClientIp(req),
+    ip,
     userAgent: String(req.headers['user-agent'] || ''),
   });
   if (!link || !/^https?:\/\//i.test(link.targetUrl)) {
@@ -2281,6 +2293,10 @@ app.get('/r/:code', (req, res) => {
 
 // ---- Public Read-Only Audit Statement (/extrato/:shareToken) ----
 app.get('/extrato/:shareToken', (req, res) => {
+  const ip = extractClientIp(req);
+  if (!sec.checkRateLimit('public_extrato', ip, 30, 60_000).allowed) {
+    return res.status(429).type('text/plain').send('Muitas requisições.');
+  }
   const cfg = store.getSplitConfigByShareToken(req.params.shareToken);
   if (!cfg) {
     return res.status(404).type('text/plain').send('Extrato indisponível ou link revogado.');
@@ -2409,7 +2425,7 @@ function buildHealthPayload(ctx) {
   return {
     ok: true,
     service: 'dispatch-api',
-    version: '4.2.2',
+    version: APP_VERSION,
     authenticated: true,
     transport: cfg.transport,
     workspace: publicWorkspaceSummary(ctx.workspace),
@@ -2733,7 +2749,7 @@ app.post('/v1/auth/login-key', (req, res) => {
 app.post('/v1/auth/logout', (req, res) => {
   const cookies = parseCookies(req);
   if (cookies[SESSION_COOKIE]) store.deleteSession(cookies[SESSION_COOKIE]);
-  clearSessionCookie(res);
+  clearSessionCookie(req, res);
   return res.json({ ok: true });
 });
 
@@ -6276,7 +6292,7 @@ app.post('/v1/admin/backups/run', requireAuth, requireAdmin, async (req, res) =>
   }
 });
 
-app.post('/v1/admin/backups/restore', express.raw({ type: ['application/gzip', 'application/x-gzip', 'application/octet-stream'], limit: '80mb' }), requireAuth, requireAdmin, async (req, res) => {
+app.post('/v1/admin/backups/restore', requireAuth, requireAdmin, express.raw({ type: ['application/gzip', 'application/x-gzip', 'application/octet-stream'], limit: '80mb' }), async (req, res) => {
   try {
     let archiveBuffer = null;
     let sourceName = '';
@@ -6688,6 +6704,10 @@ app.get('/v1/billing/webhook/mercadopago', (req, res) => {
 
 app.post('/v1/billing/webhook/mercadopago', async (req, res) => {
   try {
+    const ip = extractClientIp(req);
+    if (!sec.checkRateLimit('mp_webhook', ip, 40, 60_000).allowed) {
+      return res.status(429).json({ ok: false, error: 'rate_limited' });
+    }
     const cfg = getBillingConfig();
     if (!cfg.enabled) return res.status(200).json({ ok: true, ignored: true });
     const mpTok = String(cfg.mpAccessToken || process.env.MP_ACCESS_TOKEN || '').trim();
@@ -6702,8 +6722,8 @@ app.post('/v1/billing/webhook/mercadopago', async (req, res) => {
       ''
     ).trim();
 
-    if (!paymentId) {
-      return res.status(200).json({ ok: true, ignored: true, reason: 'no_payment_id' });
+    if (!paymentId || !/^[0-9]{4,32}$/.test(paymentId)) {
+      return res.status(200).json({ ok: true, ignored: true, reason: 'invalid_payment_id' });
     }
     if (topic && !topic.includes('payment')) {
       return res.status(200).json({ ok: true, ignored: true, reason: `topic_${topic}` });
@@ -6828,6 +6848,10 @@ app.post('/v1/admin/billing/checkout-link', requireAuth, requireAdmin, async (re
 
 // Public Webhook: Pix / Brazilian Gateways (Mercado Pago, Asaas, Kiwify, Kirvano, Cakto, OpenPix, PushinPay, custom)
 app.post('/v1/billing/webhook/pix', async (req, res) => {
+  const ip = extractClientIp(req);
+  if (!sec.checkRateLimit('pix_webhook', ip, 25, 60_000).allowed) {
+    return res.status(429).json({ ok: false, error: 'Muitas requisições.' });
+  }
   const cfg = getBillingConfig();
   if (!cfg.enabled) return res.status(503).json({ ok: false, error: 'Cobrança automática desativada.' });
   const provided = String(
@@ -6837,7 +6861,10 @@ app.post('/v1/billing/webhook/pix', async (req, res) => {
     req.body?.secret ||
     ''
   ).trim();
-  if (!cfg.webhookSecret || provided !== cfg.webhookSecret) {
+  const expectedBuf = Buffer.from(String(cfg.webhookSecret || ''), 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+  const secretValid = expectedBuf.length > 0 && expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+  if (!secretValid) {
     return res.status(401).json({ ok: false, error: 'Secret de cobrança inválido.' });
   }
   try {

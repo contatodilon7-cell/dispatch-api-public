@@ -4374,6 +4374,27 @@
   enableDragScroll($('liveChatQuickBar'), updateQuickBarNavState);
   enableDragScroll(document.querySelector('.quick-guide-steps'));
   enableDragScroll($('varChipsBar'));
+  enableDragScroll(document.querySelector('.tab-bar'));
+
+  // Physical iOS/Android virtual keyboard viewport height sync
+  (function initVisualViewportSync() {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const syncVv = () => {
+      document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`);
+    };
+    syncVv();
+    vv.addEventListener('resize', syncVv);
+    vv.addEventListener('scroll', syncVv);
+  })();
+
+  function setLiveChatMobPane(pane) {
+    const shell = document.querySelector('#autoLiveChatPane .livechat-shell');
+    if (shell) shell.dataset.mobPane = pane === 'chat' ? 'chat' : 'list';
+  }
+  $('btnLiveChatBack')?.addEventListener('click', () => {
+    setLiveChatMobPane('list');
+  });
   $('btnQuickBarPrev')?.addEventListener('click', () => {
     const bar = $('liveChatQuickBar');
     if (bar) bar.scrollBy({ left: -160, behavior: 'smooth' });
@@ -4472,6 +4493,8 @@
 
   window.DispatchWorkspace = {
     openLiveChat() {
+      const shell = document.querySelector('#autoLiveChatPane .livechat-shell');
+      if (shell && !shell.dataset.mobPane) shell.dataset.mobPane = 'list';
       switchAutoPane('livechat');
     },
     openAutomationDefault() {
@@ -4994,6 +5017,7 @@
     const btn = ev.target?.closest?.('[data-lc-phone]');
     if (!btn) return;
     selectedLivePhone = btn.dataset.lcPhone || '';
+    setLiveChatMobPane('chat');
     renderLiveChat({ forceScrollBottom: true });
   });
   $('liveChatSearch')?.addEventListener('input', () => renderLiveChat());
