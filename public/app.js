@@ -953,7 +953,7 @@
 
   async function loadServerThemeIfNeeded() {
     try {
-      const r = await fetch('/v1/panel-config');
+      const r = await fetch('/v1/panel-config', { credentials: 'same-origin', cache: 'no-store' });
       if (!r.ok) return;
       const data = await r.json();
       if (data?.config) {
@@ -1625,6 +1625,8 @@
       const r = await fetch('/v1/panel-config', {
         method: 'POST',
         headers: tokenHeaders(),
+        credentials: 'same-origin',
+        cache: 'no-store',
         body: JSON.stringify({ config: themeCfg }),
       });
       const data = await r.json();
@@ -4442,7 +4444,7 @@
   async function refreshHealth() {
     if (!getKey()) return null;
     try {
-      const r = await fetch('/health', { credentials: 'same-origin' });
+      const r = await fetch('/health', { credentials: 'same-origin', cache: 'no-store' });
       const data = await r.json();
       if (!r.ok || !data.authenticated) {
         return data;
@@ -4515,7 +4517,7 @@
     if (!getKey()) return;
     try {
       const qs = selectedWaChannelId ? `?channelId=${encodeURIComponent(selectedWaChannelId)}` : '';
-      const r = await fetch('/v1/whatsapp/status' + qs, { headers: tokenHeaders(), credentials: 'same-origin' });
+      const r = await fetch('/v1/whatsapp/status' + qs, { headers: tokenHeaders(), credentials: 'same-origin', cache: 'no-store' });
       const data = await r.json();
       if (r.status === 401) {
         window.__onAuthExpired?.();
@@ -5142,9 +5144,9 @@
     const b1 = $('btnClearLogs');
     if (b1) b1.disabled = true;
     try {
-      let r = await fetch('/v1/logs', { method: 'DELETE', headers: tokenHeaders() });
+      let r = await fetch('/v1/logs', { method: 'DELETE', headers: tokenHeaders(), credentials: 'same-origin', cache: 'no-store' });
       if (r.status === 405 || r.status === 404) {
-        r = await fetch('/v1/logs/clear', { method: 'POST', headers: tokenHeaders() });
+        r = await fetch('/v1/logs/clear', { method: 'POST', headers: tokenHeaders(), credentials: 'same-origin', cache: 'no-store' });
       }
       const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {

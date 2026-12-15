@@ -32,15 +32,40 @@
     generic: '<strong>n8n / Make / API própria</strong>: POST JSON para a URL acima com <code>{"phone":"5511999991111","name":"João","ocasiao":"pendente","valor":"R$ 197","link":"https://..."}</code> (qualquer campo extra vira variável).',
   };
 
+  let authExpireCheckPromise = null;
+  async function confirmAuthExpired(showNotice = false) {
+    if (!authState.authenticated) return;
+    if (authExpireCheckPromise) return authExpireCheckPromise;
+    authExpireCheckPromise = (async () => {
+      try {
+        const res = await fetch('/v1/auth/me', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.authenticated === false) {
+          handleLoggedOut(data?.allowWebKeyLogin !== false, data?.publicSignupEnabled !== false);
+          if (showNotice) toast('Sessão expirada. Faça login novamente.', 'err');
+        }
+      } catch {
+        // Transient network hiccup — keep session active until server confirms expiry
+      } finally {
+        authExpireCheckPromise = null;
+      }
+    })();
+    return authExpireCheckPromise;
+  }
+
   async function apiFetch(url, opts = {}) {
     const res = await fetch(url, {
       credentials: 'same-origin',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
       ...opts,
     });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && authState.authenticated) {
-      handleLoggedOut();
+    if (res.status === 401 && authState.authenticated && !String(url || '').includes('/v1/auth/')) {
+      confirmAuthExpired(false);
     }
     return { res, data };
   }
@@ -433,29 +458,55 @@
   }
 
   window.__onAuthExpired = () => {
-    handleLoggedOut();
-    toast('Sessão expirada. Faça login novamente.', 'err');
+    confirmAuthExpired(true);
   };
 
-  async function bootAuth() {
-    try {
-      const { res, data } = await apiFetch('/v1/auth/me');
-      if (res.ok && data.authenticated) {
-        await handleLoggedIn(data);
-        return;
-      }
-      handleLoggedOut(data?.allowWebKeyLogin !== false, data?.publicSignupEnabled !== false);
+  async function fetchAuthMeWithRetry(attempts = 2) {
+    let lastErr = null;
+    for (let i = 0; i < attempts; i++) {
       try {
-        const params = new URLSearchParams(location.search);
-        const cad = (params.get('cadastro') || '').trim().toLowerCase();
-        if (cad && data?.publicSignupEnabled !== false) {
-          if (['teste', 'semanal', 'mensal', 'pro'].includes(cad)) signupPlanHint = cad;
-          setRegisterMode(true, false);
+        const out = await apiFetch('/v1/auth/me');
+        if (out.res.ok || (out.res.status >= 400 && out.res.status < 500)) {
+          return out;
         }
-      } catch {}
+        lastErr = new Error(`HTTP ${out.res.status}`);
+      } catch (err) {
+        lastErr = err;
+      }
+      if (i + 1 < attempts) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+    throw lastErr || new Error('auth_me_failed');
+  }
+
+  async function bootAuth() {
+    let meOut = null;
+    try {
+      meOut = await fetchAuthMeWithRetry(2);
+    } catch {
+      handleLoggedOut(true, true);
       return;
+    }
+    const { res, data } = meOut || {};
+    if (res?.ok && data?.authenticated) {
+      try {
+        await handleLoggedIn(data);
+      } catch (err) {
+        console.error('[bootAuth] handleLoggedIn error:', err);
+        document.body.classList.remove('auth-loading', 'auth-locked');
+      }
+      return;
+    }
+    handleLoggedOut(data?.allowWebKeyLogin !== false, data?.publicSignupEnabled !== false);
+    try {
+      const params = new URLSearchParams(location.search);
+      const cad = (params.get('cadastro') || '').trim().toLowerCase();
+      if (cad && data?.publicSignupEnabled !== false) {
+        if (['teste', 'semanal', 'mensal', 'pro'].includes(cad)) signupPlanHint = cad;
+        setRegisterMode(true, false);
+      }
     } catch {}
-    handleLoggedOut(true, true);
   }
 
   $('btnToggleRegisterMode')?.addEventListener('click', () => setRegisterMode(!registerMode));
@@ -618,8 +669,12 @@
       $('loginPassword').value = '';
       if ($('loginTotpCode')) $('loginTotpCode').value = '';
       const me = await apiFetch('/v1/auth/me');
-      if (me.data?.authenticated) await handleLoggedIn(me.data);
-      toast('Bem-vindo ao painel.', 'ok');
+      if (me.data?.authenticated) {
+        await handleLoggedIn(me.data);
+        toast('Bem-vindo ao painel.', 'ok');
+      } else {
+        setSt($('loginStatus'), 'Login validado, mas o navegador bloqueou o cookie de sessão. Libere cookies para este site e tente de novo.', 'err');
+      }
     } catch {
       setSt($('loginStatus'), 'Sem conexão com o servidor.', 'err');
     } finally {
@@ -706,8 +761,12 @@
       $('loginApiKey').value = '';
       if ($('loginTotpCode')) $('loginTotpCode').value = '';
       const me = await apiFetch('/v1/auth/me');
-      if (me.data?.authenticated) await handleLoggedIn(me.data);
-      if (!me.data?.user?.needsLoginSetup && !me.data?.accessLocked) toast('Acesso liberado.', 'ok');
+      if (me.data?.authenticated) {
+        await handleLoggedIn(me.data);
+        if (!me.data?.user?.needsLoginSetup && !me.data?.accessLocked) toast('Acesso liberado.', 'ok');
+      } else {
+        setSt($('loginStatus'), 'Chave validada, mas o navegador bloqueou o cookie de sessão. Libere cookies para este site e tente de novo.', 'err');
+      }
     } catch {
       setSt($('loginStatus'), 'Erro de rede.', 'err');
     } finally {

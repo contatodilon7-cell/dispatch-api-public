@@ -52,6 +52,7 @@
   async function apiFetch(url, opts = {}) {
     const res = await fetch(url, {
       credentials: 'same-origin',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
       ...opts,
     });

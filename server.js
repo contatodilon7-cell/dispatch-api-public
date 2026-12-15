@@ -2093,13 +2093,16 @@ function isSameOriginCookieMutation(req) {
 
 function setSessionCookie(req, res, token) {
   const isHttps = req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
+  const maxAgeSec = 30 * 24 * 3600;
+  const expiresUtc = new Date(Date.now() + maxAgeSec * 1000).toUTCString();
   const attrs = [
     `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
     'Priority=High',
-    `Max-Age=${30 * 24 * 3600}`,
+    `Max-Age=${maxAgeSec}`,
+    `Expires=${expiresUtc}`,
   ];
   if (isHttps) attrs.push('Secure');
   res.setHeader('Set-Cookie', attrs.join('; '));
@@ -2107,7 +2110,14 @@ function setSessionCookie(req, res, token) {
 
 function clearSessionCookie(req, res) {
   const isHttps = req && (req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https'));
-  const attrs = [`${SESSION_COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+  const attrs = [
+    `${SESSION_COOKIE}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  ];
   if (isHttps) attrs.push('Secure');
   res.setHeader('Set-Cookie', attrs.join('; '));
 }
@@ -2242,7 +2252,26 @@ function publicWorkspaceSummary(ws) {
 // ---- Express App ----
 const app = express();
 app.disable('x-powered-by');
+app.set('etag', false);
 app.set('trust proxy', 1);
+app.use((req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    if (/^www\./i.test(rawHost)) {
+      const proto = (req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https')) ? 'https' : 'http';
+      const targetHost = rawHost.replace(/^www\./i, '');
+      return res.redirect(301, `${proto}://${targetHost}${req.originalUrl || '/'}`);
+    }
+  }
+  return next();
+});
+app.use(['/v1', '/health'], (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Vary', 'Cookie, Authorization');
+  next();
+});
 app.use(sec.headersMiddleware);
 app.use(sec.banGateMiddleware);
 const jsonSmallParser = express.json({
@@ -2835,6 +2864,12 @@ app.get('/v1/auth/me', (req, res) => {
       allowWebKeyLogin: Boolean(secCfg.allowWebKeyLogin),
       publicSignupEnabled: billCfg.publicSignupEnabled !== false,
     });
+  }
+  if (ctx.authType === 'session') {
+    const cookies = parseCookies(req);
+    if (cookies[SESSION_COOKIE]) {
+      setSessionCookie(req, res, cookies[SESSION_COOKIE]);
+    }
   }
   const wsSummary = publicWorkspaceSummary(ctx.workspace);
   const locked = Boolean(ctx.accessLocked && ctx.user?.role !== 'admin');
