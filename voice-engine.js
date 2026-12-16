@@ -1419,56 +1419,87 @@ export async function extractVoiceSpySample({
     let sourceTitle = String(filename || 'Amostra extraída').replace(/\.[a-z0-9]{2,5}$/i, '').slice(0, 64);
     let sourcePlatform = url ? detectSpyPlatform(url) : 'Arquivo Local';
 
+    const hasManualStart = startSec !== null && startSec !== undefined && startSec !== '' && Number.isFinite(Number(startSec));
+    const hasManualEnd = endSec !== null && endSec !== undefined && endSec !== '' && Number.isFinite(Number(endSec));
+    const requestedStartSec = hasManualStart ? Math.max(0, Number(startSec)) : 0;
+    const clampDur = Math.max(6, Math.min(28, Number(maxDurationSec) || 16));
+    const isDirectMediaUrl = Boolean(url && /\.(mp4|mov|webm|mp3|ogg|wav|m4a|opus)(\?|$)/i.test(String(url).trim()));
+    let streamedDirectWindow = false;
+
     if (url) {
       const cleanUrl = String(url).trim();
       if (!/^https?:\/\//i.test(cleanUrl)) throw new Error('Informe uma URL válida (http:// ou https://).');
-      const ytOk = await hasYtDlp();
-      const outTpl = path.join(tmp, 'spy_dl.%(ext)s');
-      if (ytOk) {
+      // Fast path for direct audio/video URLs (podcasts, MP3/MP4): FFmpeg streams only the needed slice even for >65MB files!
+      if (isDirectMediaUrl) {
+        const directWav = path.join(tmp, 'direct_stream.wav');
+        const sliceStart = hasManualStart ? requestedStartSec : 0;
+        const sliceDur = hasManualStart
+          ? Math.max(6, Math.min(35, (hasManualEnd ? Number(endSec) - sliceStart : clampDur) + 2))
+          : 120;
         try {
-          const { stdout } = await execFileAsync('yt-dlp', [
-            '--no-playlist',
-            '--max-filesize', '65M',
-            '--no-warnings',
-            '--print', 'after_move:filepath',
-            '--print', 'title',
-            '-f', 'bestaudio/best',
-            '-o', outTpl,
-            cleanUrl,
-          ], { timeout: 55000, maxBuffer: 4 * 1024 * 1024 });
-          const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-          if (lines.length >= 2) {
-            sourceTitle = lines[0].slice(0, 64);
-            rawMediaPath = lines[lines.length - 1];
-          } else {
-            const files = fs.readdirSync(tmp).filter((f) => f.startsWith('spy_dl.'));
-            if (files.length) rawMediaPath = path.join(tmp, files[0]);
+          await runFfmpeg([
+            '-y', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '3',
+            '-ss', String(sliceStart), '-t', String(sliceDur),
+            '-i', cleanUrl,
+            '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
+            directWav,
+          ], 45000);
+          if (fs.existsSync(directWav) && fs.statSync(directWav).size > 8000) {
+            rawMediaPath = directWav;
+            streamedDirectWindow = hasManualStart;
           }
-        } catch (err) {
-          // Fallback: if direct video/audio URL, fetch directly
-          if (/\.(mp4|mov|webm|mp3|ogg|wav|m4a|opus)(\?|$)/i.test(cleanUrl)) {
-            const r = await fetch(cleanUrl, { signal: AbortSignal.timeout(30000) });
-            if (!r.ok) throw new Error(`Falha ao baixar mídia direta (HTTP ${r.status}).`);
-            const ab = Buffer.from(await r.arrayBuffer());
-            if (ab.length > 50 * 1024 * 1024) throw new Error('Arquivo remoto acima de 50 MB.');
-            rawMediaPath = path.join(tmp, 'direct_media.bin');
-            fs.writeFileSync(rawMediaPath, ab);
-          } else {
-            throw new Error(`Não foi possível extrair áudio deste link (${String(err?.stderr || err?.message || err).slice(0, 140)}). Se o vídeo for privado/Instagram restrito, baixe o .mp4 e suba direto abaixo.`);
+        } catch {}
+      }
+      if (!rawMediaPath) {
+        const ytOk = await hasYtDlp();
+        const outTpl = path.join(tmp, 'spy_dl.%(ext)s');
+        if (ytOk) {
+          try {
+            const { stdout } = await execFileAsync('yt-dlp', [
+              '--no-playlist',
+              '--max-filesize', '85M',
+              '--no-warnings',
+              '--print', 'after_move:filepath',
+              '--print', 'title',
+              '-f', 'bestaudio/best',
+              '-o', outTpl,
+              cleanUrl,
+            ], { timeout: 55000, maxBuffer: 4 * 1024 * 1024 });
+            const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+            if (lines.length >= 2) {
+              sourceTitle = lines[0].slice(0, 64);
+              const candidate = lines[lines.length - 1];
+              if (candidate && fs.existsSync(candidate)) rawMediaPath = candidate;
+            }
+            if (!rawMediaPath) {
+              const files = fs.readdirSync(tmp).filter((f) => f.startsWith('spy_dl.'));
+              if (files.length) rawMediaPath = path.join(tmp, files[0]);
+            }
+          } catch (err) {
+            if (isDirectMediaUrl) {
+              const r = await fetch(cleanUrl, { signal: AbortSignal.timeout(30000) });
+              if (!r.ok) throw new Error(`Falha ao baixar mídia direta (HTTP ${r.status}).`);
+              const ab = Buffer.from(await r.arrayBuffer());
+              if (ab.length > 65 * 1024 * 1024) throw new Error('Arquivo remoto acima de 65 MB.');
+              rawMediaPath = path.join(tmp, 'direct_media.bin');
+              fs.writeFileSync(rawMediaPath, ab);
+            } else {
+              throw new Error(`Não foi possível extrair áudio deste link (${String(err?.stderr || err?.message || err).slice(0, 140)}). Se o vídeo for privado/Instagram restrito, baixe o .mp4 e suba direto abaixo.`);
+            }
           }
+        } else {
+          // Direct URL download fallback when yt-dlp isn't installed
+          const r = await fetch(cleanUrl, { signal: AbortSignal.timeout(30000) });
+          if (!r.ok) throw new Error(`yt-dlp indisponível neste host e download direto falhou (HTTP ${r.status}). Suba o vídeo .mp4 ou áudio direto.`);
+          const ct = String(r.headers.get('content-type') || '');
+          if (ct.includes('text/html')) {
+            throw new Error('Link de rede social requer yt-dlp ativo na VPS (ou suba o arquivo .mp4/.ogg direto).');
+          }
+          const ab = Buffer.from(await r.arrayBuffer());
+          if (ab.length > 65 * 1024 * 1024) throw new Error('Mídia acima de 65 MB.');
+          rawMediaPath = path.join(tmp, 'direct_media.bin');
+          fs.writeFileSync(rawMediaPath, ab);
         }
-      } else {
-        // Direct URL download fallback when yt-dlp isn't installed
-        const r = await fetch(cleanUrl, { signal: AbortSignal.timeout(30000) });
-        if (!r.ok) throw new Error(`yt-dlp indisponível neste host e download direto falhou (HTTP ${r.status}). Suba o vídeo .mp4 ou áudio direto.`);
-        const ct = String(r.headers.get('content-type') || '');
-        if (ct.includes('text/html')) {
-          throw new Error('Link de rede social requer yt-dlp ativo na VPS (ou suba o arquivo .mp4/.ogg direto).');
-        }
-        const ab = Buffer.from(await r.arrayBuffer());
-        if (ab.length > 50 * 1024 * 1024) throw new Error('Mídia acima de 50 MB.');
-        rawMediaPath = path.join(tmp, 'direct_media.bin');
-        fs.writeFileSync(rawMediaPath, ab);
       }
     } else if (Buffer.isBuffer(buffer) && buffer.length > 256) {
       const extMatch = /\.[a-z0-9]{2,5}$/i.exec(String(filename || ''));
@@ -1480,14 +1511,17 @@ export async function extractVoiceSpySample({
     }
 
     if (!rawMediaPath || !fs.existsSync(rawMediaPath)) {
-      throw new Error('Nenhum arquivo de áudio foi extraído.');
+      throw new Error('Nenhum arquivo de áudio foi extraído (arquivo pode exceder o limite ou estar bloqueado na origem).');
     }
 
-    // Step 1: Extract full raw 24kHz mono WAV (capped at 120s so huge podcasts stay fast)
+    // Step 1: Extract working 24kHz mono WAV (supports manual startSec > 120s cleanly!)
     const fullWavPath = path.join(tmp, 'full.wav');
+    const preSeekSec = (!streamedDirectWindow && hasManualStart && requestedStartSec > 0) ? requestedStartSec : 0;
+    const decodeLimitSec = (streamedDirectWindow || preSeekSec > 0) ? Math.max(clampDur + 6, 35) : 120;
+    const ffInArgs = preSeekSec > 0 ? ['-y', '-ss', String(preSeekSec), '-i', rawMediaPath] : ['-y', '-i', rawMediaPath];
     await runFfmpeg([
-      '-y', '-i', rawMediaPath,
-      '-vn', '-t', '120',
+      ...ffInArgs,
+      '-vn', '-t', String(decodeLimitSec),
       '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
       fullWavPath,
     ], 45000);
@@ -1495,15 +1529,13 @@ export async function extractVoiceSpySample({
     const totalDurSec = Math.max(1, Math.round(((fullWavBuf.length - 44) / (24000 * 2)) * 10) / 10);
 
     // Step 2: Determine window (manual start/end OR automatic best speech window)
-    const clampDur = Math.max(6, Math.min(28, Number(maxDurationSec) || 16));
     let winStart = 0;
     let winDur = Math.min(totalDurSec, clampDur);
-    const hasManualStart = startSec !== null && startSec !== undefined && startSec !== '' && Number.isFinite(Number(startSec));
-    const hasManualEnd = endSec !== null && endSec !== undefined && endSec !== '' && Number.isFinite(Number(endSec));
     if (hasManualStart || hasManualEnd) {
-      winStart = Math.max(0, Math.min(Math.max(0, totalDurSec - 3), Number(startSec) || 0));
-      const desiredEnd = hasManualEnd ? Number(endSec) : winStart + clampDur;
-      winDur = Math.max(4, Math.min(28, desiredEnd - winStart));
+      const effectiveOffset = (streamedDirectWindow || preSeekSec > 0) ? 0 : requestedStartSec;
+      winStart = Math.max(0, Math.min(Math.max(0, totalDurSec - 3), effectiveOffset));
+      const desiredDur = hasManualEnd ? (Number(endSec) - requestedStartSec) : clampDur;
+      winDur = Math.max(4, Math.min(28, desiredDur));
     } else {
       const auto = findBestSpeechWindowSec(fullWavBuf, clampDur);
       winStart = auto.startSec;
@@ -1530,7 +1562,7 @@ export async function extractVoiceSpySample({
         fd.append('audio', new Blob([fs.readFileSync(segRawPath)], { type: 'audio/wav' }), 'clip.wav');
         const headers = {};
         if (customWorkerKey) headers.Authorization = `Bearer ${customWorkerKey}`;
-        const isoRes = await fetch(isoUrl, { method: 'POST', headers, body: fd, signal: AbortSignal.timeout(25000) });
+        const isoRes = await fetch(isoUrl, { method: 'POST', headers, body: fd, signal: AbortSignal.timeout(55000) });
         if (isoRes.ok) {
           const isoBuf = Buffer.from(await isoRes.arrayBuffer());
           if (isoBuf.length > 2048) {

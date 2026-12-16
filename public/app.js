@@ -1036,6 +1036,8 @@
       window.DispatchWorkspace?.openLiveChat?.();
     } else if (name === 'automacao') {
       window.DispatchWorkspace?.openAutomationDefault?.();
+    } else if (name === 'voz') {
+      window.DispatchVoice?.loadAll?.();
     }
     if (targetSub === 'pacotes') {
       document.querySelector('[data-plano-sub="pacotes"]')?.click();

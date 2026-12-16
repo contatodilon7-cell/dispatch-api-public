@@ -182,16 +182,10 @@
       if (m.includes('qwen3')) return e.workerOnline ? `Qwen3-TTS 1.7B Cinema · ${e.workerGpu || 'GPU'}` : 'Qwen3-TTS 1.7B Cinema (GPU)';
       return e.workerOnline ? `Motor Cinema · ${e.workerGpu || 'GPU'}` : 'Colab GPU / Servidor Próprio';
     }
-    if (e.engineMode === 'elevenlabs' && e.hasElevenLabsKey) return 'ElevenLabs';
     if ((e.engineMode === 'fish_audio' || (e.engineMode === 'auto_opensource' && e.hasFishAudioKey)) && e.hasFishAudioKey) {
       return 'Fish Audio S1';
     }
-    if (e.hasHfToken && (e.engineMode === 'chatterbox_hf' || e.engineMode === 'auto_opensource')) {
-      return 'Chatterbox Multilingual + XTTS-v2';
-    }
-    if (e.engineMode === 'edge_neural') return 'Desligado (modo Catálogo)';
-    if (e.engineMode === 'xtts_free') return 'Coqui XTTS-v2 Grátis (17 idiomas)';
-    return 'Chatterbox Multilingual / XTTS-v2 (clone real)';
+    return 'Qwen3-TTS 1.7B Cinema (GPU)';
   }
 
   function updateActiveVoiceBanner() {
@@ -336,7 +330,6 @@
       const hasOption = [...modeSel.options].some((o) => o.value === targetMode);
       modeSel.value = hasOption ? targetMode : (e.customUrl ? 'self_hosted' : 'auto_opensource');
     }
-    if ($('vsCfgHfHint')) $('vsCfgHfHint').textContent = e.hasHfToken ? `ativo: ${e.hfTokenHint}` : 'opcional · grátis no huggingface.co';
     if ($('vsCfgCustomUrl')) $('vsCfgCustomUrl').value = e.customUrl || '';
     if ($('vsCfgCustomModel')) $('vsCfgCustomModel').value = e.customModel || 'qwen3-tts-1.7b-cinema-v4';
     if ($('vsCfgFishHint')) $('vsCfgFishHint').textContent = e.hasFishAudioKey ? `ativa: ${e.fishAudioKeyHint}` : 'opcional';
@@ -367,9 +360,17 @@
     if ($('vsCfgFishBox')) $('vsCfgFishBox').style.display = mode === 'fish_audio' ? '' : 'none';
   }
 
+  function setGenderFilter(nextFilter) {
+    voiceState.genderFilter = nextFilter || 'all';
+    document.querySelectorAll('[data-vs-gender]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.vsGender === voiceState.genderFilter));
+    });
+  }
+
   async function loadAll() {
     const { res, data } = await apiFetch('/v1/voices');
     if (!res.ok || !data.ok) return;
+    const wasLoaded = voiceState.loaded;
     voiceState.loaded = true;
     voiceState.profiles = data.profiles || [];
     voiceState.presets = data.presets || [];
@@ -377,11 +378,8 @@
     voiceState.styles = data.styles || [];
     voiceState.micProfiles = data.micProfiles || [];
     voiceState.engine = data.engine || voiceState.engine;
-    if ((voiceState.profiles || []).length) {
-      voiceState.genderFilter = 'cloned';
-      document.querySelectorAll('[data-vs-gender]').forEach((b) => {
-        b.setAttribute('aria-pressed', String(b.dataset.vsGender === 'cloned'));
-      });
+    if (!wasLoaded && (voiceState.profiles || []).length) {
+      setGenderFilter('cloned');
     }
 
     populateAllVoiceSelects();
@@ -952,6 +950,7 @@
       renderClonedProfilesList();
       if ($('vsVoiceSelect') && data.profile?.voiceId) {
         voiceState.genderFilter = 'all';
+        setGenderFilter('cloned');
         populateAllVoiceSelects();
         $('vsVoiceSelect').value = data.profile.voiceId;
         updateActiveVoiceBanner();
@@ -969,7 +968,7 @@
   $('vsProfilesList')?.addEventListener('click', async (e) => {
     const pick = e.target.closest('[data-vs-pick]');
     if (pick) {
-      voiceState.genderFilter = 'all';
+      setGenderFilter('cloned');
       populateAllVoiceSelects();
       if ($('vsVoiceSelect')) $('vsVoiceSelect').value = pick.dataset.vsPick;
       updateActiveVoiceBanner();
@@ -1004,7 +1003,7 @@
   $('vsPresetCatalogList')?.addEventListener('click', async (e) => {
     const pick = e.target.closest('[data-vs-pick]');
     if (pick) {
-      voiceState.genderFilter = 'all';
+      setGenderFilter('all');
       populateAllVoiceSelects();
       if ($('vsVoiceSelect')) $('vsVoiceSelect').value = pick.dataset.vsPick;
       updateActiveVoiceBanner();
@@ -1168,7 +1167,8 @@
       if ($('vsSpyMediaFile')) $('vsSpyMediaFile').value = '';
       if ($('vsSpyResultWrap')) $('vsSpyResultWrap').style.display = 'none';
       if ($('btnVsSpySave')) $('btnVsSpySave').style.display = 'none';
-      renderProfilesList();
+      setGenderFilter('cloned');
+      renderClonedProfilesList();
       populateAllVoiceSelects();
       if ($('vsVoiceSelect') && data.profile?.voiceId) $('vsVoiceSelect').value = data.profile.voiceId;
       updateActiveVoiceBanner();
@@ -1196,12 +1196,10 @@
       method: 'POST',
       body: JSON.stringify({
         engineMode: $('vsCfgMode')?.value || 'auto_opensource',
-        hfToken: ($('vsCfgHfToken')?.value || '').trim() || undefined,
         customUrl: ($('vsCfgCustomUrl')?.value || '').trim(),
         customModel: ($('vsCfgCustomModel')?.value || '').trim(),
         customApiKey: ($('vsCfgCustomKey')?.value || '').trim() || undefined,
         fishAudioKey: ($('vsCfgFishKey')?.value || '').trim() || undefined,
-        elevenLabsKey: ($('vsCfgElevenKey')?.value || '').trim() || undefined,
         defaultMicProfile: $('vsCfgDefaultMic')?.value || 'whatsapp_real',
         defaultDeliveryMode: $('vsCfgDefaultDelivery')?.value || 'audio_plus_links',
         fallbackToNeural: Boolean($('vsCfgFallbackNeural')?.checked),
@@ -1209,10 +1207,8 @@
     });
     if (res.ok && data.ok) {
       voiceState.engine = data.engine;
-      if ($('vsCfgHfToken')) $('vsCfgHfToken').value = '';
       if ($('vsCfgCustomKey')) $('vsCfgCustomKey').value = '';
       if ($('vsCfgFishKey')) $('vsCfgFishKey').value = '';
-      if ($('vsCfgElevenKey')) $('vsCfgElevenKey').value = '';
       applyEngineConfigToForm();
       populateAllVoiceSelects();
       setSt($('vsEngineCfgStatus'), 'Configuração do motor salva.', 'ok');
