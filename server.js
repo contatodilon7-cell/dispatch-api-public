@@ -92,11 +92,14 @@ import {
   PRESET_VOICES,
   VOICE_LANGUAGES,
   VOICE_STYLES,
+  buildCinemaGpuNotebookJson,
   buildColabNotebookJson,
   buildSpokenAndTextTemplates,
   consumeTempVoiceRef,
   decryptVoiceBuffer,
+  extractVoiceSpySample,
   hasFfmpeg,
+  hasYtDlp,
   humanizeAudioToWhatsAppPtt,
   prepareVoiceReferenceWav,
   synthesizeVoiceMessage,
@@ -1075,6 +1078,10 @@ function getWorkspaceVoiceEngineConfig(workspaceId) {
 async function getWorkspaceVoiceEnginePublicStatus(workspaceId, { isAdminOwner = false } = {}) {
   const cfg = getWorkspaceVoiceEngineConfig(workspaceId);
   const ffmpegOk = await hasFfmpeg();
+  const ytDlpOk = await hasYtDlp();
+  const workerMeta = store.kvGet(ADMIN_WORKSPACE_ID, 'voice_worker_heartbeat')?.value || null;
+  const workerLastSeenMs = workerMeta?.seenAt ? Date.parse(workerMeta.seenAt) : 0;
+  const workerOnline = Boolean(workerLastSeenMs && Date.now() - workerLastSeenMs < 5 * 60_000 && cfg.customUrl);
   if (!isAdminOwner) {
     return {
       engineMode: 'auto_opensource',
@@ -1093,6 +1100,8 @@ async function getWorkspaceVoiceEnginePublicStatus(workspaceId, { isAdminOwner =
       defaultDeliveryMode: cfg.defaultDeliveryMode || 'audio_plus_links',
       fallbackToNeural: cfg.fallbackToNeural === true,
       ffmpegAvailable: ffmpegOk,
+      ytDlpAvailable: ytDlpOk,
+      workerOnline,
     };
   }
   return {
@@ -1112,6 +1121,11 @@ async function getWorkspaceVoiceEnginePublicStatus(workspaceId, { isAdminOwner =
     defaultDeliveryMode: cfg.defaultDeliveryMode || 'audio_plus_links',
     fallbackToNeural: cfg.fallbackToNeural === true,
     ffmpegAvailable: ffmpegOk,
+    ytDlpAvailable: ytDlpOk,
+    workerOnline,
+    workerGpu: workerOnline ? String(workerMeta?.gpu || 'GPU') : '',
+    workerModel: workerOnline ? String(workerMeta?.model || cfg.customModel || 'chatterbox') : '',
+    workerLastSeenAt: workerMeta?.seenAt || '',
   };
 }
 
@@ -4574,11 +4588,182 @@ app.get('/v1/voices/temp-ref/:token', (req, res) => {
   return res.send(buf);
 });
 
-app.get('/v1/voices/colab-notebook', requireAuth, requireAdmin, (_req, res) => {
+app.get('/v1/voices/colab-notebook', requireAuth, requireAdmin, (req, res) => {
   res.setHeader('Content-Type', 'application/x-ipynb+json; charset=utf-8');
-  res.setHeader('Content-Disposition', 'attachment; filename="Dispatch-Chatterbox-GPU-Gratis.ipynb"');
+  res.setHeader('Content-Disposition', 'attachment; filename="Dispatch-Cinema-Voice-Colab-T4-Gratis.ipynb"');
   res.setHeader('Cache-Control', 'no-store');
-  return res.send(buildColabNotebookJson());
+  return res.send(buildColabNotebookJson(resolvePublicBaseUrl(req) || 'https://dispatchbrazil.sbs'));
+});
+
+app.get('/v1/voices/kaggle-notebook', requireAuth, requireAdmin, (req, res) => {
+  res.setHeader('Content-Type', 'application/x-ipynb+json; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="Dispatch-Cinema-Voice-Kaggle-2xT4-Gratis.ipynb"');
+  res.setHeader('Cache-Control', 'no-store');
+  return res.send(buildCinemaGpuNotebookJson({ platform: 'kaggle', panelUrl: resolvePublicBaseUrl(req) || 'https://dispatchbrazil.sbs' }));
+});
+
+// Auto-registration heartbeat for our own Cinema GPU/Local Voice Worker (Kaggle 2xT4, Colab, or Local PC via Cloudflare Tunnel)
+app.post('/v1/voices/worker-register', requireAuth, requireAdmin, (req, res) => {
+  try {
+    const rawUrl = String(req.body?.url || '').trim().slice(0, 400);
+    if (!rawUrl) return res.status(400).json({ ok: false, error: 'URL do worker obrigatória.' });
+    const safeUrl = assertSafeExternalUrl(rawUrl, 'URL do Cinema Voice Worker', { allowLocalForAdmin: true });
+    const prev = store.kvGet(ADMIN_WORKSPACE_ID, 'voice_engine_config')?.value || {};
+    const next = {
+      ...DEFAULT_VOICE_ENGINE_CONFIG,
+      ...prev,
+      engineMode: prev.engineMode === 'edge_neural' ? 'edge_neural' : 'auto_opensource',
+      customUrl: safeUrl,
+      customModel: String(req.body?.model || prev.customModel || 'chatterbox-cinema').trim().slice(0, 80),
+      customApiKey: req.body?.apiKey !== undefined ? String(req.body.apiKey || '').trim().slice(0, 200) : (prev.customApiKey || ''),
+    };
+    store.kvSet(ADMIN_WORKSPACE_ID, 'voice_engine_config', next);
+    const hb = {
+      url: safeUrl,
+      model: next.customModel,
+      gpu: String(req.body?.gpu || 'gpu').slice(0, 60),
+      seenAt: new Date().toISOString(),
+    };
+    store.kvSet(ADMIN_WORKSPACE_ID, 'voice_worker_heartbeat', hb);
+    return res.json({ ok: true, registered: true, worker: hb });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+// ---- Voice Spy: extract & studio-clean a voice reference from YouTube/Reels/TikTok/X/MP4/Audio ----
+app.post('/v1/voices/spy-extract', requireAuth, async (req, res) => {
+  try {
+    if (resolvePlanTierLevel(req.ctx) < 3) {
+      return res.status(403).json({
+        ok: false,
+        upgradeRequired: true,
+        minPlan: 'Mensal',
+        error: 'O Voice Spy (extração e clonagem de voz) está disponível a partir do plano Mensal.',
+      });
+    }
+    const wsId = req.ctx.workspace.id;
+    const isAdminOwner = req.ctx.user?.role === 'admin' && !req.ctx.impersonating?.active;
+    const rawUrl = String(req.body?.url || '').trim().slice(0, 800);
+    const rawB64 = String(req.body?.dataBase64 || '').trim();
+    if (!rawUrl && !rawB64) {
+      return res.status(400).json({ ok: false, error: 'Cole o link de um vídeo/áudio (YouTube, Reels, TikTok, X) ou envie um arquivo .mp4/.mp3/.ogg.' });
+    }
+    let safeUrl = '';
+    if (rawUrl) {
+      safeUrl = assertSafeExternalUrl(rawUrl, 'URL do Voice Spy', { allowLocalForAdmin: isAdminOwner });
+    }
+    let uploadBuf = null;
+    if (!safeUrl && rawB64) {
+      const decoded = decodeBase64DataPayload(rawB64, req.body?.mimetype || 'video/mp4');
+      uploadBuf = decoded.buffer;
+      if (uploadBuf.length > 35 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Arquivo acima do limite de 35 MB.' });
+      }
+    }
+    const adminVoiceCfg = getWorkspaceVoiceEngineConfig(ADMIN_WORKSPACE_ID);
+    const spy = await extractVoiceSpySample({
+      url: safeUrl,
+      buffer: uploadBuf,
+      filename: String(req.body?.filename || 'video.mp4').slice(0, 120),
+      startSec: req.body?.startSec,
+      endSec: req.body?.endSec,
+      denoise: req.body?.denoise !== false,
+      maxDurationSec: Number(req.body?.maxDurationSec || 16),
+      customWorkerUrl: adminVoiceCfg.customUrl || '',
+      customWorkerKey: adminVoiceCfg.customApiKey || '',
+    });
+
+    let profile = null;
+    if (req.body?.saveAsProfile) {
+      profile = store.createVoiceProfile(wsId, {
+        name: String(req.body?.name || spy.sourceTitle || 'Voz Extraída').slice(0, 60),
+        gender: req.body?.gender || 'male',
+        baseLang: req.body?.baseLang || 'pt-BR',
+        defaultStyle: req.body?.defaultStyle || 'natural',
+        micProfile: req.body?.micProfile || 'whatsapp_real',
+        notes: String(req.body?.notes || `Extraída via Voice Spy (${spy.sourcePlatform})`).slice(0, 180),
+        wavBuffer: spy.wavBuffer,
+        mimetype: 'audio/wav',
+        durationSec: spy.durationSec,
+        quality: spy.quality,
+      });
+      audit(req, 'VOICE_SPY_CLONED', profile.name, `${spy.sourcePlatform} · ${spy.durationSec}s · ${spy.vocalEngine}`);
+    }
+
+    return res.json({
+      ok: true,
+      wavBase64: spy.wavBuffer.toString('base64'),
+      mimetype: 'audio/wav',
+      durationSec: spy.durationSec,
+      totalSourceSec: spy.totalSourceSec,
+      startSecUsed: spy.startSecUsed,
+      quality: spy.quality,
+      vocalCleaned: spy.vocalCleaned,
+      vocalEngine: isAdminOwner ? spy.vocalEngine : 'studio_clean',
+      sourceTitle: spy.sourceTitle,
+      sourcePlatform: spy.sourcePlatform,
+      waveform: spy.waveform ? Array.from(spy.waveform) : [],
+      profile,
+      profiles: profile ? store.listVoiceProfiles(wsId) : undefined,
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+// 1-Click Clone Voice directly from any audio bubble in Chat ao Vivo
+app.post('/v1/voices/clone-from-chat', requireAuth, async (req, res) => {
+  try {
+    if (resolvePlanTierLevel(req.ctx) < 3) {
+      return res.status(403).json({
+        ok: false,
+        upgradeRequired: true,
+        minPlan: 'Mensal',
+        error: 'A clonagem de voz está disponível a partir do plano Mensal.',
+      });
+    }
+    const wsId = req.ctx.workspace.id;
+    const cleanWs = String(wsId || 'default').replace(/[^a-zA-Z0-9_-]/g, '');
+    const rawFile = path.basename(String(req.body?.mediaFile || '').trim());
+    if (!/^[a-zA-Z0-9._-]{4,120}$/.test(rawFile) || rawFile.includes('..')) {
+      return res.status(400).json({ ok: false, error: 'Áudio do chat inválido.' });
+    }
+    const fullPath = path.join(CHAT_MEDIA_DIR, cleanWs, rawFile);
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({ ok: false, error: 'Áudio não encontrado no histórico local.' });
+    }
+    const rawBuf = fs.readFileSync(fullPath);
+    const adminVoiceCfg = getWorkspaceVoiceEngineConfig(ADMIN_WORKSPACE_ID);
+    const spy = await extractVoiceSpySample({
+      buffer: rawBuf,
+      filename: rawFile,
+      denoise: true,
+      maxDurationSec: 18,
+      customWorkerUrl: adminVoiceCfg.customUrl || '',
+      customWorkerKey: adminVoiceCfg.customApiKey || '',
+    });
+    const profile = store.createVoiceProfile(wsId, {
+      name: String(req.body?.name || 'Voz do WhatsApp').slice(0, 60),
+      gender: req.body?.gender || 'male',
+      baseLang: req.body?.baseLang || 'pt-BR',
+      defaultStyle: 'natural',
+      micProfile: 'whatsapp_real',
+      notes: 'Extraída direto do Chat ao Vivo',
+      wavBuffer: spy.wavBuffer,
+      mimetype: 'audio/wav',
+      durationSec: spy.durationSec,
+      quality: spy.quality,
+    });
+    audit(req, 'VOICE_CLONED_CHAT', profile.name, `${rawFile} · ${spy.durationSec}s`);
+    return res.status(201).json({
+      ok: true,
+      profile,
+      profiles: store.listVoiceProfiles(wsId),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || String(err) });
+  }
 });
 
 app.post('/v1/voices/config', requireAuth, async (req, res) => {

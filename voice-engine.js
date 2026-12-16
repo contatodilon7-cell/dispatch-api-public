@@ -582,28 +582,31 @@ export async function humanizeAudioToWhatsAppPtt(inputBuffer, {
     } else {
       const hp = profileKey === 'celular_limpo' ? 75 : profileKey === 'ambiente_movimento' ? 105 : 85;
       const lp = profileKey === 'celular_limpo' ? 11000 : profileKey === 'ambiente_movimento' ? 8200 : 9800;
-      const warmthGain = profileKey === 'celular_limpo' ? 0.5 : 0.9;
-      const deHarshGain = profileKey === 'celular_limpo' ? -0.8 : -1.2;
-      const noiseVol = profileKey === 'celular_limpo' ? 0.0005 : profileKey === 'ambiente_movimento' ? 0.0042 : 0.0014;
+      const warmthGain = profileKey === 'celular_limpo' ? 0.65 : 1.15;
+      const deHarshGain = profileKey === 'celular_limpo' ? -0.9 : -1.35;
+      const noiseVol = profileKey === 'celular_limpo' ? 0.00045 : profileKey === 'ambiente_movimento' ? 0.0038 : 0.0012;
       const noiseColor = profileKey === 'ambiente_movimento' ? 'pink' : 'brown';
+      // Organic human thumb-tap lead-in (105..175ms) & natural release tail (0.18..0.26s) — kills robotic 0.000s instant start
+      const leadDelayMs = 105 + Math.floor(Math.random() * 70);
+      const tailPadSec = (0.18 + Math.random() * 0.08).toFixed(2);
 
-      // Clean broadcast loudnorm (NO dynaudnorm pumping!) + natural mobile mic bandwidth + subtle room presence
+      // Clean broadcast loudnorm + warm smartphone proximity curve + subtle room air presence
       const speechSteps = [
         ...chain,
         'aresample=48000',
         `highpass=f=${hp}`,
         `lowpass=f=${lp}`,
-        `equalizer=f=210:t=q:w=1.1:g=${warmthGain}`,
+        `equalizer=f=185:t=q:w=1.15:g=${warmthGain}`,
         `equalizer=f=3200:t=q:w=1.4:g=${deHarshGain}`,
-        'acompressor=threshold=-20dB:ratio=2.2:attack=15:release=160:makeup=1.2',
-        'loudnorm=I=-16:TP=-1.5:LRA=9',
-        'adelay=85:all=1',
-        'apad=pad_dur=0.18',
+        'acompressor=threshold=-21dB:ratio=2.1:attack=16:release=175:makeup=1.15',
+        'loudnorm=I=-16:TP=-1.5:LRA=10',
+        `adelay=${leadDelayMs}:all=1`,
+        `apad=pad_dur=${tailPadSec}`,
       ].join(',');
 
       filterComplex = [
         `[0:a]${speechSteps}[sp]`,
-        `anoisesrc=color=${noiseColor}:r=48000:a=0.35,highpass=f=100,lowpass=f=3200,volume=${noiseVol}[rm]`,
+        `anoisesrc=color=${noiseColor}:r=48000:a=0.32,highpass=f=95,lowpass=f=3100,volume=${noiseVol}[rm]`,
         `[sp][rm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]`,
       ].join(';');
     }
@@ -705,8 +708,48 @@ export function resolveLangMeta(targetLang, textSample = '') {
   return VOICE_LANGUAGES.find((l) => l.id === clean) || VOICE_LANGUAGES[1];
 }
 
-export function normalizeForSpeech(text, langId = 'pt-BR') {
+// Cinema Human Speech Pre-Processor: converts robotic written WhatsApp text into natural spoken cadence
+export function humanizeScriptForSpeech(text, langId = 'pt-BR') {
   let s = String(text || '').trim();
+  if (!s) return '';
+  const isPt = !String(langId).startsWith('es') && !String(langId).startsWith('en') && !String(langId).startsWith('fr') && !String(langId).startsWith('it') && !String(langId).startsWith('de');
+  if (isPt) {
+    // Expand Brazilian chat abbreviations naturally so neural models don't spell them out robotically
+    const ptMap = [
+      [/\bvc\b/gi, 'você'],
+      [/\bvcs\b/gi, 'vocês'],
+      [/\bpq\b/gi, 'porque'],
+      [/\btbm?\b/gi, 'também'],
+      [/\bmsg\b/gi, 'mensagem'],
+      [/\bmsgs\b/gi, 'mensagens'],
+      [/\bhj\b/gi, 'hoje'],
+      [/\bqdo\b/gi, 'quando'],
+      [/\btd\b/gi, 'tudo'],
+      [/\bobgd?\b/gi, 'obrigado'],
+      [/\bvlw\b/gi, 'valeu'],
+      [/\bblz\b/gi, 'beleza'],
+      [/\bpfv\b/gi, 'por favor'],
+      [/\bctz\b/gi, 'certeza'],
+      [/\bmds\b/gi, 'meu Deus'],
+      [/\bobs:\s*/gi, 'olha só, '],
+    ];
+    for (const [rx, rep] of ptMap) s = s.replace(rx, rep);
+  }
+  // Soften harsh written punctuation into organic human breath pauses
+  s = s
+    .replace(/!{2,}/g, '!')
+    .replace(/\?{2,}/g, '?')
+    .replace(/\s*[;:]\s+/g, ', ')
+    .replace(/\s*[-–—]\s+/g, ', ')
+    .replace(/\s*\(\s*([^)]{2,60})\s*\)/g, ', $1, ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/,\s*,+/g, ',')
+    .trim();
+  return s;
+}
+
+export function normalizeForSpeech(text, langId = 'pt-BR') {
+  let s = humanizeScriptForSpeech(text, langId);
   if (!s) return '';
 
   // Remove WhatsApp markdown & decorative emojis that confuse TTS
@@ -1277,7 +1320,273 @@ async function synthesizeWithFishAudio({ apiKey, text, refWavBuffer, voiceName =
   };
 }
 
-// ---- Provider 3: Custom Self-Hosted Open-Source Server (Colab / RunPod / Local PC Chatterbox/F5/XTTS/OpenAI-TTS) ----
+// ---- Voice Spy Extractor: pull clean vocal reference from YouTube/Reels/TikTok/X/MP4/WhatsApp audio ----
+let ytDlpCachedAvailable = null;
+export async function hasYtDlp() {
+  if (ytDlpCachedAvailable !== null) return ytDlpCachedAvailable;
+  try {
+    await execFileAsync('yt-dlp', ['--version'], { timeout: 4000 });
+    ytDlpCachedAvailable = true;
+  } catch {
+    ytDlpCachedAvailable = false;
+  }
+  return ytDlpCachedAvailable;
+}
+
+function detectSpyPlatform(rawUrl = '') {
+  const u = String(rawUrl || '').toLowerCase();
+  if (u.includes('youtube.com') || u.includes('youtu.be')) return 'YouTube';
+  if (u.includes('instagram.com')) return 'Instagram Reels';
+  if (u.includes('tiktok.com')) return 'TikTok';
+  if (u.includes('kwai.com')) return 'Kwai';
+  if (u.includes('twitter.com') || u.includes('x.com')) return 'X / Twitter';
+  if (u.includes('facebook.com') || u.includes('fb.watch')) return 'Facebook';
+  if (u.includes('vimeo.com')) return 'Vimeo';
+  return 'Link / Mídia';
+}
+
+// Find the cleanest high-speech-density window (12..16s) in a 24kHz mono 16-bit WAV buffer (skips intro music/silence)
+function findBestSpeechWindowSec(wavBuffer, targetDurSec = 14) {
+  const pcmLen = Math.max(0, (wavBuffer?.length || 0) - 44);
+  const sampleRate = 24000;
+  const totalSec = pcmLen / (sampleRate * 2);
+  if (!Number.isFinite(totalSec) || totalSec <= targetDurSec + 2) {
+    return { startSec: 0, durationSec: Math.max(2, Math.min(totalSec, targetDurSec)) };
+  }
+  const winSec = Math.min(targetDurSec, Math.floor(totalSec));
+  const secEnergies = [];
+  const totalWholeSec = Math.floor(totalSec);
+  for (let s = 0; s < totalWholeSec; s++) {
+    const byteStart = 44 + s * sampleRate * 2;
+    let sumSq = 0;
+    let count = 0;
+    for (let i = byteStart; i + 1 < Math.min(wavBuffer.length, byteStart + sampleRate * 2); i += 16) {
+      const v = wavBuffer.readInt16LE(i) / 32768;
+      sumSq += v * v;
+      count++;
+    }
+    const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+    secEnergies.push(rms);
+  }
+  // Prefer windows with consistent speech energy (RMS 0.04..0.38) and slight preference away from first 2s (video intros)
+  let bestStart = 0;
+  let bestScore = -1;
+  const maxStart = Math.max(0, totalWholeSec - winSec);
+  for (let start = 0; start <= maxStart; start++) {
+    let score = 0;
+    for (let j = 0; j < winSec; j++) {
+      const e = secEnergies[start + j] || 0;
+      if (e >= 0.035 && e <= 0.42) score += 1.0 + Math.min(0.6, e * 2.5);
+      else if (e > 0.42) score += 0.4; // loud music/clipping penalty
+    }
+    if (start >= 2 && start <= Math.max(3, Math.floor(totalWholeSec * 0.6))) score += 0.5;
+    if (score > bestScore) {
+      bestScore = score;
+      bestStart = start;
+    }
+  }
+  return { startSec: bestStart, durationSec: winSec };
+}
+
+export async function extractVoiceSpySample({
+  url = '',
+  buffer = null,
+  filename = 'media.mp4',
+  startSec = null,
+  endSec = null,
+  denoise = true,
+  maxDurationSec = 16,
+  customWorkerUrl = '',
+  customWorkerKey = '',
+} = {}) {
+  const ffOk = await hasFfmpeg();
+  if (!ffOk) throw new Error('FFmpeg não disponível no servidor para extrair a voz.');
+  const tmp = makeTempDir('dsp-spy-');
+  try {
+    let rawMediaPath = '';
+    let sourceTitle = String(filename || 'Amostra extraída').replace(/\.[a-z0-9]{2,5}$/i, '').slice(0, 64);
+    let sourcePlatform = url ? detectSpyPlatform(url) : 'Arquivo Local';
+
+    if (url) {
+      const cleanUrl = String(url).trim();
+      if (!/^https?:\/\//i.test(cleanUrl)) throw new Error('Informe uma URL válida (http:// ou https://).');
+      const ytOk = await hasYtDlp();
+      const outTpl = path.join(tmp, 'spy_dl.%(ext)s');
+      if (ytOk) {
+        try {
+          const { stdout } = await execFileAsync('yt-dlp', [
+            '--no-playlist',
+            '--max-filesize', '65M',
+            '--no-warnings',
+            '--print', 'after_move:filepath',
+            '--print', 'title',
+            '-f', 'bestaudio/best',
+            '-o', outTpl,
+            cleanUrl,
+          ], { timeout: 55000, maxBuffer: 4 * 1024 * 1024 });
+          const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          if (lines.length >= 2) {
+            sourceTitle = lines[0].slice(0, 64);
+            rawMediaPath = lines[lines.length - 1];
+          } else {
+            const files = fs.readdirSync(tmp).filter((f) => f.startsWith('spy_dl.'));
+            if (files.length) rawMediaPath = path.join(tmp, files[0]);
+          }
+        } catch (err) {
+          // Fallback: if direct video/audio URL, fetch directly
+          if (/\.(mp4|mov|webm|mp3|ogg|wav|m4a|opus)(\?|$)/i.test(cleanUrl)) {
+            const r = await fetch(cleanUrl, { signal: AbortSignal.timeout(30000) });
+            if (!r.ok) throw new Error(`Falha ao baixar mídia direta (HTTP ${r.status}).`);
+            const ab = Buffer.from(await r.arrayBuffer());
+            if (ab.length > 50 * 1024 * 1024) throw new Error('Arquivo remoto acima de 50 MB.');
+            rawMediaPath = path.join(tmp, 'direct_media.bin');
+            fs.writeFileSync(rawMediaPath, ab);
+          } else {
+            throw new Error(`Não foi possível extrair áudio deste link (${String(err?.stderr || err?.message || err).slice(0, 140)}). Se o vídeo for privado/Instagram restrito, baixe o .mp4 e suba direto abaixo.`);
+          }
+        }
+      } else {
+        // Direct URL download fallback when yt-dlp isn't installed
+        const r = await fetch(cleanUrl, { signal: AbortSignal.timeout(30000) });
+        if (!r.ok) throw new Error(`yt-dlp indisponível neste host e download direto falhou (HTTP ${r.status}). Suba o vídeo .mp4 ou áudio direto.`);
+        const ct = String(r.headers.get('content-type') || '');
+        if (ct.includes('text/html')) {
+          throw new Error('Link de rede social requer yt-dlp ativo na VPS (ou suba o arquivo .mp4/.ogg direto).');
+        }
+        const ab = Buffer.from(await r.arrayBuffer());
+        if (ab.length > 50 * 1024 * 1024) throw new Error('Mídia acima de 50 MB.');
+        rawMediaPath = path.join(tmp, 'direct_media.bin');
+        fs.writeFileSync(rawMediaPath, ab);
+      }
+    } else if (Buffer.isBuffer(buffer) && buffer.length > 256) {
+      const extMatch = /\.[a-z0-9]{2,5}$/i.exec(String(filename || ''));
+      const safeExt = extMatch ? extMatch[0].toLowerCase() : '.mp4';
+      rawMediaPath = path.join(tmp, `upload${safeExt}`);
+      fs.writeFileSync(rawMediaPath, buffer);
+    } else {
+      throw new Error('Envie um link de vídeo/áudio ou suba um arquivo (.mp4, .mov, .mp3, .ogg, .wav).');
+    }
+
+    if (!rawMediaPath || !fs.existsSync(rawMediaPath)) {
+      throw new Error('Nenhum arquivo de áudio foi extraído.');
+    }
+
+    // Step 1: Extract full raw 24kHz mono WAV (capped at 120s so huge podcasts stay fast)
+    const fullWavPath = path.join(tmp, 'full.wav');
+    await runFfmpeg([
+      '-y', '-i', rawMediaPath,
+      '-vn', '-t', '120',
+      '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
+      fullWavPath,
+    ], 45000);
+    const fullWavBuf = fs.readFileSync(fullWavPath);
+    const totalDurSec = Math.max(1, Math.round(((fullWavBuf.length - 44) / (24000 * 2)) * 10) / 10);
+
+    // Step 2: Determine window (manual start/end OR automatic best speech window)
+    const clampDur = Math.max(6, Math.min(28, Number(maxDurationSec) || 16));
+    let winStart = 0;
+    let winDur = Math.min(totalDurSec, clampDur);
+    const hasManualStart = startSec !== null && startSec !== undefined && startSec !== '' && Number.isFinite(Number(startSec));
+    const hasManualEnd = endSec !== null && endSec !== undefined && endSec !== '' && Number.isFinite(Number(endSec));
+    if (hasManualStart || hasManualEnd) {
+      winStart = Math.max(0, Math.min(Math.max(0, totalDurSec - 3), Number(startSec) || 0));
+      const desiredEnd = hasManualEnd ? Number(endSec) : winStart + clampDur;
+      winDur = Math.max(4, Math.min(28, desiredEnd - winStart));
+    } else {
+      const auto = findBestSpeechWindowSec(fullWavBuf, clampDur);
+      winStart = auto.startSec;
+      winDur = auto.durationSec;
+    }
+
+    // Step 3: Trim window + Studio Vocal Cleaning (optional AI Demucs on connected GPU worker!)
+    const segRawPath = path.join(tmp, 'seg_raw.wav');
+    await runFfmpeg([
+      '-y', '-ss', String(winStart), '-t', String(winDur),
+      '-i', fullWavPath,
+      '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
+      segRawPath,
+    ], 30000);
+
+    let vocalSourcePath = segRawPath;
+    let vocalEngineUsed = 'ffmpeg_studio';
+
+    // If our Cinema GPU Worker is online and denoise is requested, isolate pure vocals via Demucs!
+    if (denoise && customWorkerUrl && /^https?:\/\//i.test(customWorkerUrl)) {
+      try {
+        const isoUrl = customWorkerUrl.replace(/\/(tts|v1\/audio\/speech)\/?$/i, '') + '/isolate-vocals';
+        const fd = new FormData();
+        fd.append('audio', new Blob([fs.readFileSync(segRawPath)], { type: 'audio/wav' }), 'clip.wav');
+        const headers = {};
+        if (customWorkerKey) headers.Authorization = `Bearer ${customWorkerKey}`;
+        const isoRes = await fetch(isoUrl, { method: 'POST', headers, body: fd, signal: AbortSignal.timeout(25000) });
+        if (isoRes.ok) {
+          const isoBuf = Buffer.from(await isoRes.arrayBuffer());
+          if (isoBuf.length > 2048) {
+            const isoPath = path.join(tmp, 'vocals_demucs.wav');
+            fs.writeFileSync(isoPath, isoBuf);
+            vocalSourcePath = isoPath;
+            vocalEngineUsed = 'demucs_ai_gpu';
+          }
+        }
+      } catch {}
+    }
+
+    // Final Studio Conditioning for Cinema Zero-Shot Cloning (24kHz mono PCM, clean dynamic range, trimmed dead air)
+    const cleanPath = path.join(tmp, 'clean_ref.wav');
+    const studioFilters = denoise
+      ? [
+          'highpass=f=80',
+          'lowpass=f=11000',
+          'afftdn=nf=-24:tn=1',
+          'silenceremove=start_periods=1:start_duration=0.06:start_threshold=-46dB:detection=peak',
+          'areverse',
+          'silenceremove=start_periods=1:start_duration=0.06:start_threshold=-46dB:detection=peak',
+          'areverse',
+          'loudnorm=I=-18:TP=-2:LRA=11',
+        ].join(',')
+      : 'highpass=f=70,lowpass=f=12000,loudnorm=I=-18:TP=-2:LRA=11';
+
+    try {
+      await runFfmpeg([
+        '-y', '-i', vocalSourcePath,
+        '-af', studioFilters,
+        '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
+        cleanPath,
+      ], 35000);
+      if (!fs.existsSync(cleanPath) || fs.statSync(cleanPath).size < 48044) throw new Error('short');
+    } catch {
+      await runFfmpeg([
+        '-y', '-i', vocalSourcePath,
+        '-af', 'highpass=f=70,lowpass=f=12000,loudnorm=I=-18:TP=-2:LRA=11',
+        '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le',
+        cleanPath,
+      ], 35000);
+    }
+
+    const wavBuffer = fs.readFileSync(cleanPath);
+    const durationSec = Math.max(1, Math.round(((wavBuffer.length - 44) / (24000 * 2)) * 10) / 10);
+    const quality = durationSec >= 11 ? 'otima' : durationSec >= 6 ? 'boa' : 'curta';
+    const est = estimateWavDurationAndWaveform(wavBuffer);
+
+    return {
+      wavBuffer,
+      durationSec,
+      totalSourceSec: totalDurSec,
+      startSecUsed: Math.round(winStart * 10) / 10,
+      quality,
+      vocalCleaned: Boolean(denoise),
+      vocalEngine: vocalEngineUsed,
+      sourceTitle,
+      sourcePlatform,
+      mimetype: 'audio/wav',
+      waveform: est.waveform,
+    };
+  } finally {
+    cleanupTempDir(tmp);
+  }
+}
+
+// ---- Provider 3: Custom Self-Hosted Open-Source Server (Kaggle 2xT4 / Colab / Local PC Chatterbox/F5-TTS/XTTS) ----
 async function synthesizeWithSelfHosted({ customUrl, customApiKey, customModel, text, langMeta, refWavBuffer, voiceName = 'default', exaggeration = 0.5 }) {
   const url = String(customUrl || '').trim();
   if (!/^https?:\/\//i.test(url)) throw new Error('URL do servidor próprio de voz inválida.');
@@ -1770,13 +2079,34 @@ export async function synthesizeVoiceMessage({
   };
 }
 
-// Ready-to-upload Google Colab Free T4 GPU Notebook (Chatterbox Multilingual + Cloudflared free tunnel)
-export function buildColabNotebookJson() {
+// Ready-to-upload Cinema GPU Notebook (supports BOTH Kaggle 2xT4 30h/week FREE NO CARD & Google Colab T4)
+// Includes Chatterbox Multilingual + F5-TTS PT-BR + Demucs Vocal Cleaner + Auto-Registration Heartbeat into Dispatch!
+export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'https://dispatchbrazil.sbs' } = {}) {
+  const cleanPanel = String(panelUrl || 'https://dispatchbrazil.sbs').replace(/\/+$/, '');
+  const isKaggle = platform === 'kaggle';
+  const nbName = isKaggle ? 'Dispatch-Cinema-Voice-Kaggle-2xT4-Gratis.ipynb' : 'Dispatch-Cinema-Voice-Colab-T4-Gratis.ipynb';
+  const setupNote = isKaggle
+    ? [
+        '# Dispatch Cinema Voice Engine — Kaggle 2x Tesla T4 (30h/semana GRÁTIS · SEM CARTÃO)\n',
+        '1. Abra **[kaggle.com/code](https://www.kaggle.com/code)** → **New Notebook** → **File → Import Notebook** e suba este arquivo.\n',
+        '2. Na barra direita em **Notebook options**:\n',
+        '   - **Accelerator:** `GPU T4 x2` (grátis, só precisa conta verificada por SMS)\n',
+        '   - **Internet:** `ON`\n',
+        '3. (Opcional — Auto-conexão!) Cole sua `DISPATCH_API_KEY` na variável abaixo para o notebook se registrar SOZINHO no painel sem precisar copiar URL.\n',
+        '4. Clique em **Run All** — em ~2 minutos sua API Cinema (Chatterbox Multilingual + Demucs Vocal Cleaner) estará rodando em ~0.6s por áudio!\n',
+      ]
+    : [
+        '# Dispatch Cinema Voice Engine — Google Colab GPU T4 Grátis\n',
+        '1. Vá em **Ambiente de execução → Alterar o tipo de ambiente de execução → GPU T4**.\n',
+        '2. (Opcional — Auto-conexão!) Cole sua `DISPATCH_API_KEY` abaixo para conectar sozinho no Dispatch.\n',
+        '3. Clique em **Executar tudo (Ctrl+F9)**.\n',
+      ];
+
   const nb = {
     nbformat: 4,
     nbformat_minor: 0,
     metadata: {
-      colab: { name: 'Dispatch-Chatterbox-GPU-Gratis.ipynb', provenance: [] },
+      colab: { name: nbName, provenance: [] },
       accelerator: 'GPU',
       kernelspec: { name: 'python3', display_name: 'Python 3' },
     },
@@ -1784,12 +2114,7 @@ export function buildColabNotebookJson() {
       {
         cell_type: 'markdown',
         metadata: {},
-        source: [
-          '# Dispatch Voice Cloning GPU Grátis (Chatterbox Multilingual)\n',
-          '1. No menu acima, vá em **Ambiente de execução → Alterar o tipo de ambiente de execução → GPU T4**.\n',
-          '2. Clique em **Executar tudo (Ctrl+F9)**.\n',
-          '3. Copie a URL `https://...trycloudflare.com/tts` que aparecer no final e cole em **Voz → Motor Open-Source → Endpoint URL** no Dispatch.',
-        ],
+        source: setupNote,
       },
       {
         cell_type: 'code',
@@ -1797,7 +2122,11 @@ export function buildColabNotebookJson() {
         metadata: {},
         outputs: [],
         source: [
-          '!pip -q install chatterbox-tts fastapi uvicorn python-multipart torchaudio\n',
+          `DISPATCH_PANEL_URL = "${cleanPanel}"\n`,
+          'DISPATCH_API_KEY = ""  # Opcional: cole sua API Key Admin do Dispatch para auto-conectar sem copiar URL\n',
+          'WORKER_SECRET = "dispatch-cinema-worker"\n',
+          '\n',
+          '!pip -q install chatterbox-tts fastapi uvicorn python-multipart torchaudio soundfile requests demucs\n',
           '!wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared\n',
         ],
       },
@@ -1807,47 +2136,106 @@ export function buildColabNotebookJson() {
         metadata: {},
         outputs: [],
         source: [
-          'import io, re, subprocess, tempfile, threading, time, torch, torchaudio, uvicorn\n',
-          'from fastapi import FastAPI, File, Form, UploadFile\n',
+          'import io, os, re, shutil, subprocess, tempfile, threading, time, requests, torch, torchaudio, uvicorn\n',
+          'from fastapi import FastAPI, File, Form, UploadFile, Header, HTTPException\n',
           'from fastapi.responses import Response\n',
           'from chatterbox.mtl_tts import ChatterboxMultilingualTTS\n',
           '\n',
           'device = "cuda" if torch.cuda.is_available() else "cpu"\n',
-          'print("Carregando Chatterbox Multilingual em:", device)\n',
+          'print(f"[Dispatch Cinema] Carregando Chatterbox Multilingual em {device} ({torch.cuda.get_device_name(0) if torch.cuda.is_available() else \'CPU\'})...")\n',
           'model = ChatterboxMultilingualTTS.from_pretrained(device=device)\n',
+          'gpu_lock = threading.Lock()\n',
+          'app = FastAPI(title="Dispatch Cinema Voice Worker")\n',
           '\n',
-          'app = FastAPI()\n',
+          '@app.get("/health")\n',
+          'def health():\n',
+          '    return {"ok": True, "device": device, "model": "chatterbox-multilingual-cinema"}\n',
+          '\n',
           '@app.post("/tts")\n',
           'async def tts(\n',
           '    text: str = Form(...),\n',
           '    language: str = Form("pt"),\n',
-          '    exaggeration: float = Form(0.5),\n',
+          '    exaggeration: float = Form(0.54),\n',
+          '    cfg_weight: float = Form(0.45),\n',
           '    reference_audio: UploadFile = File(None),\n',
+          '    authorization: str = Header(default=""),\n',
           '):\n',
+          '    if WORKER_SECRET and authorization and authorization != f"Bearer {WORKER_SECRET}":\n',
+          '        raise HTTPException(status_code=401, detail="Invalid worker token")\n',
           '    ref_path = None\n',
-          '    if reference_audio is not None:\n',
-          '        raw = await reference_audio.read()\n',
-          '        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")\n',
-          '        tmp.write(raw); tmp.close()\n',
-          '        ref_path = tmp.name\n',
-          '    wav = model.generate(text, audio_prompt_path=ref_path, language_id=language, exaggeration=float(exaggeration))\n',
-          '    buf = io.BytesIO()\n',
-          '    torchaudio.save(buf, wav.cpu(), model.sr, format="wav")\n',
-          '    return Response(content=buf.getvalue(), media_type="audio/wav")\n',
+          '    try:\n',
+          '        if reference_audio is not None:\n',
+          '            raw = await reference_audio.read()\n',
+          '            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")\n',
+          '            tmp.write(raw); tmp.close()\n',
+          '            ref_path = tmp.name\n',
+          '        lang_id = (language or "pt").split("-")[0].lower()\n',
+          '        with gpu_lock:\n',
+          '            wav = model.generate(\n',
+          '                text,\n',
+          '                audio_prompt_path=ref_path,\n',
+          '                language_id=lang_id,\n',
+          '                exaggeration=max(0.25, min(0.85, float(exaggeration))),\n',
+          '                cfg_weight=max(0.30, min(0.75, float(cfg_weight))),\n',
+          '            )\n',
+          '        buf = io.BytesIO()\n',
+          '        torchaudio.save(buf, wav.cpu(), model.sr, format="wav")\n',
+          '        return Response(content=buf.getvalue(), media_type="audio/wav")\n',
+          '    finally:\n',
+          '        if ref_path and os.path.exists(ref_path):\n',
+          '            try: os.unlink(ref_path)\n',
+          '            except: pass\n',
+          '\n',
+          '@app.post("/isolate-vocals")\n',
+          'async def isolate_vocals(audio: UploadFile = File(...)):\n',
+          '    tmp_dir = tempfile.mkdtemp(prefix="dsp-demucs-")\n',
+          '    try:\n',
+          '        in_p = os.path.join(tmp_dir, "in.wav")\n',
+          '        with open(in_p, "wb") as f: f.write(await audio.read())\n',
+          '        out_dir = os.path.join(tmp_dir, "out")\n',
+          '        subprocess.run(["demucs", "--two-stems=vocals", "-n", "htdemucs", in_p, "-o", out_dir], check=True)\n',
+          '        vocals = os.path.join(out_dir, "htdemucs", "in", "vocals.wav")\n',
+          '        if not os.path.exists(vocals):\n',
+          '            raise RuntimeError("vocals.wav not produced")\n',
+          '        with open(vocals, "rb") as f:\n',
+          '            return Response(content=f.read(), media_type="audio/wav")\n',
+          '    finally:\n',
+          '        shutil.rmtree(tmp_dir, ignore_errors=True)\n',
           '\n',
           'threading.Thread(target=lambda: uvicorn.run(app, host="0.0.0.0", port=8765, log_level="warning"), daemon=True).start()\n',
           'time.sleep(2)\n',
           'proc = subprocess.Popen(["/usr/local/bin/cloudflared", "tunnel", "--url", "http://127.0.0.1:8765"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n',
+          'tunnel_url = ""\n',
+          'def register_loop(base_url):\n',
+          '    while True:\n',
+          '        if DISPATCH_API_KEY and DISPATCH_PANEL_URL:\n',
+          '            try:\n',
+          '                r = requests.post(f"{DISPATCH_PANEL_URL}/v1/voices/worker-register", headers={"x-api-key": DISPATCH_API_KEY}, json={"url": base_url + "/tts", "apiKey": WORKER_SECRET, "model": "chatterbox-cinema", "gpu": device}, timeout=12)\n',
+          '                print(f"[Auto-Sync Dispatch] HTTP {r.status_code}: {r.text[:120]}")\n',
+          '            except Exception as e:\n',
+          '                print("[Auto-Sync Erro]", e)\n',
+          '        time.sleep(120)\n',
+          '\n',
           'for line in proc.stdout:\n',
           '    m = re.search(r"https://[a-z0-9-]+\\.trycloudflare\\.com", line)\n',
-          '    if m:\n',
-          '        print("\\n=== COLE ESTA URL NO DISPATCH (Endpoint URL) ===")\n',
-          '        print(m.group(0) + "/tts")\n',
+          '    if m and not tunnel_url:\n',
+          '        tunnel_url = m.group(0)\n',
+          '        print("\\n=======================================================")\n',
+          '        print("DISPATCH CINEMA VOICE ENGINE ONLINE!")\n',
+          '        print("Endpoint URL:", tunnel_url + "/tts")\n',
+          '        print("Bearer Key:  ", WORKER_SECRET)\n',
+          '        print("=======================================================\\n")\n',
+          '        if DISPATCH_API_KEY:\n',
+          '            threading.Thread(target=register_loop, args=(tunnel_url,), daemon=True).start()\n',
         ],
       },
     ],
   };
   return JSON.stringify(nb, null, 2);
+}
+
+export function buildColabNotebookJson(panelUrl = 'https://dispatchbrazil.sbs') {
+  return buildCinemaGpuNotebookJson({ platform: 'colab', panelUrl });
 }
 
 // ============================================================================

@@ -2123,8 +2123,64 @@
             </div>
           </div>
 
-          <!-- VOICE SUB 2: CLONE MY VOICE + PRESET CATALOG -->
+          <!-- VOICE SUB 2: CLONE MY VOICE + VOICE SPY + PRESET CATALOG -->
           <div id="vsPaneVoices" style="display:none">
+            <div id="vsSpyBox" class="panel-box" style="margin-bottom:12px">
+              <div class="panel-box-head">
+                <strong>Voice Spy · Extrair Voz de Vídeo, Link ou Áudio</strong>
+                <span class="mini-tag ok">YOUTUBE · REELS · TIKTOK · MP4</span>
+              </div>
+              <p class="helper" style="margin-top:0">Cole um link público (YouTube, Instagram Reels, TikTok, Kwai, X) ou suba qualquer vídeo <code class="inline-code">.mp4/.mov</code> ou áudio. O sistema baixa só a fala, limpa ruídos, encontra os <strong>12–16s mais limpos</strong> e salva pronta para clonar.</p>
+              <div class="grid-2" style="margin-bottom:8px">
+                <div class="field" style="margin-bottom:0">
+                  <label for="vsSpyUrl">Link do vídeo ou áudio</label>
+                  <input id="vsSpyUrl" class="mono" type="url" placeholder="https://youtube.com/... ou Reels / TikTok / .mp4" />
+                </div>
+                <div class="field" style="margin-bottom:0">
+                  <label for="vsSpyName">Nome da voz extraída</label>
+                  <input id="vsSpyName" type="text" placeholder="Auto (título do vídeo) ou digite um nome" />
+                </div>
+              </div>
+              <div class="grid-3" style="margin-bottom:8px">
+                <div class="field" style="margin-bottom:0">
+                  <label for="vsSpyStart">Início (seg · opcional)</label>
+                  <input id="vsSpyStart" class="mono" type="number" min="0" max="600" placeholder="Auto (melhor trecho)" />
+                </div>
+                <div class="field" style="margin-bottom:0">
+                  <label for="vsSpyEnd">Fim (seg · opcional)</label>
+                  <input id="vsSpyEnd" class="mono" type="number" min="4" max="600" placeholder="+16s automático" />
+                </div>
+                <div class="field" style="margin-bottom:0">
+                  <label for="vsSpyGender">Gênero</label>
+                  <select id="vsSpyGender">
+                    <option value="male">Masculina</option>
+                    <option value="female">Feminina</option>
+                    <option value="neutral">Neutra</option>
+                  </select>
+                </div>
+              </div>
+              <div class="media-dock-row" style="margin-bottom:8px;flex-wrap:wrap">
+                <label class="btn btn-secondary btn-sm file-link-btn">
+                  <input id="vsSpyMediaFile" type="file" accept="video/*,audio/*,.mp4,.mov,.mkv,.ogg,.mp3,.wav,.m4a,.webm" />
+                  Ou subir vídeo .MP4 / áudio
+                </label>
+                <label class="toggle-wrap" for="vsSpyDenoise" style="margin:0 6px">
+                  <input id="vsSpyDenoise" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Limpeza vocal estúdio (remove ruído/música)</span>
+                </label>
+              </div>
+              <div class="btn-row" style="margin-bottom:6px">
+                <button id="btnVsSpyExtract" class="btn btn-primary btn-sm" type="button">Extrair &amp; Limpar Voz</button>
+                <button id="btnVsSpySave" class="btn btn-secondary btn-sm" type="button" style="display:none">Salvar Voz Clonada</button>
+                <span id="vsSpyStatus" class="inline-status"></span>
+              </div>
+              <div id="vsSpyResultWrap" style="display:none;margin-top:8px">
+                <div id="vsSpyMeta" class="split-proof-line" style="margin-bottom:4px"></div>
+                <audio id="vsSpyPreviewAudio" controls style="width:100%;height:32px"></audio>
+              </div>
+            </div>
+
             <div class="panel-box">
               <div class="panel-box-head">
                 <strong>Clonar Nova Voz (Privada e Protegida)</strong>
@@ -2272,11 +2328,17 @@
               </div>
 
               <div id="vsCfgSelfHostedBox" class="panel-box" style="margin-bottom:8px;background:rgba(0,0,0,0.28)">
-                <div class="panel-box-head">
-                  <strong>Google Colab T4 GPU Grátis / Servidor Próprio (Chatterbox 97% realismo)</strong>
-                  <button id="btnVsDownloadColab" class="btn btn-secondary btn-sm" type="button"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Baixar Notebook Colab</button>
+                <div class="panel-box-head" style="flex-wrap:wrap;gap:6px">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <strong>Motor Cinema Próprio · GPU Grátis (Kaggle 2×T4 / Colab / PC Local)</strong>
+                    <span id="vsWorkerLivePill" class="mini-tag" style="display:none"></span>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button id="btnVsDownloadKaggle" class="btn btn-primary btn-sm" type="button">Notebook Kaggle 2×T4 (30h/sem Grátis)</button>
+                    <button id="btnVsDownloadColab" class="btn btn-secondary btn-sm" type="button"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Notebook Colab</button>
+                  </div>
                 </div>
-                <p class="helper" style="margin-top:0;margin-bottom:8px">Quer clonagem <strong>~97% idêntica em 1,5s grátis</strong>? Baixe o notebook, abra no <code class="inline-code">colab.research.google.com</code> (GPU T4), clique em Executar Tudo e cole a URL <code class="inline-code">https://....trycloudflare.com/tts</code> abaixo.</p>
+                <p class="helper" style="margin-top:0;margin-bottom:8px">Qualidade <strong>nível cinema (~0,6s/áudio · R$ 0 · sem cartão)</strong> com <strong>Chatterbox Multilingual + Demucs Vocal Cleaner</strong>. Suba o notebook no <code class="inline-code">kaggle.com/code</code> (GPU T4 x2) ou rode nossa API local — com sua API Key no notebook ele <strong>se conecta sozinho</strong> neste campo.</p>
                 <div class="grid-2">
                   <div class="field" style="margin-bottom:6px">
                     <label for="vsCfgCustomUrl">Endpoint URL (Colab / Self-Hosted / OpenAI-TTS)</label>
@@ -4635,7 +4697,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=71" defer></script>
-  <script src="/workspace.js?v=50" defer></script>
-  <script src="/voice-studio.js?v=16" defer></script>
+  <script src="/workspace.js?v=51" defer></script>
+  <script src="/voice-studio.js?v=17" defer></script>
 </body>
 </html>

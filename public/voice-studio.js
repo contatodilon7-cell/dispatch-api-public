@@ -341,6 +341,20 @@
     if ($('vsCfgDefaultMic')) $('vsCfgDefaultMic').value = e.defaultMicProfile || 'whatsapp_real';
     if ($('vsCfgDefaultDelivery')) $('vsCfgDefaultDelivery').value = e.defaultDeliveryMode || 'audio_plus_links';
     if ($('vsCfgFallbackNeural')) $('vsCfgFallbackNeural').checked = e.fallbackToNeural === true;
+    const wPill = $('vsWorkerLivePill');
+    if (wPill) {
+      if (e.workerOnline) {
+        wPill.className = 'mini-tag ok';
+        wPill.textContent = `CINEMA ONLINE · ${(e.workerGpu || 'GPU').toUpperCase()}`;
+        wPill.style.display = 'inline-flex';
+      } else if (e.customUrl) {
+        wPill.className = 'mini-tag warn';
+        wPill.textContent = 'ENDPOINT CONFIGURADO';
+        wPill.style.display = 'inline-flex';
+      } else {
+        wPill.style.display = 'none';
+      }
+    }
     toggleEngineExtraFields();
   }
 
@@ -1038,8 +1052,138 @@
     }
   });
 
+  // ---- Voice Spy (Extract & Studio-Clean Voice from Video / URL / Audio) ----
+  let pendingSpyFile = null; // { dataBase64, filename, mimetype }
+  let lastSpyExtracted = null; // { wavBase64, sourceTitle, sourcePlatform, durationSec }
+
+  $('vsSpyMediaFile')?.addEventListener('change', (ev) => {
+    const file = ev.target?.files?.[0];
+    if (!file) return;
+    if (file.size > 35 * 1024 * 1024) {
+      toast('Vídeo/áudio acima de 35 MB.', 'err');
+      ev.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      pendingSpyFile = {
+        dataBase64: String(reader.result || ''),
+        filename: file.name || 'video.mp4',
+        mimetype: file.type || 'video/mp4',
+      };
+      if ($('vsSpyUrl')) $('vsSpyUrl').value = '';
+      if ($('vsSpyName') && !$('vsSpyName').value.trim()) {
+        $('vsSpyName').value = file.name.replace(/\.[a-z0-9]{2,5}$/i, '').slice(0, 48);
+      }
+      setSt($('vsSpyStatus'), `Arquivo carregado: ${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB). Clique em "Extrair & Limpar Voz".`, 'ok');
+    };
+    reader.readAsDataURL(file);
+  });
+
+  $('btnVsSpyExtract')?.addEventListener('click', async () => {
+    const url = ($('vsSpyUrl')?.value || '').trim();
+    if (!url && !pendingSpyFile) {
+      setSt($('vsSpyStatus'), 'Cole um link (YouTube, Reels, TikTok, X) ou selecione um vídeo .MP4/áudio.', 'err');
+      return;
+    }
+    const btn = $('btnVsSpyExtract');
+    if (btn) btn.disabled = true;
+    setSt($('vsSpyStatus'), url ? 'Baixando faixa de áudio e limpando ruídos (5–15s)...' : 'Extraindo e limpando voz em qualidade de estúdio...', 'warn');
+    try {
+      const payload = {
+        url: url || undefined,
+        dataBase64: !url && pendingSpyFile ? pendingSpyFile.dataBase64 : undefined,
+        filename: pendingSpyFile?.filename || undefined,
+        mimetype: pendingSpyFile?.mimetype || undefined,
+        startSec: $('vsSpyStart')?.value !== '' ? Number($('vsSpyStart').value) : undefined,
+        endSec: $('vsSpyEnd')?.value !== '' ? Number($('vsSpyEnd').value) : undefined,
+        denoise: $('vsSpyDenoise') ? $('vsSpyDenoise').checked : true,
+        saveAsProfile: false,
+      };
+      const { res, data } = await apiFetch('/v1/voices/spy-extract', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok || !data.ok) {
+        setSt($('vsSpyStatus'), data.error || 'Falha ao extrair voz.', 'err');
+        return;
+      }
+      lastSpyExtracted = data;
+      if ($('vsSpyName') && !$('vsSpyName').value.trim() && data.sourceTitle) {
+        $('vsSpyName').value = data.sourceTitle.slice(0, 48);
+      }
+      const aud = $('vsSpyPreviewAudio');
+      if (aud && data.wavBase64) {
+        aud.src = `data:audio/wav;base64,${data.wavBase64}`;
+      }
+      if ($('vsSpyMeta')) {
+        $('vsSpyMeta').textContent = `${data.sourcePlatform || 'Mídia'} · ${data.durationSec}s limpos (trecho a partir de ${data.startSecUsed}s de ${data.totalSourceSec}s) · qualidade ${data.quality}`;
+      }
+      if ($('vsSpyResultWrap')) $('vsSpyResultWrap').style.display = '';
+      if ($('btnVsSpySave')) $('btnVsSpySave').style.display = '';
+      setSt($('vsSpyStatus'), 'Voz extraída e limpa! Ouça abaixo e clique em "Salvar Voz Clonada".', 'ok');
+      toast('Voz extraída com sucesso! Ouça a prévia.', 'ok');
+    } catch {
+      setSt($('vsSpyStatus'), 'Erro de conexão ao extrair voz.', 'err');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  $('btnVsSpySave')?.addEventListener('click', async () => {
+    if (!lastSpyExtracted?.wavBase64) {
+      setSt($('vsSpyStatus'), 'Extraia uma voz primeiro.', 'err');
+      return;
+    }
+    const name = ($('vsSpyName')?.value || lastSpyExtracted.sourceTitle || 'Voz Extraída').trim().slice(0, 60);
+    const btn = $('btnVsSpySave');
+    if (btn) btn.disabled = true;
+    setSt($('vsSpyStatus'), 'Criptografando e salvando no Cofre de Vozes (AES-256)...', 'warn');
+    try {
+      const { res, data } = await apiFetch('/v1/voices/clone', {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          gender: $('vsSpyGender')?.value || 'male',
+          baseLang: $('vsCloneLang')?.value || 'pt-BR',
+          defaultStyle: 'natural',
+          micProfile: 'whatsapp_real',
+          notes: `Extraída via Voice Spy (${lastSpyExtracted.sourcePlatform || 'Mídia'})`,
+          dataBase64: `data:audio/wav;base64,${lastSpyExtracted.wavBase64}`,
+          filename: 'spy_clean.wav',
+          mimetype: 'audio/wav',
+        }),
+      });
+      if (!res.ok || !data.ok) {
+        setSt($('vsSpyStatus'), data.error || 'Erro ao salvar voz clonada.', 'err');
+        return;
+      }
+      voiceState.profiles = data.profiles || voiceState.profiles;
+      lastSpyExtracted = null;
+      pendingSpyFile = null;
+      if ($('vsSpyUrl')) $('vsSpyUrl').value = '';
+      if ($('vsSpyName')) $('vsSpyName').value = '';
+      if ($('vsSpyMediaFile')) $('vsSpyMediaFile').value = '';
+      if ($('vsSpyResultWrap')) $('vsSpyResultWrap').style.display = 'none';
+      if ($('btnVsSpySave')) $('btnVsSpySave').style.display = 'none';
+      renderProfilesList();
+      populateAllVoiceSelects();
+      if ($('vsVoiceSelect') && data.profile?.voiceId) $('vsVoiceSelect').value = data.profile.voiceId;
+      updateActiveVoiceBanner();
+      setSt($('vsSpyStatus'), `Voz "${name}" salva no Cofre e pronta para uso!`, 'ok');
+      toast(`Voz "${name}" clonada e pronta!`, 'ok');
+    } catch {
+      setSt($('vsSpyStatus'), 'Falha de conexão ao salvar voz.', 'err');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
   // ---- Engine Config Form ----
   $('vsCfgMode')?.addEventListener('change', toggleEngineExtraFields);
+  $('btnVsDownloadKaggle')?.addEventListener('click', () => {
+    window.location.href = '/v1/voices/kaggle-notebook';
+  });
   $('btnVsDownloadColab')?.addEventListener('click', () => {
     window.location.href = '/v1/voices/colab-notebook';
   });

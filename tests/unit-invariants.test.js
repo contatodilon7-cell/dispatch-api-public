@@ -13,7 +13,7 @@ import { createFullVaultBackup, stageAndRestoreVault } from '../backup-vault.js'
 import { generateTotpSecret, generateTotpCode, verifyTotpCodeWithStep } from '../totp.js';
 import { detectAttackPayload } from '../security.js';
 import { verifyStripeWebhookSignature } from '../ops-billing.js';
-import { encryptVoiceBuffer, decryptVoiceBuffer, splitGreetingAndBody } from '../voice-engine.js';
+import { encryptVoiceBuffer, decryptVoiceBuffer, splitGreetingAndBody, humanizeScriptForSpeech, buildCinemaGpuNotebookJson } from '../voice-engine.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -255,7 +255,26 @@ test('Frontend Static Contracts: no esc() in app.js, single fmtBrl (Reais) in wo
   assert.ok(idxAutoWh > 0 && idxWhGate > idxAutoWh, '#webhookPlanGate must sit inside #autoWebhookPane');
   assert.ok(indexHtml.includes('id="waPairingBox"') && indexHtml.includes('id="btnWaPairCode"'), 'Pairing Code UI must exist in Canal');
   assert.ok(indexHtml.includes('id="campQuietHours"'), 'Quiet Hours toggle must exist in Fila');
+  assert.ok(indexHtml.includes('id="vsSpyBox"') && indexHtml.includes('id="btnVsSpyExtract"'), 'Voice Spy UI must exist in Voz');
+  assert.ok(indexHtml.includes('id="btnVsDownloadKaggle"'), 'Kaggle 2xT4 button must exist in Voz Engine Config');
+  assert.ok(wsJs.includes('data-wa-clone-audio'), 'Chat ao Vivo audio bubbles must include 1-click clone button');
   assert.ok(appJs.includes('activeThemeStorageKey'), 'Theme localStorage must be scoped per workspace/impersonation');
+
+  // v4.8.0 Cinema Voice Engine invariants
+  const humanized = humanizeScriptForSpeech('Opa vc viu pq hj tá blz!!! Obs: manda tbm pfv', 'pt-BR');
+  assert.match(humanized, /você/);
+  assert.match(humanized, /porque/);
+  assert.match(humanized, /beleza!/);
+  assert.match(humanized, /também/);
+  assert.match(humanized, /por favor/);
+  assert.equal(humanized.includes('!!!'), false);
+
+  const kaggleNb = JSON.parse(buildCinemaGpuNotebookJson({ platform: 'kaggle', panelUrl: 'https://dispatchbrazil.sbs' }));
+  assert.equal(kaggleNb.nbformat, 4);
+  const nbJoined = kaggleNb.cells.map((c) => c.source.join('')).join('\n');
+  assert.ok(nbJoined.includes('ChatterboxMultilingualTTS'));
+  assert.ok(nbJoined.includes('/isolate-vocals'));
+  assert.ok(nbJoined.includes('/v1/voices/worker-register'));
 
   // Deleted orphan background assets must stay gone
   for (const orphan of ['bg-source.png', 'bg.jpg', 'bg-wide.jpg', 'bg-alt-purple.jpg']) {

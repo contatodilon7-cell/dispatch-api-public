@@ -5012,7 +5012,10 @@
       const playAttrs = mediaUrl
         ? `data-wa-audio="${esc(mediaUrl)}" title="Ouvir áudio"`
         : 'disabled title="Áudio já transcrito"';
-      return `<div class="lc-ptt-ios"><button class="lc-ptt-play-btn" type="button" ${playAttrs} aria-label="Reproduzir áudio"></button><div class="lc-ptt-mid"><div class="lc-ptt-wave" aria-hidden="true">${bars}</div><div class="lc-ptt-subrow"><span class="lc-ptt-dur mono">${esc(dur)}</span>${footHtml}</div></div>${pttAv}</div>${transcript ? `<div class="lc-ptt-transcript">${esc(transcript)}</div>` : ''}`;
+      const cloneChatBtn = mediaUrl && mediaUrl.includes('/v1/chatbot/media/')
+        ? `<button class="link-btn" type="button" data-wa-clone-audio="${esc(mediaUrl)}" data-wa-clone-name="${esc(activeThread?.name || activeThread?.phone || 'Voz WA')}" style="font-size:0.65rem;padding:1px 5px;margin-left:4px;opacity:0.85" title="Extrair e clonar esta voz pro Estúdio">Clonar</button>`
+        : '';
+      return `<div class="lc-ptt-ios"><button class="lc-ptt-play-btn" type="button" ${playAttrs} aria-label="Reproduzir áudio"></button><div class="lc-ptt-mid"><div class="lc-ptt-wave" aria-hidden="true">${bars}</div><div class="lc-ptt-subrow"><span class="lc-ptt-dur mono">${esc(dur)}</span>${cloneChatBtn}${footHtml}</div></div>${pttAv}</div>${transcript ? `<div class="lc-ptt-transcript">${esc(transcript)}</div>` : ''}`;
     }
 
     // 4. Mensagem de texto padrão WhatsApp iOS — sem quebras de linha no HTML para não inflar o balão
@@ -5266,8 +5269,42 @@
     }
   }
 
-  // Click delegation inside WhatsApp screen: zoom photos/avatars + play voice notes
-  $('liveChatMessages')?.addEventListener('click', (ev) => {
+  // Click delegation inside WhatsApp screen: zoom photos/avatars + play voice notes + 1-click clone voice
+  $('liveChatMessages')?.addEventListener('click', async (ev) => {
+    const cloneBtn = ev.target?.closest?.('[data-wa-clone-audio]');
+    if (cloneBtn) {
+      ev.stopPropagation();
+      const rawUrl = String(cloneBtn.dataset.waCloneAudio || '');
+      const fileName = rawUrl.split('/').pop()?.split('?')[0] || '';
+      if (!fileName) return;
+      const defaultName = `Voz ${String(cloneBtn.dataset.waCloneName || 'WhatsApp').trim().slice(0, 32)}`;
+      const chosen = window.prompt('Nome para salvar esta voz clonada no Estúdio:', defaultName);
+      if (chosen === null) return;
+      cloneBtn.disabled = true;
+      const prevTxt = cloneBtn.textContent;
+      cloneBtn.textContent = '…';
+      try {
+        const r = await fetch('/v1/voices/clone-from-chat', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mediaFile: fileName, name: chosen.trim() || defaultName }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !data.ok) {
+          toast(data.error || 'Não foi possível clonar este áudio.', 'err');
+        } else {
+          toast(`Voz "${data.profile?.name || chosen}" salva no Estúdio de Voz!`, 'ok');
+          window.DispatchVoice?.loadAll?.();
+        }
+      } catch {
+        toast('Erro de conexão ao clonar áudio do chat.', 'err');
+      } finally {
+        cloneBtn.disabled = false;
+        cloneBtn.textContent = prevTxt;
+      }
+      return;
+    }
     const zoomImg = ev.target?.closest?.('[data-wa-zoom]');
     if (zoomImg) {
       openWaLightbox(zoomImg.dataset.waZoom, zoomImg.dataset.waCap || '');

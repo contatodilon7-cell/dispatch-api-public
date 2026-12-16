@@ -295,4 +295,36 @@ test('E2E HTTP: Auth, Plan Gates (Teste/Semanal/Mensal/Pro/Manual), 2FA, Webhook
   assert.equal(meAfter2.data.authenticated, false, 'Other session must be unauthenticated after change-password');
   const voicesAfter2 = await httpJson('/v1/voices', { cookie: mensalCookie2 });
   assert.equal(voicesAfter2.status, 401, 'Other session must receive 401 on protected routes after change-password');
+
+  // 12. v4.8.0: Voice Spy plan gate + Kaggle notebook + Cinema GPU Worker auto-registration
+  const spyTeste = await httpJson('/v1/voices/spy-extract', {
+    method: 'POST',
+    cookie: cliTeste.cookie,
+    body: { url: 'https://example.com/a.mp4' },
+  });
+  assert.equal(spyTeste.status, 403, 'Voice Spy must be gated to Mensal+');
+
+  const spyEmpty = await httpJson('/v1/voices/spy-extract', {
+    method: 'POST',
+    cookie: cliMensal.cookie,
+    body: {},
+  });
+  assert.equal(spyEmpty.status, 400, 'Voice Spy with empty input must return 400');
+
+  const nbRes = await fetch(`${BASE}/v1/voices/kaggle-notebook`, { headers: { Cookie: adminCookie } });
+  assert.equal(nbRes.status, 200);
+  const nbJson = await nbRes.json();
+  assert.equal(nbJson.nbformat, 4);
+
+  const wReg = await httpJson('/v1/voices/worker-register', {
+    method: 'POST',
+    cookie: adminCookie,
+    body: { url: 'https://cinema-test.trycloudflare.com/tts', apiKey: 'sec_123', model: 'chatterbox-cinema', gpu: 'Tesla T4 x2' },
+  });
+  assert.equal(wReg.status, 200);
+  assert.equal(wReg.data.registered, true);
+
+  const adminVoicesAfter = await httpJson('/v1/voices', { cookie: adminCookie });
+  assert.equal(adminVoicesAfter.data.engine.workerOnline, true);
+  assert.equal(adminVoicesAfter.data.engine.customUrl, 'https://cinema-test.trycloudflare.com/tts');
 });
