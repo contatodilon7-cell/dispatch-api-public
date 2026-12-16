@@ -728,7 +728,17 @@ export function createChatbotEngine({
       }
       const dir = s.mode === 'chatbot' ? 'bot' : s.mode === 'chatbot_manual' ? 'manual' : 'campaign';
       const mk = String(s.mediaKind || '').toLowerCase();
-      const normalizedMediaType = mk.includes('image') ? 'image' : mk.includes('audio') ? 'audio' : mk.includes('video') ? 'video' : mk.includes('document') ? 'document' : '';
+      const normalizedMediaType = mk.includes('sticker')
+        ? 'sticker'
+        : mk.includes('image')
+          ? 'image'
+          : mk.includes('audio')
+            ? 'audio'
+            : mk.includes('video')
+              ? 'video'
+              : mk.includes('document')
+                ? 'document'
+                : '';
       t.messages.push({
         id: `out:${s.id}`,
         dir,
@@ -756,10 +766,14 @@ export function createChatbotEngine({
       const friendlyPreview = last.mediaType === 'image' && (!rawLastText || rawLastText === '[image]')
         ? '📷 Foto'
         : last.mediaType === 'sticker' && (!rawLastText || rawLastText === '[sticker]')
-          ? 'Figurinha'
+          ? '💟 Figurinha'
           : last.mediaType === 'audio' && (!rawLastText || rawLastText === '[audio]')
             ? '🎤 Mensagem de voz'
-            : rawLastText.slice(0, 120);
+            : last.mediaType === 'video' && (!rawLastText || rawLastText === '[video]')
+              ? '🎥 Vídeo'
+              : last.mediaType === 'document' && (!rawLastText || rawLastText === '[document]')
+                ? '📄 Documento'
+                : (rawLastText || '💬 Mensagem').slice(0, 120);
       const isAnsweringNow = qState.running && qState.activeKey === t.key;
       const qIdx = qState.queueKeys.indexOf(t.key);
       const queuePos = isAnsweringNow ? 0 : (qIdx >= 0 ? qIdx + 1 : -1);

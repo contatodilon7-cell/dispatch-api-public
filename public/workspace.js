@@ -80,6 +80,7 @@
     authState.allowWebKeyLogin = allowed !== false;
     authState.publicSignupEnabled = publicSignup !== false;
     if ($('btnToggleLoginMode')) $('btnToggleLoginMode').style.display = authState.allowWebKeyLogin ? '' : 'none';
+    if ($('btnLoginKeyToggle')) $('btnLoginKeyToggle').style.display = authState.allowWebKeyLogin ? '' : 'none';
     if ($('btnToggleRegisterMode')) $('btnToggleRegisterMode').style.display = authState.publicSignupEnabled ? '' : 'none';
     if (!authState.allowWebKeyLogin && loginWithKeyMode) {
       setLoginMode(false, false);
@@ -99,6 +100,7 @@
     if ($('loginModeTabs')) $('loginModeTabs').style.display = '';
     if ($('login2faWrap')) $('login2faWrap').style.display = 'none';
     if ($('btnToggleRegisterMode')) $('btnToggleRegisterMode').textContent = registerMode ? 'Já tenho conta (Entrar)' : 'Criar conta';
+    if ($('btnLoginKeyToggle')) $('btnLoginKeyToggle').textContent = 'Entrar com chave';
     setSt($('loginStatus'), '', '');
     if (focusInput) {
       if (registerMode) $('regUsername')?.focus();
@@ -138,6 +140,7 @@
     if ($('tabLoginEmail')) $('tabLoginEmail').setAttribute('aria-selected', String(!loginWithKeyMode));
     if ($('tabLoginKey')) $('tabLoginKey').setAttribute('aria-selected', String(loginWithKeyMode));
     if ($('btnToggleRegisterMode')) $('btnToggleRegisterMode').textContent = 'Criar conta';
+    if ($('btnLoginKeyToggle')) $('btnLoginKeyToggle').textContent = loginWithKeyMode ? 'Entrar com e-mail' : 'Entrar com chave';
     if ($('loginModeHint')) $('loginModeHint').textContent = loginWithKeyMode ? 'Acesso via chave da conta' : 'Sessão protegida por conta';
     setSt($('loginStatus'), '', '');
     if (focusInput) {
@@ -536,6 +539,7 @@
 
   $('btnToggleRegisterMode')?.addEventListener('click', () => setRegisterMode(!registerMode));
   $('btnToggleLoginMode')?.addEventListener('click', () => setLoginMode(!loginWithKeyMode));
+  $('btnLoginKeyToggle')?.addEventListener('click', () => setLoginMode(!loginWithKeyMode));
   $('tabLoginEmail')?.addEventListener('click', () => setLoginMode(false));
   $('tabLoginKey')?.addEventListener('click', () => setLoginMode(true));
 
@@ -5106,7 +5110,7 @@
                   <span class="livechat-thread-time${showUnread ? ' is-fresh' : ''}">${esc(fmtWaListTime(t.lastAt))}</span>
                 </span>
                 <span class="livechat-thread-mid">
-                  <span class="livechat-thread-preview">${previewPrefix}${esc(t.lastPreview || '')}</span>
+                  <span class="livechat-thread-preview">${previewPrefix}${esc(t.lastPreview || '💬 Mensagem')}</span>
                   ${statusDot}
                 </span>
               </span>
@@ -5555,6 +5559,36 @@
     if ($('btnSendLiveChatReply')) $('btnSendLiveChatReply').style.display = showSend ? '' : 'none';
     if ($('btnLiveChatVoiceToggle')) $('btnLiveChatVoiceToggle').style.display = showSend ? 'none' : '';
   }
+
+  // Native WhatsApp Emoji Picker inside iPhone composer
+  $('btnLiveChatEmoji')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const tray = $('liveChatEmojiTray');
+    if (!tray) return;
+    const isOpen = tray.style.display !== 'none';
+    tray.style.display = isOpen ? 'none' : '';
+  });
+  $('liveChatEmojiGrid')?.addEventListener('click', (ev) => {
+    const btn = ev.target?.closest?.('[data-lc-emoji]');
+    if (!btn) return;
+    const emoji = btn.dataset.lcEmoji || '';
+    const inp = $('liveChatReplyInput');
+    if (!inp || !emoji) return;
+    const start = inp.selectionStart ?? inp.value.length;
+    const end = inp.selectionEnd ?? inp.value.length;
+    inp.value = inp.value.slice(0, start) + emoji + inp.value.slice(end);
+    const nextPos = start + emoji.length;
+    inp.focus();
+    try { inp.setSelectionRange(nextPos, nextPos); } catch {}
+    syncLiveChatComposerButtons();
+  });
+  document.addEventListener('click', (ev) => {
+    const tray = $('liveChatEmojiTray');
+    if (!tray || tray.style.display === 'none') return;
+    if (!ev.target?.closest?.('#liveChatEmojiTray') && !ev.target?.closest?.('#btnLiveChatEmoji')) {
+      tray.style.display = 'none';
+    }
+  });
 
   function clearLiveChatMedia() {
     if (liveChatPendingMedia?.previewUrl) {

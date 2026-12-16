@@ -15,7 +15,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp?v=2" />
   <link rel="stylesheet" href="/styles.css?v=25" />
-  <link rel="stylesheet" href="/hybrid.css?v=77" />
+  <link rel="stylesheet" href="/hybrid.css?v=78" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -2758,11 +2758,49 @@
                           <button id="btnQuickBarNext" class="ip18-qnav" type="button" title="Rolar para direita" aria-label="Rolar respostas rápidas para direita">&#8250;</button>
                         </div>
 
+                        <div id="liveChatEmojiTray" class="ip18-emoji-tray" style="display:none" role="dialog" aria-label="Escolher emoji">
+                          <div class="ip18-emoji-grid" id="liveChatEmojiGrid">
+                            <button type="button" data-lc-emoji="😂">😂</button>
+                            <button type="button" data-lc-emoji="❤️">❤️</button>
+                            <button type="button" data-lc-emoji="🔥">🔥</button>
+                            <button type="button" data-lc-emoji="💸">💸</button>
+                            <button type="button" data-lc-emoji="💰">💰</button>
+                            <button type="button" data-lc-emoji="🚀">🚀</button>
+                            <button type="button" data-lc-emoji="✅">✅</button>
+                            <button type="button" data-lc-emoji="🙏">🙏</button>
+                            <button type="button" data-lc-emoji="👍">👍</button>
+                            <button type="button" data-lc-emoji="👏">👏</button>
+                            <button type="button" data-lc-emoji="😍">😍</button>
+                            <button type="button" data-lc-emoji="😎">😎</button>
+                            <button type="button" data-lc-emoji="🤝">🤝</button>
+                            <button type="button" data-lc-emoji="😉">😉</button>
+                            <button type="button" data-lc-emoji="😅">😅</button>
+                            <button type="button" data-lc-emoji="🥰">🥰</button>
+                            <button type="button" data-lc-emoji="💯">💯</button>
+                            <button type="button" data-lc-emoji="⚡">⚡</button>
+                            <button type="button" data-lc-emoji="🎉">🎉</button>
+                            <button type="button" data-lc-emoji="🤑">🤑</button>
+                            <button type="button" data-lc-emoji="😁">😁</button>
+                            <button type="button" data-lc-emoji="🤩">🤩</button>
+                            <button type="button" data-lc-emoji="👌">👌</button>
+                            <button type="button" data-lc-emoji="🙌">🙌</button>
+                            <button type="button" data-lc-emoji="💪">💪</button>
+                            <button type="button" data-lc-emoji="👀">👀</button>
+                            <button type="button" data-lc-emoji="📲">📲</button>
+                            <button type="button" data-lc-emoji="📦">📦</button>
+                            <button type="button" data-lc-emoji="⭐">⭐</button>
+                            <button type="button" data-lc-emoji="🇧🇷">🇧🇷</button>
+                            <button type="button" data-lc-emoji="😊">😊</button>
+                            <button type="button" data-lc-emoji="🤔">🤔</button>
+                          </div>
+                        </div>
+
                         <div id="liveChatComposer" class="ip18-wa-composer livechat-composer" style="display:none">
                           <input id="liveChatMediaInput" type="file" accept="image/*,video/*,application/pdf,.doc,.docx" style="display:none" />
                           <button id="btnLiveChatAttach" class="ip18-wa-icon-btn" type="button" title="Enviar foto, vídeo ou PDF" aria-label="Anexar mídia">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                           </button>
+                          <button id="btnLiveChatEmoji" class="ip18-wa-icon-btn is-emoji" type="button" title="Inserir emoji" aria-label="Inserir emoji">😊</button>
                           <button id="btnLiveChatAiSuggest" class="ip18-wa-icon-btn is-ai" type="button" title="Sugerir resposta humanizada com IA baseada na página e conversa" aria-label="Sugerir resposta com IA">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z"/><path d="M5 19l1-2.5L8.5 15.5 6 14.5 5 12l-1 2.5L1.5 15.5 4 16.5 5 19z"/></svg>
                           </button>
@@ -4148,6 +4186,11 @@
           <button class="choice-btn" type="button" data-stage-overlay-opt="checker" aria-pressed="true">Checker lateral</button>
           <button class="choice-btn" type="button" data-stage-overlay-opt="limpo" aria-pressed="false">Só Arte pura</button>
         </div>
+
+        <div class="field" style="margin-top:12px;margin-bottom:0">
+          <label for="cfgMotto">Lema / frase BR</label>
+          <input id="cfgMotto" type="text" maxlength="40" value="ORDEM E PROGRESSO" placeholder="Ex.: ORDEM E PROGRESSO" />
+        </div>
       </div>
 
       <div class="drawer-group theme-owner-only stealth-hide-section">
@@ -4185,15 +4228,9 @@
           <button class="choice-btn" type="button" data-flag-bar-opt="off" aria-pressed="false">Desligado</button>
         </div>
 
-        <div class="grid-2" style="margin-top:14px">
-          <div class="field" style="margin-bottom:0">
-            <label for="cfgTag">Selo / assinatura</label>
-            <input id="cfgTag" type="text" maxlength="18" value="(J) · YUBA" />
-          </div>
-          <div class="field" style="margin-bottom:0">
-            <label for="cfgMotto">Lema / frase BR</label>
-            <input id="cfgMotto" type="text" maxlength="40" value="ORDEM E PROGRESSO" />
-          </div>
+        <div class="field" style="margin-top:14px;margin-bottom:0">
+          <label for="cfgTag">Selo / assinatura</label>
+          <input id="cfgTag" type="text" maxlength="18" value="(J) · YUBA" />
         </div>
       </div>
 
@@ -4676,8 +4713,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=72" defer></script>
-  <script src="/workspace.js?v=51" defer></script>
+  <script src="/app.js?v=73" defer></script>
+  <script src="/workspace.js?v=52" defer></script>
   <script src="/voice-studio.js?v=20" defer></script>
 </body>
 </html>

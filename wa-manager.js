@@ -183,7 +183,7 @@ function computeWarmupState(ch) {
   return { warmupEnabled: true, warmupDay: day, warmupDailyCap: cap, warmupStartedAt: started };
 }
 
-export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onHumanFromMe, onChannelAlert } = {}) {
+export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onHumanFromMe, onHistorySync, onChannelAlert } = {}) {
   const instances = new Map(); // channelId -> wa instance
   const rotateCursor = new Map(); // workspaceId -> int index
   const waExistsCache = new Map(); // `${wsId}:${phone}` -> { exists, ts }
@@ -218,6 +218,9 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onHum
           : undefined,
         onHumanFromMe: onHumanFromMe
           ? (msg) => onHumanFromMe({ channel: ch, workspaceId: ch.workspaceId, ...msg })
+          : undefined,
+        onHistorySync: onHistorySync
+          ? (payload) => onHistorySync({ channel: ch, workspaceId: ch.workspaceId, ...payload })
           : undefined,
         jidCacheGet: (phone) => (store.getCachedJid ? store.getCachedJid(ch.id, phone) : ''),
         jidCacheSet: (phone, jid) => { if (store.setCachedJid) store.setCachedJid(ch.id, phone, jid); },

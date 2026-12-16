@@ -57,11 +57,14 @@ function buildProxyAgent(proxyUrl) {
 
 function unwrapMessage(messageObj) {
   let cur = messageObj;
-  for (let i = 0; i < 4 && cur && typeof cur === 'object'; i++) {
+  for (let i = 0; i < 5 && cur && typeof cur === 'object'; i++) {
     if (cur.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
     else if (cur.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
     else if (cur.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
+    else if (cur.viewOnceMessageV2Extension?.message) cur = cur.viewOnceMessageV2Extension.message;
     else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
+    else if (cur.editedMessage?.message) cur = cur.editedMessage.message;
+    else if (cur.protocolMessage?.editedMessage) cur = cur.protocolMessage.editedMessage;
     else break;
   }
   return cur && typeof cur === 'object' ? cur : {};
@@ -73,7 +76,10 @@ function detectIncomingMediaType(messageObj) {
   if (m.stickerMessage) return 'sticker';
   if (m.documentMessage) return 'document';
   if (m.audioMessage) return 'audio';
-  if (m.videoMessage) return 'video';
+  if (m.videoMessage || m.ptvMessage) return 'video';
+  if (m.reactionMessage) return 'reaction';
+  if (m.locationMessage || m.liveLocationMessage) return 'location';
+  if (m.contactMessage || m.contactsArrayMessage) return 'contact';
   return '';
 }
 
@@ -84,8 +90,28 @@ function extractMessageText(messageObj) {
   if (m.imageMessage?.caption) return String(m.imageMessage.caption);
   if (m.videoMessage?.caption) return String(m.videoMessage.caption);
   if (m.documentMessage?.caption) return String(m.documentMessage.caption);
+  if (m.documentMessage?.fileName) return `📄 ${String(m.documentMessage.fileName)}`;
   if (m.buttonsResponseMessage?.selectedDisplayText) return String(m.buttonsResponseMessage.selectedDisplayText);
+  if (m.templateButtonReplyMessage?.selectedDisplayText) return String(m.templateButtonReplyMessage.selectedDisplayText);
   if (m.listResponseMessage?.title) return String(m.listResponseMessage.title);
+  if (m.interactiveResponseMessage?.body?.text) return String(m.interactiveResponseMessage.body.text);
+  if (m.reactionMessage) {
+    const emoji = String(m.reactionMessage.text || '').trim();
+    return emoji ? `Reagiu com ${emoji}` : '';
+  }
+  if (m.protocolMessage && Number(m.protocolMessage.type) === 0) return '🚫 Mensagem apagada';
+  if (m.locationMessage || m.liveLocationMessage) {
+    const loc = m.locationMessage || m.liveLocationMessage;
+    const label = [loc.name, loc.address].filter(Boolean).join(' · ');
+    return label ? `📍 ${label}` : '📍 Localização enviada';
+  }
+  if (m.contactMessage?.displayName) return `👤 Contato: ${String(m.contactMessage.displayName)}`;
+  if (m.contactsArrayMessage?.contacts?.length) {
+    const names = m.contactsArrayMessage.contacts.map((c) => c?.displayName).filter(Boolean).slice(0, 3).join(', ');
+    return names ? `👤 Contatos: ${names}` : '👤 Contatos compartilhados';
+  }
+  const poll = m.pollCreationMessage || m.pollCreationMessageV2 || m.pollCreationMessageV3;
+  if (poll?.name) return `📊 Enquete: ${String(poll.name)}`;
   return '';
 }
 
@@ -141,6 +167,7 @@ export function createWhatsAppChannel({
   channelTag = '',
   onIncomingMessage,
   onHumanFromMe,
+  onHistorySync,
   onSoftBanDetected,
   onConnectionChange,
   jidCacheGet,
@@ -490,7 +517,7 @@ export function createWhatsAppChannel({
           enqueueSaveCreds(saveCreds);
         });
 
-        // Captura leve de metadados do historico (contagem de chats e data mais antiga, zero texto salvo)
+        // Captura metadados + sincroniza mensagens recentes do histórico do WhatsApp no painel
         sock.ev.on('messaging-history.set', ({ chats = [], contacts = [], messages = [] } = {}) => {
           try {
             if (state.sock !== sock || state.stopped || state.yielded) return;
@@ -498,15 +525,40 @@ export function createWhatsAppChannel({
             let privChats = 0;
             let oldestSec = Number(prev.oldestTimestampSec || 0);
             const minValidSec = 1262304000; // 2010-01-01
+            const contactNames = new Map();
+            for (const ct of (Array.isArray(contacts) ? contacts : [])) {
+              const cid = String(ct?.id || '');
+              const cname = String(ct?.notify || ct?.name || ct?.verifiedName || '').trim();
+              if (cid && cname) contactNames.set(cid, cname);
+            }
             for (const c of chats) {
               const id = String(c?.id || '');
               if (id && !id.endsWith('@g.us') && id !== 'status@broadcast') privChats += 1;
+              if (id && c?.name && !contactNames.has(id)) contactNames.set(id, String(c.name).trim());
               const ts = Number(c?.conversationTimestamp?.low || c?.conversationTimestamp || 0);
               if (ts > minValidSec && (!oldestSec || ts < oldestSec)) oldestSec = ts;
             }
+            const syncItems = [];
             for (const m of messages) {
               const ts = Number(m?.messageTimestamp?.low || m?.messageTimestamp || 0);
               if (ts > minValidSec && (!oldestSec || ts < oldestSec)) oldestSec = ts;
+              const rjid = String(m?.key?.remoteJid || '');
+              if (!rjid || rjid.endsWith('@g.us') || rjid === 'status@broadcast') continue;
+              const phone = extractSenderDigits(m);
+              if (!phone || !m?.message) continue;
+              const text = extractMessageText(m.message).trim();
+              const mediaType = detectIncomingMediaType(m.message);
+              if (!text && !mediaType) continue;
+              const at = ts > 1000000000 ? new Date(ts * 1000).toISOString() : new Date().toISOString();
+              syncItems.push({
+                phone,
+                fromMe: Boolean(m.key?.fromMe),
+                pushName: String(m.pushName || contactNames.get(rjid) || '').trim(),
+                text,
+                mediaType,
+                messageId: String(m.key?.id || ''),
+                at,
+              });
             }
             writeJsonSafe(historyMetaFile, {
               chatsCount: Math.max(Number(prev.chatsCount || 0), privChats),
@@ -514,6 +566,10 @@ export function createWhatsAppChannel({
               oldestTimestampSec: oldestSec,
               updatedAt: new Date().toISOString(),
             });
+            if (syncItems.length && typeof onHistorySync === 'function') {
+              syncItems.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+              Promise.resolve(onHistorySync({ items: syncItems.slice(-160) })).catch(() => {});
+            }
           } catch {}
         });
 
@@ -538,47 +594,22 @@ export function createWhatsAppChannel({
           }
         });
 
-        // Escuta de respostas recebidas (Auto-Stop de cadencia + Auto Opt-Out + Human fromMe Auto-Pause)
+        // Escuta de respostas recebidas + sincronização total de mensagens/mídias do celular (fromMe & append)
         sock.ev.on('messages.upsert', async (upsert) => {
           if (state.sock !== sock || state.stopped || state.yielded) return;
-          if (upsert?.type && upsert.type !== 'notify') return;
+          const isAppendSync = upsert?.type === 'append';
+          if (upsert?.type && upsert.type !== 'notify' && !isAppendSync) return;
           const msgs = Array.isArray(upsert?.messages) ? upsert.messages : [];
           for (const msg of msgs) {
             try {
-              if (!msg || !msg.key) continue;
+              if (!msg || !msg.key || !msg.message) continue;
               const rjid = String(msg.key.remoteJid || '');
               if (!rjid || rjid.endsWith('@g.us') || rjid === 'status@broadcast') continue;
-              if (msg.key.fromMe) {
-                const msgId = String(msg.key.id || '').trim();
-                if (msgId && !outboundSystemMsgIds.has(msgId) && typeof onHumanFromMe === 'function') {
-                  const humanTargetPhone = extractSenderDigits(msg);
-                  if (humanTargetPhone) {
-                    const humanText = extractMessageText(msg.message).trim();
-                    Promise.resolve(onHumanFromMe({
-                      phone: humanTargetPhone,
-                      text: humanText,
-                      messageId: msgId,
-                      at: new Date().toISOString(),
-                    })).catch(() => {});
-                  }
-                }
-                continue;
-              }
-              if (!onIncomingMessage) continue;
-              const phone = extractSenderDigits(msg);
-              if (!phone) continue;
-              if (rjid) {
-                phoneToJidMap.set(phone, rjid);
-                if (msg.key.remoteJidAlt && String(msg.key.remoteJidAlt).includes('@')) {
-                  phoneToJidMap.set(`${phone}:alt`, String(msg.key.remoteJidAlt));
-                }
-                if (phoneToJidMap.size > 1000) {
-                  const fk = phoneToJidMap.keys().next().value;
-                  if (fk) phoneToJidMap.delete(fk);
-                }
-              }
+
               const text = extractMessageText(msg.message).trim();
               const mediaType = detectIncomingMediaType(msg.message);
+              if (!text && !mediaType) continue;
+
               const unwrapped = unwrapMessage(msg.message);
               const audMsg = mediaType === 'audio' ? unwrapped.audioMessage : null;
               const imgMsg = mediaType === 'image' ? unwrapped.imageMessage : null;
@@ -619,6 +650,57 @@ export function createWhatsAppChannel({
               const at = Number.isFinite(tsRaw) && tsRaw > 1000000000
                 ? new Date(tsRaw * 1000).toISOString()
                 : new Date().toISOString();
+
+              if (msg.key.fromMe) {
+                const msgId = String(msg.key.id || '').trim();
+                if (msgId && !outboundSystemMsgIds.has(msgId)) {
+                  const humanTargetPhone = extractSenderDigits(msg);
+                  if (humanTargetPhone) {
+                    if (isAppendSync && typeof onHistorySync === 'function') {
+                      Promise.resolve(onHistorySync({
+                        items: [{ phone: humanTargetPhone, fromMe: true, pushName: '', text, mediaType, messageId: msgId, at }],
+                      })).catch(() => {});
+                    } else if (typeof onHumanFromMe === 'function') {
+                      Promise.resolve(onHumanFromMe({
+                        phone: humanTargetPhone,
+                        text,
+                        mediaType,
+                        mediaMimetype,
+                        downloadMedia,
+                        audioSeconds,
+                        audioMimetype,
+                        downloadAudio,
+                        messageId: msgId,
+                        at,
+                      })).catch(() => {});
+                    }
+                  }
+                }
+                continue;
+              }
+
+              const phone = extractSenderDigits(msg);
+              if (!phone) continue;
+              if (rjid) {
+                phoneToJidMap.set(phone, rjid);
+                if (msg.key.remoteJidAlt && String(msg.key.remoteJidAlt).includes('@')) {
+                  phoneToJidMap.set(`${phone}:alt`, String(msg.key.remoteJidAlt));
+                }
+                if (phoneToJidMap.size > 1000) {
+                  const fk = phoneToJidMap.keys().next().value;
+                  if (fk) phoneToJidMap.delete(fk);
+                }
+              }
+
+              if (isAppendSync) {
+                if (typeof onHistorySync === 'function') {
+                  Promise.resolve(onHistorySync({
+                    items: [{ phone, fromMe: false, pushName: String(msg.pushName || '').trim(), text, mediaType, messageId: String(msg.key.id || ''), at }],
+                  })).catch(() => {});
+                }
+                continue;
+              }
+              if (!onIncomingMessage) continue;
               Promise.resolve(
                 onIncomingMessage({
                   phone,
@@ -865,13 +947,18 @@ export function createWhatsAppChannel({
       closeSocketQuietly();
       state.status = 'starting';
       await start();
-      await new Promise((r) => setTimeout(r, 1400));
+      for (let w = 0; w < 7 && (!state.sock || typeof state.sock.requestPairingCode !== 'function'); w++) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
     }
     if (!state.sock || typeof state.sock.requestPairingCode !== 'function') {
       throw new Error('Socket WhatsApp indisponível para gerar código agora. Tente novamente.');
     }
+    const rawCode = await Promise.race([
+      state.sock.requestPairingCode(clean),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('Tempo esgotado ao gerar código no WhatsApp. Tente novamente.')), 20_000)),
+    ]);
     state.lastPairingReqAt = Date.now();
-    const rawCode = await state.sock.requestPairingCode(clean);
     const codeStr = String(rawCode || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
     const formatted = codeStr.length === 8 ? `${codeStr.slice(0, 4)}-${codeStr.slice(4)}` : codeStr;
     return { ok: true, code: formatted, raw: codeStr, phone: clean };

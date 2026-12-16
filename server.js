@@ -386,26 +386,107 @@ const waManager = createWhatsAppManager({
   dataDir: DATA_DIR,
   store,
   onIncomingMessage: handleIncomingWhatsAppReply,
-  onHumanFromMe: ({ workspaceId, channel, phone, text, at }) => {
+  onHumanFromMe: async ({ workspaceId, channel, phone, text = '', mediaType = '', mediaMimetype = '', downloadMedia = null, audioSeconds = 0, audioMimetype = '', downloadAudio = null, at }) => {
     try {
       if (chatbot && typeof chatbot.pauseContact === 'function' && phone) {
         chatbot.pauseContact(workspaceId, phone, 45);
       }
-      if (phone && text) {
+      if (!phone) return;
+      let savedMediaFile = '';
+      if ((mediaType === 'image' || mediaType === 'sticker') && typeof downloadMedia === 'function') {
+        try {
+          const buf = await downloadMedia();
+          if (buf && buf.length >= 120) {
+            const mLow = String(mediaMimetype || '').toLowerCase();
+            const ext = mLow.includes('png') ? '.png' : mLow.includes('webp') ? '.webp' : mLow.includes('gif') ? '.gif' : '.jpg';
+            savedMediaFile = saveIncomingChatMedia(workspaceId, buf, ext);
+          }
+        } catch {}
+      } else if (mediaType === 'audio' && typeof downloadAudio === 'function') {
+        try {
+          const buf = await downloadAudio();
+          if (buf && buf.length >= 250 && buf.length <= 8 * 1024 * 1024) {
+            const mLow = String(audioMimetype || 'audio/ogg').toLowerCase();
+            const ext = mLow.includes('mpeg') || mLow.includes('mp3') ? '.mp3' : mLow.includes('mp4') || mLow.includes('m4a') ? '.m4a' : mLow.includes('wav') ? '.wav' : '.ogg';
+            savedMediaFile = saveIncomingChatMedia(workspaceId, buf, ext);
+          }
+        } catch {}
+      }
+      const cleanText = String(text || '').trim();
+      const displayMsg = mediaType === 'audio'
+        ? `[Áudio${audioSeconds ? ` ${audioSeconds}s` : ''}]${cleanText ? ` ${cleanText}` : ''}`
+        : (cleanText || (mediaType ? `[${mediaType}]` : ''));
+      if (displayMsg) {
         store.appendSendLog(workspaceId, {
           channelId: channel?.id || '',
           at: at || new Date().toISOString(),
           phone,
           name: '',
           occasion: 'humano_celular',
-          message: text.slice(0, 1200),
+          message: displayMsg.slice(0, 1200),
           source: 'phone_human',
           ok: true,
           status: 200,
           response: 'human_from_me_autopause_45m',
           mode: 'chatbot_manual',
           provider: 'whatsapp',
+          mediaKind: mediaType || '',
+          mediaFile: savedMediaFile,
         });
+      }
+    } catch {}
+  },
+  onHistorySync: ({ workspaceId, channel, items = [] }) => {
+    try {
+      const ws = store.getWorkspaceById(workspaceId);
+      if (!ws || !Array.isArray(items) || !items.length) return;
+      const existingIn = store.listIncomingReplies(ws.id, 300) || [];
+      const existingOut = store.listSendLogs(ws.id, 300) || [];
+      const seen = new Set();
+      for (const r of existingIn) {
+        seen.add(`in:${String(r.phone || '').slice(-8)}:${String(r.createdAt || '').slice(0, 16)}:${String(r.text || '').slice(0, 40)}`);
+      }
+      for (const s of existingOut) {
+        seen.add(`out:${String(s.phone || '').slice(-8)}:${String(s.at || '').slice(0, 16)}:${String(s.message || '').slice(0, 40)}`);
+      }
+      for (const it of items) {
+        const cleanPhone = normalizePhone(it.phone, ws.phonePrefix || '55') || String(it.phone || '').replace(/\D/g, '');
+        if (!cleanPhone) continue;
+        const msgText = String(it.text || '').trim() || (it.mediaType ? `[${it.mediaType}]` : '');
+        if (!msgText) continue;
+        const at = it.at || new Date().toISOString();
+        const sig = `${it.fromMe ? 'out' : 'in'}:${cleanPhone.slice(-8)}:${at.slice(0, 16)}:${msgText.slice(0, 40)}`;
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        if (it.fromMe) {
+          store.appendSendLog(ws.id, {
+            channelId: channel?.id || '',
+            at,
+            phone: cleanPhone,
+            name: it.pushName || '',
+            occasion: 'wa_history_sync',
+            message: msgText.slice(0, 1200),
+            source: 'wa_sync',
+            ok: true,
+            status: 200,
+            response: 'wa_history_sync',
+            mode: 'chatbot_manual',
+            provider: 'whatsapp',
+            mediaKind: it.mediaType || '',
+          });
+        } else {
+          store.insertIncomingReply(ws.id, {
+            channelId: channel?.id || '',
+            phone: cleanPhone,
+            pushName: it.pushName || '',
+            text: msgText.slice(0, 1200),
+            mediaType: it.mediaType || '',
+            mediaFile: '',
+            paymentClaim: false,
+            actionTaken: 'wa_sync',
+            createdAt: at,
+          });
+        }
       }
     } catch {}
   },
@@ -1333,7 +1414,7 @@ function lockClientPanelTheme(cfg) {
     bgSrc: bg,
     title: 'DISPATCH',
     tag: '',
-    motto: 'ORDEM E PROGRESSO',
+    motto: base.motto !== undefined ? String(base.motto).trim().slice(0, 40) : 'ORDEM E PROGRESSO',
     logoPreset,
     customLogo: '',
     logoFrame,
@@ -1517,6 +1598,7 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
       method: 'POST',
       headers: cfg.webhook.headers || { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
     });
     const rText = await res.text();
     return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'webhook', channelId: '', mediaKind: effectiveMediaKind, voiceMeta };
@@ -1528,6 +1610,7 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: phone, text: outboundText || text, parse_mode: cfg.telegram.parseMode || undefined }),
+      signal: AbortSignal.timeout(15_000),
     });
     const rText = await res.text();
     return { ok: res.ok, status: res.status, response: rText.slice(0, 2000), provider: 'telegram', channelId: '', mediaKind: effectiveMediaKind, voiceMeta };
@@ -2000,8 +2083,8 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
           activePick = nextPick;
         }
       }
-      if (!result.ok && (result.status === 429 || result.status === 503)) {
-        // Protecao anti-queima de lista: teto diario, circuit-breaker ou chip desconectado pausa a fila mantendo o contato na fila
+      if (!result.ok && (result.status === 429 || result.status === 503 || (result.status === 502 && camp.voice?.enabled))) {
+        // Protecao anti-queima de lista: teto diario, circuit-breaker, chip offline ou motor de voz offline pausa a fila mantendo o contato na fila
         const pauseReason = `Pausa automática de segurança: ${String(result.response || 'canal indisponível ou limite atingido')}`;
         store.updateCampaignItem(item.id, { status: 'queued', error: pauseReason });
         store.updateCampaignRow(campaignId, {
@@ -3445,43 +3528,47 @@ app.post('/v1/auth/update-email', requireAuth, (req, res) => {
 
 // Password Recovery (self-service 6-digit code via own connected WhatsApp / admin alert + reset token)
 app.post('/v1/auth/forgot-password', async (req, res) => {
-  const ip = extractClientIp(req);
-  const rl = sec.checkRateLimit('forgot_pw', ip, 5, 15 * 60_000);
-  if (!rl.allowed) {
-    return res.status(429).json({ ok: false, error: 'Muitas tentativas. Aguarde alguns minutos.' });
-  }
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  if (!email || !email.includes('@')) {
-    return res.status(400).json({ ok: false, error: 'Informe um e-mail válido.' });
-  }
-  const genericMsg = 'Se este e-mail estiver cadastrado, enviamos o código de 6 dígitos (no WhatsApp conectado da conta e para o administrador).';
-  const user = store.getUserByEmail(email);
-  if (!user || !user.active) {
-    return res.json({ ok: true, message: genericMsg });
-  }
-  const reset = store.createPasswordReset(user.id, user.workspace_id, user.email, 30);
-  const baseUrl = resolvePublicBaseUrl(req);
-  const resetUrl = baseUrl ? `${baseUrl}/?resetToken=${encodeURIComponent(reset.token)}` : '';
-  let deliveredVia = 'admin';
-
   try {
-    const waRes = await waManager.sendSelfTest(user.workspace_id, {
-      text: `*DISPATCH* · Código de recuperação: *${reset.code}*\nVálido por 30 minutos.${resetUrl ? `\nLink direto: ${resetUrl}` : ''}`,
+    const ip = extractClientIp(req);
+    const rl = sec.checkRateLimit('forgot_pw', ip, 5, 15 * 60_000);
+    if (!rl.allowed) {
+      return res.status(429).json({ ok: false, error: 'Muitas tentativas. Aguarde alguns minutos.' });
+    }
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ ok: false, error: 'Informe um e-mail válido.' });
+    }
+    const genericMsg = 'Se este e-mail estiver cadastrado, enviamos o código de 6 dígitos (no WhatsApp conectado da conta e para o administrador).';
+    const user = store.getUserByEmail(email);
+    if (!user || !user.active) {
+      return res.json({ ok: true, message: genericMsg });
+    }
+    const reset = store.createPasswordReset(user.id, user.workspace_id, user.email, 30);
+    const baseUrl = resolvePublicBaseUrl(req);
+    const resetUrl = baseUrl ? `${baseUrl}/?resetToken=${encodeURIComponent(reset.token)}` : '';
+    let deliveredVia = 'admin';
+
+    try {
+      const waRes = await waManager.sendSelfTest(user.workspace_id, {
+        text: `*DISPATCH* · Código de recuperação: *${reset.code}*\nVálido por 30 minutos.${resetUrl ? `\nLink direto: ${resetUrl}` : ''}`,
+      });
+      if (waRes.ok) deliveredVia = 'whatsapp';
+    } catch {}
+
+    opsAlerts.sendAlert({
+      title: 'Pedido de recuperação de senha',
+      body: `E-mail: ${user.email}\nCódigo (30 min): ${reset.code}${resetUrl ? `\nLink: ${resetUrl}` : ''}\nEnviado no WA do cliente: ${deliveredVia === 'whatsapp' ? 'Sim' : 'Não (chip offline)'}`,
+      throttleKey: `pwreset:${user.id}`,
+      cooldownMs: 60_000,
+    }).catch(() => {});
+
+    return res.json({
+      ok: true,
+      message: genericMsg,
     });
-    if (waRes.ok) deliveredVia = 'whatsapp';
-  } catch {}
-
-  opsAlerts.sendAlert({
-    title: 'Pedido de recuperação de senha',
-    body: `E-mail: ${user.email}\nCódigo (30 min): ${reset.code}${resetUrl ? `\nLink: ${resetUrl}` : ''}\nEnviado no WA do cliente: ${deliveredVia === 'whatsapp' ? 'Sim' : 'Não (chip offline)'}`,
-    throttleKey: `pwreset:${user.id}`,
-    cooldownMs: 60_000,
-  }).catch(() => {});
-
-  return res.json({
-    ok: true,
-    message: genericMsg,
-  });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Erro ao iniciar recuperação de senha.' });
+  }
 });
 
 app.post('/v1/auth/reset-password', (req, res) => {

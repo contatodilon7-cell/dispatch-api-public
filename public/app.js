@@ -657,7 +657,7 @@
       bgSrc: clientBg,
       title: 'DISPATCH',
       tag: '',
-      motto: 'ORDEM E PROGRESSO',
+      motto: stored.motto !== undefined ? String(stored.motto).slice(0, 40) : 'ORDEM E PROGRESSO',
       logoPreset,
       customLogo: '',
       logoFrame,
@@ -1610,7 +1610,7 @@
   $('rngBlur').addEventListener('input', (e) => applyTheme({ ...themeCfg, panelBlur: Number(e.target.value) }));
   $('customAccent').addEventListener('input', (e) => applyTheme({ ...themeCfg, customAccent: e.target.value }));
   $('cfgTag').addEventListener('input', (e) => applyTheme({ ...themeCfg, tag: e.target.value }));
-  $('cfgMotto').addEventListener('input', (e) => applyTheme({ ...themeCfg, motto: e.target.value }));
+  $('cfgMotto').addEventListener('input', (e) => { applyTheme({ ...themeCfg, motto: e.target.value }); scheduleClientThemeSave(); });
 
   $('btnApplyBgUrl').addEventListener('click', () => {
     const u = $('bgUrlInput').value.trim();
