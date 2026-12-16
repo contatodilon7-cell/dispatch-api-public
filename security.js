@@ -231,10 +231,12 @@ export function detectAttackPayload(req, { inspectBody = true } = {}) {
     let serialized = '';
     try {
       const safeClone = { ...req.body };
-      if ('password' in safeClone) safeClone.password = safeClone.password ? '[REDACTED]' : '';
-      if ('currentPassword' in safeClone) safeClone.currentPassword = '[REDACTED]';
-      if ('newPassword' in safeClone) safeClone.newPassword = '[REDACTED]';
-      if ('dataBase64' in safeClone) safeClone.dataBase64 = '[BINARY]';
+      for (const secKey of ['password', 'currentPassword', 'newPassword', 'apiKey', 'customApiKey', 'fishAudioKey', 'stripeSecretKey', 'mpAccessToken', 'telegramBotToken', 'webhookSecret']) {
+        if (secKey in safeClone) safeClone[secKey] = safeClone[secKey] ? '[REDACTED]' : '';
+      }
+      for (const binKey of ['dataBase64', 'audioBase64', 'mediaBase64', 'archiveBase64', 'wavBase64']) {
+        if (binKey in safeClone) safeClone[binKey] = '[BINARY]';
+      }
       serialized = JSON.stringify(safeClone).slice(0, 3000);
     } catch {}
     const bodyHit = checkText(serialized, 'BODY');

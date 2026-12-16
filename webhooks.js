@@ -38,7 +38,15 @@ function firstNonEmpty(obj, paths = []) {
 function formatMoney(val, currency = 'BRL', isCents = false) {
   if (val === undefined || val === null || val === '') return '';
   if (typeof val === 'string' && /[R$€£]|MXN|USD|BRL/i.test(val)) return val.trim();
-  const num = Number(String(val).replace(',', '.'));
+  let raw = String(val).trim().replace(/\s+/g, '');
+  if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(raw)) {
+    raw = raw.replace(/\./g, '').replace(',', '.');
+  } else if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(raw)) {
+    raw = raw.replace(/,/g, '');
+  } else {
+    raw = raw.replace(',', '.');
+  }
+  const num = Number(raw);
   if (!Number.isFinite(num)) return String(val).trim();
   const amount = isCents ? num / 100 : num;
   try {
@@ -210,7 +218,7 @@ export function parseUniversalWebhook({ body, headers = {}, querySource = '', no
     email = firstNonEmpty(payload, ['data.customer.email', 'customer.email', 'data.email', 'email']);
     product = firstNonEmpty(payload, ['data.product.name', 'data.offer.name', 'product.name', 'offer.name']);
     orderRef = firstNonEmpty(payload, ['data.refId', 'data.id', 'id', 'order_id']);
-    const rawCaktoAmt = getPath(payload, 'data.amount') ?? getPath(payload, 'data.baseAmount') ?? getPath(payload, 'amount');
+    const rawCaktoAmt = getPath(payload, 'data.amount') ?? getPath(payload, 'data.baseAmount') ?? getPath(payload, 'amount') ?? getPath(payload, 'data.valor') ?? getPath(payload, 'valor');
     amount = rawCaktoAmt !== undefined && rawCaktoAmt !== null && rawCaktoAmt !== ''
       ? formatMoney(rawCaktoAmt, firstNonEmpty(payload, ['data.currency', 'currency']) || 'BRL', false)
       : '';
@@ -385,8 +393,10 @@ export function computeScheduledTime({ delayMin = 15, windowStart = '08:00', win
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
+      hourCycle: 'h23',
     }).formatToParts(target);
-    const curH = Number(parts.find((p) => p.type === 'hour')?.value || 12);
+    const rawH = Number(parts.find((p) => p.type === 'hour')?.value || 12);
+    const curH = rawH === 24 ? 0 : rawH;
     const curM = Number(parts.find((p) => p.type === 'minute')?.value || 0);
     const curTotal = curH * 60 + curM;
 

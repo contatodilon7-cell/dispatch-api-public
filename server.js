@@ -729,6 +729,13 @@ function phoneMatchKeys(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
   if (!digits) return [];
   const keys = [digits];
+  // Brazil 9th-digit normalization (55 + 2-digit DDD + 9 + 8 digits <-> 55 + 2-digit DDD + 8 digits)
+  if (digits.startsWith('55') && digits.length === 13 && digits[4] === '9') {
+    keys.push(digits.slice(0, 4) + digits.slice(5));
+  } else if (digits.startsWith('55') && digits.length === 12 && /^[6-9]/.test(digits[4])) {
+    keys.push(digits.slice(0, 4) + '9' + digits.slice(4));
+  }
+  // Mexico mobile prefix normalization (521 <-> 52)
   if (digits.startsWith('521') && digits.length === 13) keys.push('52' + digits.slice(3));
   else if (digits.startsWith('52') && digits.length === 12) keys.push('521' + digits.slice(2));
   return keys;
