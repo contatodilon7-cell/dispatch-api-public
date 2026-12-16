@@ -44,7 +44,7 @@
 
   --font-display: "Chakra Petch", system-ui, -apple-system, sans-serif;
   --font-motto: "Cinzel", Georgia, serif;
-  --font-ui: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-ui: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -116,16 +116,11 @@ body {
   background: #000;
   color: var(--ink);
   font-family: var(--font-ui);
-  font-size: 14.5px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.48;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
   overflow: hidden;
-}
-button, input, select, textarea, optgroup {
-  font-family: inherit;
-  letter-spacing: inherit;
 }
 
 .skip-link {
@@ -326,9 +321,9 @@ html[data-logo-frame="livre"] .brand-mark {
 .brand-name {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.28rem;
+  font-size: 1.38rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   line-height: 1;
   color: var(--ink);
@@ -367,9 +362,9 @@ html[data-logo-frame="livre"] .brand-mark {
   padding-left: 12px;
   border-left: 1px solid var(--line-strong);
   font-family: var(--font-motto);
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   line-height: 1;
   white-space: nowrap;
@@ -1374,11 +1369,10 @@ html[data-stage-overlay="checker"] .stage-checker { display: flex; }
 }
 .metric:last-child { border-right: 0; }
 .metric-label {
-  font-family: var(--font-ui);
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: -0.006em;
-  text-transform: none;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   color: var(--ink-3);
   margin-bottom: 3px;
   white-space: nowrap;
@@ -1386,8 +1380,8 @@ html[data-stage-overlay="checker"] .stage-checker { display: flex; }
   text-overflow: ellipsis;
 }
 .metric-val {
-  font-family: var(--font-ui);
-  font-size: 0.98rem;
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   font-feature-settings: "zero" 1, "ss01" 1;
@@ -1481,11 +1475,11 @@ html[data-stage-overlay="checker"] .stage-checker { display: flex; }
   background: transparent;
   border: 0;
   color: var(--ink-3);
-  font-family: var(--font-ui);
-  font-size: 0.9rem;
-  font-weight: 500;
-  letter-spacing: -0.012em;
-  text-transform: none;
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -1601,19 +1595,19 @@ html[data-layout="wide"] .view.active { display: block; }
 .sec-ico svg { width: 17px; height: 17px; display: block; }
 .section-head h2 {
   margin: 0;
-  font-family: var(--font-ui);
-  font-size: clamp(1.05rem, 3.2cqi, 1.28rem);
-  font-weight: 600;
-  letter-spacing: -0.022em;
-  line-height: 1.25;
-  text-transform: none;
+  font-family: var(--font-display);
+  font-size: clamp(0.92rem, 3.2cqi, 1.14rem);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.22;
+  text-transform: uppercase;
   color: var(--ink);
   min-width: 0;
   overflow-wrap: break-word;
 }
 .section-meta {
-  font-family: var(--font-ui);
-  font-size: 0.78rem;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -1627,10 +1621,10 @@ html[data-layout="wide"] .view.active { display: block; }
   margin-bottom: 6px;
   gap: 4px 8px;
 }
-label { display: block; font-size: 0.84rem; font-weight: 500; letter-spacing: -0.006em; color: var(--ink-2); }
+label { display: block; font-size: 0.8rem; font-weight: 500; color: var(--ink-2); }
 .field-meta {
-  font-family: var(--font-ui);
-  font-size: 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -1722,11 +1716,11 @@ select {
 .btn:disabled { opacity: 0.48; cursor: not-allowed; }
 
 .btn-primary {
-  font-family: var(--font-ui);
-  font-size: 0.9rem;
-  font-weight: 600;
-  letter-spacing: -0.012em;
-  text-transform: none;
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
   background: var(--accent);
   color: var(--accent-ink);
   border-color: rgba(255, 255, 255, 0.14);
@@ -2019,7 +2013,7 @@ details.drawer-more summary {
   justify-content: space-between;
   gap: 10px;
 }
-.drawer-head h2 { margin: 0; font-family: var(--font-ui); font-size: 1.2rem; font-weight: 600; letter-spacing: -0.022em; text-transform: none; }
+.drawer-head h2 { margin: 0; font-family: var(--font-display); font-size: 1.16rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
 .drawer-body {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -2184,7 +2178,7 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius
   position: fixed;
   right: 18px;
   bottom: 18px;
-  z-index: 200;
+  z-index: 1600;
   max-width: min(360px, calc(100vw - 36px));
   padding: 11px 14px;
   border-radius: var(--radius-sm);

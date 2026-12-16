@@ -573,7 +573,7 @@ body.auth-loading {
 .auth-overlay {
   position: fixed;
   inset: 0;
-  z-index: 95;
+  z-index: 1400;
   display: none;
   align-items: center;
   justify-content: center;
@@ -607,11 +607,13 @@ body.auth-locked .auth-overlay { display: flex; }
 .auth-art-slot {
   position: absolute;
   left: 39.5833%;
-  top: 65.3186%;
+  top: 63.5%;
   width: 20.8333%;
-  height: 21.4461%;
+  min-height: 21.4461%;
+  max-height: 34%;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
   z-index: 3;
 }
 
@@ -7903,13 +7905,19 @@ html[data-stealth="1"][data-layout="wide"] .console-body {
 }
 
 /* Top-level form views wrapped cleanly as elevated white cards against the cool-slate canvas */
-html[data-stealth="1"] #view-direct.view.active,
+html[data-stealth="1"] #view-disparo.view.active,
 html[data-stealth="1"] #view-fila.view.active {
   background: #FFFFFF !important;
   border: 1px solid #C6D1E0 !important;
   border-radius: 12px !important;
   padding: 20px 24px 24px !important;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.07), 0 4px 12px rgba(15, 23, 42, 0.03) !important;
+}
+/* Never deadlock stealth + peek-art into a blank grey screen */
+html[data-stealth="1"] body.peek-art .console-pane {
+  display: flex !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
 }
 
 /* ── LAYER 2: TELEMETRY KPI STRIP — DISTINCT ELEVATED CARDS ── */
@@ -8552,6 +8560,62 @@ html[data-stealth="1"] #btnDirectMedia:hover {
   border-color: #94A3B8 !important;
   color: #0F172A !important;
 }
+html[data-stealth="1"] .choice-btn[aria-pressed="true"],
+html[data-stealth="1"] .swatch-btn[aria-pressed="true"] {
+  background: #1D4ED8 !important;
+  color: #FFFFFF !important;
+  border-color: #1E40AF !important;
+  box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.28) !important;
+}
+html[data-stealth="1"] .sec-sub-tabs .sec-sub-tab,
+html[data-stealth="1"] .sec-sub-tabs button {
+  color: #334155 !important;
+  background: #F1F5F9 !important;
+  border: 1px solid #CBD5E1 !important;
+}
+html[data-stealth="1"] .sec-sub-tabs .sec-sub-tab[aria-selected="true"],
+html[data-stealth="1"] .sec-sub-tabs button[aria-selected="true"] {
+  color: #FFFFFF !important;
+  background: #1D4ED8 !important;
+  border-color: #1E40AF !important;
+}
+html[data-stealth="1"] .badge-pill.err {
+  background: #FEE2E2 !important;
+  color: #991B1B !important;
+  border-color: #FCA5A5 !important;
+}
+/* Planos & Pacotes KPI cards grid */
+.sec-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(14, 18, 16, 0.72);
+  min-width: 0;
+}
+.sec-kpi-card .sec-kpi-label,
+.sec-kpi-card small {
+  font-size: 0.72rem;
+  color: var(--muted, #9aa69e);
+}
+.sec-kpi-card .sec-kpi-val,
+.sec-kpi-card strong {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--ink, #f4f7f5);
+}
+html[data-stealth="1"] .sec-kpi-card {
+  background: #FFFFFF !important;
+  border: 1px solid #CBD5E1 !important;
+}
+html[data-stealth="1"] .sec-kpi-card strong {
+  color: #0F172A !important;
+}
+html[data-stealth="1"] .sec-kpi-card small {
+  color: #475569 !important;
+}
 html[data-stealth="1"] .btn-danger {
   background: #FEE2E2 !important;
   color: #B91C1C !important;
@@ -8853,7 +8917,7 @@ html[data-stealth="1"] #signupProcessingDesc {
   html[data-stealth="1"][data-layout="wide"] .console-body {
     padding: 12px 10px 28px !important;
   }
-  html[data-stealth="1"] #view-direct.view.active,
+  html[data-stealth="1"] #view-disparo.view.active,
   html[data-stealth="1"] #view-fila.view.active {
     padding: 14px 12px 18px !important;
   }

@@ -228,6 +228,12 @@
     $('accountModal')?.classList.remove('open');
     $('claimLoginModal')?.classList.remove('open');
     $('planModal')?.classList.remove('open');
+    $('mpPixModal')?.classList.remove('open');
+    $('forgotPwModal')?.classList.remove('open');
+    $('focusEditorModal')?.classList.remove('open');
+    $('focusPhonesModal')?.classList.remove('open');
+    stopMpPixPolling();
+    syncImpersonationBanner(null);
     if ($('welcomeStrip')) $('welcomeStrip').style.display = 'none';
     syncWebKeyLoginPolicy(authState.allowWebKeyLogin, authState.publicSignupEnabled);
   }
@@ -240,7 +246,7 @@
     return u.toISOString().slice(0, 10);
   }
 
-  const isUnlimitedChips = (n) => Number(n) >= 999;
+  const isUnlimitedChips = (n) => Number(n) === 0 || Number(n) >= 999;
 
   const PLAN_PRESETS = {
     teste: { planName: 'Teste', planCycle: 'weekly', days: 3, monthlySendLimit: 100, maxChannels: 1, aiMonthlyQuota: 30 },
@@ -341,6 +347,14 @@
 
   function paintSessionBrand(meData, keepTheme) {
     const el = $('brandTagEl');
+    const inStealth = document.documentElement.getAttribute('data-stealth') === '1';
+    if (inStealth) {
+      if (el) {
+        el.textContent = 'CRM';
+        el.style.display = '';
+      }
+      return;
+    }
     if (keepTheme) {
       window.__dispatchSessionTag = '';
       const tag = String($('cfgTag')?.value || '').trim();
@@ -459,7 +473,7 @@
     if (secPollTimer) clearInterval(secPollTimer);
     if (isAdmin) {
       secPollTimer = setInterval(() => {
-        if (authState.authenticated && authState.user?.role === 'admin') {
+        if (document.visibilityState === 'visible' && authState.authenticated && authState.user?.role === 'admin') {
           loadSecurityOverviewAndEvents(true).catch(() => {});
         }
       }, 15000);
@@ -965,10 +979,14 @@
   $('btn2faDisable')?.addEventListener('click', async () => {
     const password = prompt('Confirme sua senha atual para desativar o 2FA:');
     if (!password) return;
-    const code = prompt('Digite o código atual do autenticador (ou código de recuperação):') || '';
+    const code = prompt('Digite o código atual do autenticador (ou código de recuperação):');
+    if (code === null || !String(code).trim()) {
+      setSt($('acc2faStatus'), 'Cancelado — informe o código 2FA para desativar.', 'warn');
+      return;
+    }
     const { res, data } = await apiFetch('/v1/auth/2fa/disable', {
       method: 'POST',
-      body: JSON.stringify({ password, code }),
+      body: JSON.stringify({ password, code: String(code).trim() }),
     });
     if (res.ok && data.ok) {
       setSt($('acc2faStatus'), '2FA desativado.', '');
@@ -2089,9 +2107,13 @@
   $('btnRefreshWh')?.addEventListener('click', loadWebhookEvents);
   $('btnClearWhEvents')?.addEventListener('click', async () => {
     if (!confirm('Limpar histórico de eventos recebidos por webhook?')) return;
-    await apiFetch('/v1/webhooks/events', { method: 'DELETE' });
-    await loadWebhookEvents();
-    toast('Eventos limpos.');
+    const { res, data } = await apiFetch('/v1/webhooks/events', { method: 'DELETE' });
+    if (res.ok && data.ok) {
+      await loadWebhookEvents();
+      toast('Eventos limpos.', 'ok');
+    } else {
+      toast(data?.error || 'Sem permissão para limpar eventos.', 'err');
+    }
   });
 
   $('whEventsList')?.addEventListener('click', async (e) => {
@@ -2360,9 +2382,11 @@
     const { res, data } = await apiFetch(`/v1/admin/workspaces/${encodeURIComponent(planEditId)}`, {
       method: 'PATCH',
       body: JSON.stringify({
-        planName: preset?.planName || planEditName || 'Manual',
+        status: 'active',
+        planName: level === 'manual' ? 'Manual' : (preset?.planName || planEditName || 'Manual'),
         planCycle: $('editPlanCycle')?.value === 'monthly' ? 'monthly' : 'weekly',
         monthlySendLimit: Number($('editPlanLimit')?.value || 0),
+        aiMonthlyQuota: preset ? preset.aiMonthlyQuota : undefined,
         maxChannels: (() => {
           const v = String($('editPlanChips')?.value ?? '').trim();
           return v === '' ? 1 : Number(v);
@@ -2797,7 +2821,7 @@
   let activeMpPaymentId = '';
   let mpPollTimer = null;
 
-  function fmtBrl(cents) {
+  function fmtBrlCents(cents) {
     const num = Number(cents || 0) / 100;
     try {
       return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -2832,7 +2856,7 @@
     if (raw.includes('teste') || raw.includes('test')) {
       return { level: 1, key: 'teste', badge: 'Nível 1 · Teste', cls: 'is-base' };
     }
-    return { level: 4, key: 'pro', badge: ws.planName || 'Ativo', cls: 'is-active' };
+    return { level: 1, key: 'teste', badge: ws.planName || 'Básico', cls: 'is-base' };
   }
 
   function syncPlanFeatureGates(tier) {
@@ -2932,6 +2956,13 @@
       if (authState.user?.role === 'admin') {
         await Promise.all([loadAdminWorkspaces(), loadAdminBilling()]);
       }
+    } else if (['rejected', 'cancelled', 'canceled', 'expired', 'refunded', 'charged_back'].includes(String(data.status || '').toLowerCase())) {
+      stopMpPixPolling();
+      if ($('mpPixStatusPill')) {
+        $('mpPixStatusPill').className = 'ai-pill err';
+        $('mpPixStatusPill').textContent = `Pix ${data.status} — gere um novo código para pagar.`;
+      }
+      toast(`Pagamento Pix encerrado (${data.status}). Gere um novo código.`, 'err');
     } else if (!silent) {
       toast(`Status atual: ${data.status || 'aguardando pagamento'}.`, 'warn');
     }
@@ -2946,8 +2977,12 @@
       body: JSON.stringify(body),
     });
     if (!res.ok || !data.ok) {
+      if (data?.downgradeGuard || res.status === 400 || res.status === 409) {
+        toast(data?.error || 'Não foi possível gerar este Pix.', 'err');
+        return;
+      }
       const wa = clientCatalogCache?.supportWhatsapp || '';
-      if (wa && !targetWorkspaceId) {
+      if (wa && !targetWorkspaceId && data?.code === 'PIX_UNAVAILABLE') {
         const msg = encodeURIComponent(`Olá! Quero ativar/recarregar "${itemKey}" na minha conta Dispatch (${authState.workspace?.name || ''}).`);
         window.open(`https://wa.me/${wa}?text=${msg}`, '_blank', 'noopener');
         toast('Abrindo WhatsApp comercial para concluir o Pix.', 'warn');
@@ -2967,7 +3002,7 @@
         : `Plano ${data.item?.name || itemKey} · ${data.item?.days || 30} dias`;
       $('mpPixItemLabel').textContent = targetWorkspaceName ? `${label} (${targetWorkspaceName})` : label;
     }
-    if ($('mpPixAmountLabel')) $('mpPixAmountLabel').textContent = fmtBrl(data.amountCents);
+    if ($('mpPixAmountLabel')) $('mpPixAmountLabel').textContent = fmtBrlCents(data.amountCents);
     if ($('mpPixCodeInput')) $('mpPixCodeInput').value = data.qrCode || '';
     if ($('mpPixQrFrame') && $('mpPixQrImg')) {
       if (data.qrCodeBase64) {
@@ -3106,8 +3141,8 @@
           : (p.ctaLabel || `Ativar ${p.name}`);
         const anchorHtml = p.anchorPriceCents > p.priceCents
           ? `<div class="plan-anchor-row">
-              <span class="plan-anchor-old">${esc(fmtBrl(p.anchorPriceCents))}</span>
-              ${p.savingsCents > 0 ? `<span class="plan-save-text">Economize ${esc(fmtBrl(p.savingsCents))}</span>` : ''}
+              <span class="plan-anchor-old">${esc(fmtBrlCents(p.anchorPriceCents))}</span>
+              ${p.savingsCents > 0 ? `<span class="plan-save-text">Economize ${esc(fmtBrlCents(p.savingsCents))}</span>` : ''}
             </div>`
           : '';
         return `
@@ -3117,8 +3152,8 @@
               ${isHighlighted ? `<span class="plan-card-badge">${esc(hintKey === p.key ? 'Selecionado' : 'Mais escolhido')}</span>` : `<span class="plan-card-level">Nível ${p.tierLevel || 1}</span>`}
             </div>
             ${anchorHtml}
-            <div class="plan-card-price">${esc(fmtBrl(p.priceCents))} <span>/ ${p.days} dias</span></div>
-            <div class="plan-unit-line">${esc(fmtBrl(p.dailyCents || Math.round(p.priceCents / Math.max(1, p.days))))} por dia</div>
+            <div class="plan-card-price">${esc(fmtBrlCents(p.priceCents))} <span>/ ${p.days} dias</span></div>
+            <div class="plan-unit-line">${esc(fmtBrlCents(p.dailyCents || Math.round(p.priceCents / Math.max(1, p.days))))} por dia</div>
             <p class="plan-card-desc">${esc(p.desc || '')}</p>
             <ul class="plan-card-specs">
               ${Array.isArray(p.features) && p.features.length
@@ -3140,6 +3175,10 @@
 
     const creditsGrid = $('clientCreditsGrid');
     if (creditsGrid) {
+      const planLockedForCredits = !isAdminOwner && (ws.accessLocked || sq.locked) && (sq.lockReason === 'pending_payment' || sq.lockReason === 'plan_expired' || sq.lockReason === 'paused');
+      if (planLockedForCredits) {
+        creditsGrid.innerHTML = '<div class="stage-feed-empty" style="grid-column:1/-1;padding:18px;text-align:center">Ative ou renove um plano na aba <strong>Planos</strong> acima para liberar pacotes de créditos extras. Seus créditos existentes ficam guardados e voltam assim que o plano for reativado.</div>';
+      } else {
       const packs = data.catalog?.creditPacks || [];
       creditsGrid.innerHTML = packs.map((k) => {
         const base = Number(k.baseCredits || k.credits || 0);
@@ -3148,7 +3187,7 @@
         const centsPerLead = k.centsPerLead || Number((k.priceCents / Math.max(1, total)).toFixed(1));
         const anchorHtml = k.anchorPriceCents > k.priceCents
           ? `<div class="plan-anchor-row">
-              <span class="plan-anchor-old">${esc(fmtBrl(k.anchorPriceCents))}</span>
+              <span class="plan-anchor-old">${esc(fmtBrlCents(k.anchorPriceCents))}</span>
               ${k.savingsPct > 0 ? `<span class="plan-save-text">${k.savingsPct}% OFF</span>` : ''}
             </div>`
           : `<div class="plan-anchor-row"></div>`;
@@ -3163,7 +3202,7 @@
             </div>
             ${deliveryHtml}
             ${anchorHtml}
-            <div class="plan-card-price">${esc(fmtBrl(k.priceCents))}</div>
+            <div class="plan-card-price">${esc(fmtBrlCents(k.priceCents))}</div>
             <div class="plan-unit-line is-lead">${esc(fmtCentLead(centsPerLead))}</div>
             <p class="plan-card-desc">${esc(k.desc || '')}</p>
             <div class="plan-card-cta">
@@ -3172,6 +3211,7 @@
           </div>
         `;
       }).join('');
+      }
     }
 
     const renderOrdersInto = (box, orders, emptyText) => {
@@ -3192,7 +3232,7 @@
               <div class="item-row-title">
                 <strong>${esc(desc)}</strong>
                 <span class="mini-tag ${stClass}">${esc(stLabel)}</span>
-                <span class="mini-tag">${esc(fmtBrl(o.amountCents))}</span>
+                <span class="mini-tag">${esc(fmtBrlCents(o.amountCents))}</span>
               </div>
               <div class="item-row-meta">${esc(fmtT(o.createdAt))} · MP #${esc(o.mpPaymentId)}</div>
             </div>
@@ -6025,6 +6065,9 @@
           toast(refreshUrl ? 'Página estudada com sucesso.' : 'Chatbot atualizado.', 'ok');
         }
       } else {
+        if ($('chatbotEnabled') && lastChatbotCfg) {
+          $('chatbotEnabled').checked = Boolean(lastChatbotCfg.enabled);
+        }
         setSt($('chatbotSaveStatus'), data.error || 'Erro ao salvar Chatbot.', 'err');
       }
     } finally {

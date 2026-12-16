@@ -1528,6 +1528,11 @@
 
   function toggleStealthMode(forceVal) {
     const nextVal = typeof forceVal === 'boolean' ? forceVal : !themeCfg.stealthMode;
+    if (nextVal) {
+      document.body.classList.remove('peek-art');
+      const peekBtn = $('btnPeekArt');
+      if (peekBtn) peekBtn.setAttribute('aria-pressed', 'false');
+    }
     applyTheme({ ...themeCfg, stealthMode: nextVal }, true);
     saveClientThemeNow(nextVal ? 'Modo oculto White ativado.' : 'Visual original restaurado.');
     if (!nextVal) {
@@ -4492,12 +4497,13 @@
         renderAiStatusUI();
       }
       if (data.tracking) {
-        trackingState.configured = !!data.tracking.configured;
-        trackingState.baseUrl = data.tracking.baseUrl || '';
-        if (data.tracking.source) trackingState.source = data.tracking.source;
+        const isAdminOwner = data.user?.role === 'admin' && !data.impersonating?.active;
+        trackingState.configured = isAdminOwner && !!data.tracking.configured;
+        trackingState.baseUrl = isAdminOwner ? (data.tracking.baseUrl || '') : '';
+        if (isAdminOwner && data.tracking.source) trackingState.source = data.tracking.source;
         renderTrackingStatusUI();
-        if (trackingState.configured && $('btnToggleTracking')) {
-          $('btnToggleTracking').style.display = '';
+        if ($('btnToggleTracking')) {
+          $('btnToggleTracking').style.display = (isAdminOwner && trackingState.configured) ? '' : 'none';
         }
       }
 
@@ -4856,8 +4862,8 @@
         const modeTag = rl.mode === 'batch'
           ? `Bloco (${rl.sentInBlock || 0}/${rl.blockTarget || rl.batchSize})`
           : 'Rodízio 1 em 1';
-        const nextTxt = rl.nextLabel ? ` → próximo: <strong>${esc(rl.nextLabel)}</strong>` : '';
-        rotLiveEl.innerHTML = `<span class="rot-live-dot" aria-hidden="true"></span><span>${modeTag} · <strong>${esc(rl.activeLabel)}</strong>${nextTxt} (${rl.poolCount || 1} chip${(rl.poolCount || 1) === 1 ? '' : 's'})</span>`;
+        const nextTxt = rl.nextLabel ? ` → próximo: <strong>${escapeHtml(rl.nextLabel)}</strong>` : '';
+        rotLiveEl.innerHTML = `<span class="rot-live-dot" aria-hidden="true"></span><span>${modeTag} · <strong>${escapeHtml(rl.activeLabel)}</strong>${nextTxt} (${rl.poolCount || 1} chip${(rl.poolCount || 1) === 1 ? '' : 's'})</span>`;
         rotLiveEl.style.display = 'flex';
       } else {
         rotLiveEl.style.display = 'none';
@@ -6578,6 +6584,10 @@
     },
   };
 
-  setInterval(() => { if (sessionAuthed) refreshHealth(); }, 8000);
-  setInterval(() => { if (sessionAuthed) refreshWa(); }, 5000);
+  setInterval(() => {
+    if (sessionAuthed && document.visibilityState === 'visible') refreshHealth();
+  }, 8000);
+  setInterval(() => {
+    if (sessionAuthed && document.visibilityState === 'visible' && !document.body.classList.contains('account-locked')) refreshWa();
+  }, 5000);
 })();

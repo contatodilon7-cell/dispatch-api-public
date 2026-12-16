@@ -374,15 +374,17 @@ export function verifyStripeWebhookSignature(rawBody, sigHeader, secret) {
   if (!secret) return { ok: false, error: 'Stripe Webhook Secret não configurado.' };
   const header = String(sigHeader || '').trim();
   if (!header) return { ok: false, error: 'Cabeçalho Stripe-Signature ausente.' };
-  const parts = Object.fromEntries(
-    header.split(',').map((kv) => {
-      const idx = kv.indexOf('=');
-      return idx > 0 ? [kv.slice(0, idx).trim(), kv.slice(idx + 1).trim()] : ['', ''];
-    })
-  );
-  const t = parts.t;
-  const v1 = parts.v1;
-  if (!t || !v1) return { ok: false, error: 'Assinatura Stripe inválida.' };
+  let t = '';
+  const v1List = [];
+  for (const kv of header.split(',')) {
+    const idx = kv.indexOf('=');
+    if (idx <= 0) continue;
+    const k = kv.slice(0, idx).trim();
+    const v = kv.slice(idx + 1).trim();
+    if (k === 't' && !t) t = v;
+    else if (k === 'v1' && v) v1List.push(v);
+  }
+  if (!t || !v1List.length) return { ok: false, error: 'Assinatura Stripe inválida.' };
   const ageSec = Math.abs(Math.floor(Date.now() / 1000) - Number(t));
   if (!Number.isFinite(ageSec) || ageSec > 600) {
     return { ok: false, error: 'Timestamp Stripe fora da janela permitida.' };
@@ -391,8 +393,15 @@ export function verifyStripeWebhookSignature(rawBody, sigHeader, secret) {
   const expected = crypto.createHmac('sha256', secret).update(signedPayload, 'utf8').digest('hex');
   try {
     const a = Buffer.from(expected, 'hex');
-    const b = Buffer.from(v1, 'hex');
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    const matched = v1List.some((v1) => {
+      try {
+        const b = Buffer.from(v1, 'hex');
+        return a.length === b.length && crypto.timingSafeEqual(a, b);
+      } catch {
+        return false;
+      }
+    });
+    if (!matched) {
       return { ok: false, error: 'Assinatura Stripe não confere.' };
     }
     return { ok: true };

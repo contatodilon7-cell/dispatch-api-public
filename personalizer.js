@@ -113,6 +113,7 @@ export function detectProviderFromApiKey(apiKey) {
 export function isAiConfigRunnable(aiConfig) {
   if (!aiConfig || !aiConfig.configured) return false;
   if (aiConfig.provider === 'free_auto') return true;
+  if (aiConfig.provider === 'custom' && String(aiConfig.baseUrl || '').trim()) return true;
   return Boolean(String(aiConfig.apiKey || '').trim());
 }
 
@@ -1405,18 +1406,48 @@ function extractJsonLdSummary(html) {
   return out.slice(0, 4);
 }
 
+function isPrivateOrMetaHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  if (/^(127\.|10\.|0\.|169\.254\.|192\.168\.)/.test(h)) return true;
+  const m172 = /^172\.(\d+)\./.exec(h);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  if (h === '::1' || h === '::' || h.startsWith('::ffff:127.') || h.startsWith('::ffff:10.') || h.startsWith('::ffff:169.254.') || h.startsWith('::ffff:192.168.')) return true;
+  if (/^(fc[0-9a-f]{2}:|fd[0-9a-f]{2}:|fe80:)/i.test(h)) return true;
+  return false;
+}
+
 async function fetchLimitedText(url, headers, timeoutMs, maxBytes = 650000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-      headers,
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+    let currentUrl = new URL(url);
+    if (!['http:', 'https:'].includes(currentUrl.protocol) || isPrivateOrMetaHost(currentUrl.hostname)) {
+      throw new Error('URL bloqueada por política SSRF.');
+    }
+    let res = null;
+    for (let hop = 0; hop < 4; hop++) {
+      res = await fetch(currentUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers,
+      });
+      if ([301, 302, 303, 307, 308].includes(res.status)) {
+        const loc = res.headers.get('location');
+        if (!loc) throw new Error(`HTTP ${res.status}`);
+        const nextUrl = new URL(loc, currentUrl);
+        if (!['http:', 'https:'].includes(nextUrl.protocol) || isPrivateOrMetaHost(nextUrl.hostname)) {
+          throw new Error('Redirecionamento bloqueado por política SSRF.');
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+      break;
+    }
+    if (!res || !res.ok) {
+      throw new Error(`HTTP ${res ? res.status : 'erro'}`);
     }
     const contentType = String(res.headers.get('content-type') || '').toLowerCase();
     const reader = res.body?.getReader?.();
@@ -2438,7 +2469,7 @@ export async function generateCampaignCopyWithAI({
 
   if (!aiRes.ok) return { ok: false, error: aiRes.error };
 
-  const wantsEmojis = /\bemoji/i.test(String(context || '')) || /[\u{1F300}-\u{1FAFF}]/u.test(String(context || ''));
+  const wantsEmojis = /\bemoji/i.test(String(userBrief || '')) || /[\u{1F300}-\u{1FAFF}]/u.test(String(userBrief || ''));
   const cleanCopyOut = (s) => {
     const raw = String(s || '');
     if (wantsEmojis) return raw;
@@ -2604,7 +2635,7 @@ export async function rewriteWithAI({
     jsonMode: false,
   });
 
-  if (!res.ok && aiConfig?.provider !== 'free_auto') {
+  if (!res.ok && aiConfig?.provider !== 'free_auto' && (!aiConfig?.apiKey || aiConfig?.allowFreeFallback === true)) {
     const freeFallback = await callAiCompletion({
       aiConfig: FREE_BUILTIN_AI_CONFIG,
       systemPrompt,
@@ -2720,7 +2751,7 @@ export async function generateChatbotReplyWithAI({
     jsonMode: false,
   });
 
-  if (!res.ok && activeCfg.provider !== 'free_auto') {
+  if (!res.ok && activeCfg.provider !== 'free_auto' && (!activeCfg?.apiKey || activeCfg?.allowFreeFallback === true)) {
     const freeRes = await callAiCompletion({
       aiConfig: FREE_BUILTIN_AI_CONFIG,
       systemPrompt,

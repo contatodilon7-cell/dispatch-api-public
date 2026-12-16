@@ -218,7 +218,7 @@ export function detectAttackPayload(req, { inspectBody = true } = {}) {
     if (/(<script\b|javascript\s*:|onerror\s*=|onload\s*=|document\.cookie)/i.test(str)) {
       return { id: 'XSS_PROBE', severity: 'high', score: 85, label: `Tentativa de XSS / Script Injection (${source})`, snippet: str.slice(0, 280) };
     }
-    if (/(;\s*(cat|wget|curl|sh|bash|nc|python|perl|php)\s+|`[^`]{2,}`|\|\s*(sh|bash|nc)\b)/i.test(str)) {
+    if (/(;\s*(cat|wget|curl|sh|bash|nc|python|perl|php)\s+|\$\([^)]{2,}\)|\|\s*(sh|bash|nc)\b)/i.test(str)) {
       return { id: 'CMDI_PROBE', severity: 'critical', score: 98, label: `Tentativa de Command Injection (${source})`, snippet: str.slice(0, 280) };
     }
     return null;
@@ -708,9 +708,11 @@ export function createSecurityEngine({ store, waManager }) {
     }
 
     const allowedList = String(cfg.adminAllowedCountries || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
-    if (allowedList.length) {
+    if (allowedList.length && !isProtectedIp(ip)) {
       const cached = store.getIpIntelCache(ip);
-      const cc = String(req.headers['cf-ipcountry'] || cached?.countryCode || '').trim().toUpperCase();
+      const cfCc = process.env.TRUST_CLOUDFLARE === '1' ? String(req.headers['cf-ipcountry'] || '').trim().toUpperCase() : '';
+      const cc = (cfCc && cfCc.length === 2 ? cfCc : String(cached?.countryCode || '').trim().toUpperCase());
+      if (!cc) enrichIpAsync(ip);
       if (cc && cc.length === 2 && !allowedList.includes(cc)) {
         recordEvent(req, {
           category: 'auth_fail',
@@ -898,8 +900,8 @@ export function createSecurityEngine({ store, waManager }) {
       }
     }
 
-    // 2. Check Attack Payloads (skip media/message/decoy-telemetry/split bodies to avoid false positives)
-    const skipBodyRoutes = /^\/v1\/(messages|campaign\/|templates|bases|panel-config|ai\/|webhooks\/|billing\/|admin\/master-ai|admin\/backups|admin\/ops-alerts|admin\/billing|auth\/forgot-password|auth\/reset-password|media\/|decoy\/telemetry|split\/|whatsapp\/simulate-reply|whatsapp\/channels\/|whatsapp\/test-self)/i.test(p);
+    // 2. Check Attack Payloads (skip free-text/media/voice/chatbot bodies to avoid false positives)
+    const skipBodyRoutes = /^\/v1\/(messages|campaign\/|templates|bases|panel-config|ai\/|webhooks\/|billing\/|chatbot\/|voices\/|admin\/master-ai|admin\/backups|admin\/ops-alerts|admin\/billing|auth\/login|auth\/register|auth\/forgot-password|auth\/reset-password|auth\/change-password|media\/|decoy\/telemetry|split\/|whatsapp\/simulate-reply|whatsapp\/channels\/|whatsapp\/test-self)/i.test(p);
     const probe = detectAttackPayload(req, { inspectBody: !skipBodyRoutes });
     if (probe) {
       const protectedIp = isProtectedIp(ip);
@@ -934,19 +936,22 @@ export function createSecurityEngine({ store, waManager }) {
   }
 
   const gcTimer = setInterval(() => {
-    const cutoff = Date.now() - 15 * 60_000;
+    const now = Date.now();
+    const failCutoff = now - 30 * 60_000;
+    const rateCutoff = now - 65 * 60_000;
+    const alertCutoff = now - 6 * 3600_000;
     for (const [k, arr] of failWindows) {
-      const kept = arr.filter((t) => t > cutoff);
+      const kept = arr.filter((t) => t > failCutoff);
       if (!kept.length) failWindows.delete(k);
       else failWindows.set(k, kept);
     }
     for (const [k, arr] of rateWindows) {
-      const kept = arr.filter((t) => t > cutoff);
+      const kept = arr.filter((t) => t > rateCutoff);
       if (!kept.length) rateWindows.delete(k);
       else rateWindows.set(k, kept);
     }
     for (const [k, ts] of alertThrottle) {
-      if (Date.now() - ts > 15 * 60_000) alertThrottle.delete(k);
+      if (now - ts > alertCutoff) alertThrottle.delete(k);
     }
   }, 5 * 60_000);
   if (typeof gcTimer.unref === 'function') gcTimer.unref();

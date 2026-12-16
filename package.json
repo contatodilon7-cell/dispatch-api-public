@@ -1,12 +1,13 @@
 {
   "name": "dispatch-api",
-  "version": "4.5.7",
+  "version": "4.6.0",
   "private": true,
   "type": "module",
   "description": "API propria de disparo com canal WhatsApp (QR)",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "test": "node --test tests/*.test.js"
   },
   "engines": {
     "node": ">=18"

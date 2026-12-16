@@ -733,25 +733,49 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     }
     const cleaned = [...new Set(phoneList.map((p) => String(p || '').replace(/\D/g, '')).filter((d) => d.length >= 8))];
     const results = [];
-    const chunkSize = 25;
+    const chunkSize = 20;
+    const buildVariants = (d) => {
+      const out = [d];
+      if (d.startsWith('55') && d.length === 13 && d[4] === '9') {
+        out.push(`${d.slice(0, 4)}${d.slice(5)}`);
+      } else if (d.startsWith('55') && d.length === 12) {
+        out.push(`${d.slice(0, 4)}9${d.slice(4)}`);
+      }
+      return out;
+    };
+    const sameBrRegion = (a, b) => {
+      if (a === b) return true;
+      if (a.startsWith('55') && b.startsWith('55') && a.length >= 12 && b.length >= 12) {
+        return a.slice(0, 4) === b.slice(0, 4) && a.slice(-8) === b.slice(-8);
+      }
+      return false;
+    };
     for (let i = 0; i < cleaned.length; i += chunkSize) {
+      if (i > 0) {
+        await new Promise((r) => setTimeout(r, 400 + Math.floor(Math.random() * 350)));
+      }
       const batch = cleaned.slice(i, i + chunkSize);
+      const querySet = [...new Set(batch.flatMap(buildVariants))];
       try {
-        const res = await state.sock.onWhatsApp(...batch);
+        const res = await state.sock.onWhatsApp(...querySet);
         const byDigits = new Map();
         if (Array.isArray(res)) {
           for (const entry of res) {
             const jidDigits = String(entry?.jid || '').split(':')[0].split('@')[0].replace(/\D/g, '');
-            if (jidDigits) byDigits.set(jidDigits, entry);
+            if (jidDigits && entry?.exists) byDigits.set(jidDigits, entry);
           }
         }
         for (const p of batch) {
-          // Match exact or BR 9th-digit / MX 521 variants
-          let hit = byDigits.get(p);
+          const variants = buildVariants(p);
+          let hit = null;
+          for (const v of variants) {
+            if (byDigits.has(v)) { hit = byDigits.get(v); break; }
+          }
           if (!hit && Array.isArray(res)) {
             hit = res.find((e) => {
+              if (!e?.exists) return false;
               const jd = String(e?.jid || '').split(':')[0].split('@')[0].replace(/\D/g, '');
-              return jd && (jd.endsWith(p.slice(-8)) || p.endsWith(jd.slice(-8)));
+              return jd && sameBrRegion(jd, p);
             });
           }
           results.push({

@@ -6,8 +6,12 @@ export const WEBHOOK_PLATFORMS = [
   { id: 'kiwify', label: 'Kiwify' },
   { id: 'hotmart', label: 'Hotmart' },
   { id: 'kirvano', label: 'Kirvano' },
+  { id: 'cakto', label: 'Cakto' },
+  { id: 'eduzz', label: 'Eduzz' },
+  { id: 'braip', label: 'Braip' },
   { id: 'shopify', label: 'Shopify' },
   { id: 'yampi', label: 'Yampi' },
+  { id: 'stripe', label: 'Stripe' },
   { id: 'noctra', label: 'Noctra Tracking' },
   { id: 'generic', label: 'Genérico / n8n / Make / API' },
 ];
@@ -64,6 +68,21 @@ function detectSource(body, headers = {}, querySource = '') {
   }
   if (body?.sale_id || (body?.event && /^(ABANDONED_CART|PIX_GENERATED|BANK_SLIP_GENERATED|SALE_)/i.test(String(body.event)))) {
     return 'kirvano';
+  }
+  if (
+    (body?.event && /^(pix_gerado|checkout_abandonment|purchase_approved|purchase_refused|refund|chargeback|boleto_gerado|subscription_)/i.test(String(body.event)))
+    || (body?.data?.offer && body?.data?.customer && body?.secret !== undefined)
+  ) {
+    return 'cakto';
+  }
+  if (body?.edz_fat_cod || body?.trans_cod || (body?.event && /^myeduzz\./i.test(String(body.event)))) {
+    return 'eduzz';
+  }
+  if (body?.trans_key && (body?.client_cel !== undefined || body?.plan_name !== undefined)) {
+    return 'braip';
+  }
+  if (body?.object === 'event' && typeof body?.type === 'string' && /^(checkout\.session|payment_intent|charge|invoice)\./.test(body.type)) {
+    return 'stripe';
   }
   if (body?.resource && (body?.event?.startsWith?.('cart.') || body?.event?.startsWith?.('order.') || body?.event?.startsWith?.('transaction.'))) {
     return 'yampi';
@@ -142,8 +161,18 @@ export function parseUniversalWebhook({ body, headers = {}, querySource = '', no
     email = firstNonEmpty(payload, ['Customer.email', 'customer.email', 'email']);
     product = firstNonEmpty(payload, ['Product.product_name', 'Product.name', 'product_name']);
     orderRef = firstNonEmpty(payload, ['order_ref', 'order_id']);
-    const cents = getPath(payload, 'Commissions.charge_amount') ?? getPath(payload, 'order_amount');
-    amount = cents !== undefined ? formatMoney(cents, payload.Commissions?.currency || 'BRL', Number(cents) > 500) : firstNonEmpty(payload, ['amount', 'valor']);
+    const chargeCents = getPath(payload, 'Commissions.charge_amount');
+    const orderAmt = getPath(payload, 'order_amount');
+    if (chargeCents !== undefined && chargeCents !== null && chargeCents !== '') {
+      // Kiwify Commissions.charge_amount is always integer cents (e.g. 490 = R$ 4,90, 19700 = R$ 197,00)
+      amount = formatMoney(chargeCents, payload.Commissions?.currency || 'BRL', true);
+    } else if (orderAmt !== undefined && orderAmt !== null && orderAmt !== '') {
+      const numOrd = Number(String(orderAmt).replace(',', '.'));
+      const hasDecimals = /[.,]\d{1,2}$/.test(String(orderAmt).trim());
+      amount = formatMoney(orderAmt, payload.Commissions?.currency || 'BRL', !hasDecimals && Number.isInteger(numOrd) && numOrd >= 1000);
+    } else {
+      amount = firstNonEmpty(payload, ['amount', 'valor']);
+    }
     checkoutUrl = firstNonEmpty(payload, ['checkout_link', 'checkout_url', 'billet_url', 'pix_url']);
     pixCode = firstNonEmpty(payload, ['pix_code', 'boleto_barcode']);
     paymentMethod = firstNonEmpty(payload, ['payment_method']);
@@ -173,6 +202,61 @@ export function parseUniversalWebhook({ body, headers = {}, querySource = '', no
     checkoutUrl = firstNonEmpty(payload, ['checkout_url', 'payment.link']);
     pixCode = firstNonEmpty(payload, ['payment.qrcode', 'payment.digitable_line']);
     paymentMethod = firstNonEmpty(payload, ['payment_method']);
+  } else if (source === 'cakto') {
+    eventType = firstNonEmpty(payload, ['event', 'data.status', 'status']);
+    statusRaw = firstNonEmpty(payload, ['data.status', 'status', 'event']);
+    rawPhone = firstNonEmpty(payload, ['data.customer.phone', 'data.customer.mobile', 'customer.phone', 'data.phone', 'phone']);
+    name = firstNonEmpty(payload, ['data.customer.name', 'customer.name', 'data.name', 'name']);
+    email = firstNonEmpty(payload, ['data.customer.email', 'customer.email', 'data.email', 'email']);
+    product = firstNonEmpty(payload, ['data.product.name', 'data.offer.name', 'product.name', 'offer.name']);
+    orderRef = firstNonEmpty(payload, ['data.refId', 'data.id', 'id', 'order_id']);
+    const rawCaktoAmt = getPath(payload, 'data.amount') ?? getPath(payload, 'data.baseAmount') ?? getPath(payload, 'amount');
+    amount = rawCaktoAmt !== undefined && rawCaktoAmt !== null && rawCaktoAmt !== ''
+      ? formatMoney(rawCaktoAmt, firstNonEmpty(payload, ['data.currency', 'currency']) || 'BRL', false)
+      : '';
+    checkoutUrl = firstNonEmpty(payload, ['data.checkoutUrl', 'data.checkout_url', 'data.pix.url', 'data.boleto.boletoUrl', 'checkout_url']);
+    pixCode = firstNonEmpty(payload, ['data.pix.qrCode', 'data.pix.qrcode', 'data.pix_code', 'data.boleto.barcode']);
+    paymentMethod = firstNonEmpty(payload, ['data.paymentMethod', 'data.payment_method', 'payment_method']);
+  } else if (source === 'eduzz') {
+    eventType = firstNonEmpty(payload, ['event', 'trans_status']);
+    statusRaw = firstNonEmpty(payload, ['trans_status', 'data.status', 'status']);
+    rawPhone = firstNonEmpty(payload, ['cus_cel', 'cus_tel', 'data.buyer.phone', 'data.buyer.cellphone', 'phone']);
+    name = firstNonEmpty(payload, ['cus_name', 'data.buyer.name', 'name']);
+    email = firstNonEmpty(payload, ['cus_email', 'data.buyer.email', 'email']);
+    product = firstNonEmpty(payload, ['product_name', 'pro_name', 'data.items.0.name']);
+    orderRef = firstNonEmpty(payload, ['trans_cod', 'edz_fat_cod', 'data.id']);
+    const edzVal = getPath(payload, 'trans_value') ?? getPath(payload, 'data.price.value');
+    amount = edzVal !== undefined ? formatMoney(edzVal, 'BRL', false) : '';
+    checkoutUrl = firstNonEmpty(payload, ['billet_url', 'checkout_url', 'data.checkoutUrl']);
+    pixCode = firstNonEmpty(payload, ['pix_code', 'billet_barcode']);
+    paymentMethod = firstNonEmpty(payload, ['trans_paymentmethod', 'data.paymentMethod']);
+  } else if (source === 'braip') {
+    eventType = firstNonEmpty(payload, ['type', 'trans_status']);
+    statusRaw = firstNonEmpty(payload, ['trans_status', 'status']);
+    rawPhone = firstNonEmpty(payload, ['client_cel', 'client_phone', 'phone']);
+    name = firstNonEmpty(payload, ['client_name', 'name']);
+    email = firstNonEmpty(payload, ['client_email', 'email']);
+    product = firstNonEmpty(payload, ['product_name', 'plan_name']);
+    orderRef = firstNonEmpty(payload, ['trans_key', 'order_id']);
+    const braipVal = getPath(payload, 'trans_value');
+    amount = braipVal !== undefined ? formatMoney(braipVal, 'BRL', Number(braipVal) >= 1000 && Number.isInteger(Number(braipVal))) : '';
+    checkoutUrl = firstNonEmpty(payload, ['trans_payment_url', 'trans_boleto_url', 'checkout_url']);
+    pixCode = firstNonEmpty(payload, ['trans_pix_code', 'trans_payment_line']);
+    paymentMethod = firstNonEmpty(payload, ['trans_payment', 'payment_method']);
+  } else if (source === 'stripe') {
+    const obj = payload?.data?.object || payload;
+    eventType = firstNonEmpty(payload, ['type', 'event']);
+    statusRaw = firstNonEmpty(obj, ['payment_status', 'status']);
+    rawPhone = firstNonEmpty(obj, ['customer_details.phone', 'metadata.phone', 'metadata.telefone', 'phone']);
+    name = firstNonEmpty(obj, ['customer_details.name', 'metadata.name', 'metadata.nome', 'name']);
+    email = firstNonEmpty(obj, ['customer_details.email', 'customer_email', 'receipt_email']);
+    product = firstNonEmpty(obj, ['metadata.product', 'metadata.planName', 'description']);
+    orderRef = firstNonEmpty(obj, ['id', 'payment_intent']);
+    const stripeCents = obj?.amount_total ?? obj?.amount_received ?? obj?.amount;
+    const stripeCur = String(obj?.currency || 'BRL').toUpperCase();
+    amount = stripeCents !== undefined ? formatMoney(stripeCents, stripeCur, true) : '';
+    checkoutUrl = firstNonEmpty(obj, ['url', 'hosted_invoice_url', 'receipt_url']);
+    paymentMethod = firstNonEmpty(obj, ['payment_method_types.0', 'payment_method']);
   } else if (source === 'shopify') {
     eventType = h['x-shopify-topic'] || firstNonEmpty(payload, ['event', 'topic', 'financial_status']);
     statusRaw = firstNonEmpty(payload, ['financial_status', 'status']);
@@ -281,8 +365,8 @@ export function parseUniversalWebhook({ body, headers = {}, querySource = '', no
   };
 }
 
-// Compute scheduled send ISO timestamp respecting America/Sao_Paulo business hours window
-export function computeScheduledTime({ delayMin = 15, windowStart = '08:00', windowEnd = '21:00', now = new Date() } = {}) {
+// Compute scheduled send ISO timestamp respecting America/Sao_Paulo business hours window (with optional morning jitter)
+export function computeScheduledTime({ delayMin = 15, windowStart = '08:00', windowEnd = '21:00', now = new Date(), morningJitterMaxMin = 24 } = {}) {
   const targetMs = now.getTime() + Math.max(0, Number(delayMin) || 0) * 60_000;
   const target = new Date(targetMs);
 
@@ -315,7 +399,9 @@ export function computeScheduledTime({ delayMin = 15, windowStart = '08:00', win
     } else {
       deltaMin = 24 * 60 - curTotal + startMin;
     }
-    return new Date(targetMs + deltaMin * 60_000).toISOString();
+    const maxJitter = Math.max(0, Math.min(45, Number(morningJitterMaxMin) || 0));
+    const jitterMin = maxJitter > 0 ? Math.floor(Math.random() * maxJitter) + 2 : 0;
+    return new Date(targetMs + (deltaMin + jitterMin) * 60_000).toISOString();
   } catch {
     return target.toISOString();
   }

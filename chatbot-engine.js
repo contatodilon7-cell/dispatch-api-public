@@ -94,7 +94,11 @@ export function createChatbotEngine({
   function canonicalGroupKey(rawPhone) {
     const d = String(rawPhone || '').replace(/\D/g, '');
     if (!d) return '';
-    return d.length >= 10 ? d.slice(-8) : d;
+    // Keep country + DDD + last 8 digits for BR (prevents cross-DDD collisions like 11 vs 21)
+    if (d.startsWith('55') && d.length >= 12) {
+      return `${d.slice(0, 4)}${d.slice(-8)}`;
+    }
+    return d;
   }
 
   function getWsQueue(workspaceId) {
@@ -439,16 +443,16 @@ export function createChatbotEngine({
       job.cleanPhone,
       {
         text: wrapped.text,
-        voice: useVoice
-          ? {
-              enabled: true,
-              voiceId: effectiveVoiceId,
-              targetLang: voiceProfileMeta?.baseLang || undefined,
-              style: voiceProfileMeta?.defaultStyle || undefined,
-              micProfile: voiceProfileMeta?.micProfile || undefined,
-              deliveryMode: 'audio_plus_links',
-            }
-          : null,
+            voice: useVoice
+              ? {
+                  enabled: true,
+                  voiceId: effectiveVoiceId,
+                  targetLang: 'auto',
+                  style: voiceProfileMeta?.defaultStyle || undefined,
+                  micProfile: voiceProfileMeta?.micProfile || undefined,
+                  deliveryMode: 'audio_plus_links',
+                }
+              : null,
         humanPresence: true,
         splitBubbles: freshCfg.replyMode === 'text_bubbles',
       },

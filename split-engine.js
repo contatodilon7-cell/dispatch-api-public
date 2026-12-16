@@ -288,7 +288,7 @@ export function renderPublicStatementHtml({ workspaceName, summary }) {
       <div>
         <div class="eyebrow">● DISPATCH · EXTRATO AUDITÁVEL SOMENTE-LEITURA</div>
         <h1>${escapeHtml(workspaceName)} × ${escapeHtml(cfg.partnerName || 'Parceiro')}</h1>
-        <div class="meta">Gerado em ${escapeHtml(generatedAt)} · Período: últimos ${Number(summary.days || 30)} dias · Registro imutável de recuperações</div>
+        <div class="meta">Gerado em ${escapeHtml(generatedAt)} · Período: ${Number(summary.days) === 0 ? 'todo o período' : `últimos ${Number(summary.days || 30)} dias`} · Registro imutável de recuperações</div>
       </div>
       <div class="rule-pill">
         <span>Split: ${cfg.operatorPct}% Operação / ${cfg.partnerPct}% Parceiro</span>

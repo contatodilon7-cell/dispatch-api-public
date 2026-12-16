@@ -61,17 +61,24 @@ export function generateTotpCode(secretBase32, { timeMs = Date.now(), stepSec = 
   return String(code).padStart(digits, '0');
 }
 
-export function verifyTotpCode(secretBase32, token, { window = 1, timeMs = Date.now(), stepSec = 30 } = {}) {
+export function verifyTotpCodeWithStep(secretBase32, token, { window = 1, timeMs = Date.now(), stepSec = 30, lastUsedStep = -1 } = {}) {
   const clean = String(token || '').replace(/\D/g, '');
-  if (clean.length !== 6) return false;
+  if (clean.length !== 6) return { valid: false, step: -1 };
   const cleanBuf = Buffer.from(clean, 'utf8');
+  const baseCounter = Math.floor(timeMs / 1000 / stepSec);
   for (let offset = -window; offset <= window; offset++) {
+    const step = baseCounter + offset;
+    if (Number.isFinite(lastUsedStep) && lastUsedStep >= 0 && step <= lastUsedStep) continue;
     const expected = generateTotpCode(secretBase32, { timeMs, stepSec, counterOffset: offset });
     if (expected.length === clean.length && crypto.timingSafeEqual(Buffer.from(expected, 'utf8'), cleanBuf)) {
-      return true;
+      return { valid: true, step };
     }
   }
-  return false;
+  return { valid: false, step: -1 };
+}
+
+export function verifyTotpCode(secretBase32, token, opts = {}) {
+  return verifyTotpCodeWithStep(secretBase32, token, opts).valid;
 }
 
 export function buildOtpAuthUri({ secret, accountName, issuer = 'Dispatch' }) {

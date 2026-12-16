@@ -144,7 +144,13 @@ export function createFullVaultBackup({ dataDir, backupDir, store, label = 'auto
     includedVoices = voiceFiles.length;
     entries.push(...voiceFiles);
 
-    for (const cfgFile of ['config.json', 'templates.json', 'ai-config.json', 'tracking-config.json']) {
+    const mediaFiles = [
+      ...collectDirFiles(dataDir, 'media'),
+      ...collectDirFiles(dataDir, 'chat-media'),
+    ];
+    entries.push(...mediaFiles);
+
+    for (const cfgFile of ['.voice.key', 'config.json', 'templates.json', 'ai-config.json', 'tracking-config.json']) {
       const p = path.join(dataDir, cfgFile);
       if (fs.existsSync(p)) {
         try { entries.push({ path: cfgFile, data: fs.readFileSync(p) }); } catch {}
@@ -152,13 +158,15 @@ export function createFullVaultBackup({ dataDir, backupDir, store, label = 'auto
     }
 
     const manifest = {
-      version: '4.2.2',
+      version: '4.6.0',
       createdAt: now.toISOString(),
       label: safeLabel,
       dbBytes: dbBuf.length,
       totalFiles: entries.length,
       includedSessions,
       includedVoices,
+      includedMedia: mediaFiles.length,
+      hasVoiceKey: entries.some((e) => e.path === '.voice.key'),
     };
     entries.unshift({ path: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf8') });
 
@@ -280,7 +288,14 @@ export function stageAndRestoreVault({ archiveBuffer, filename = '', dataDir, db
   }
   fs.renameSync(stagedDb, dbPath);
 
-  const allowedRoots = new Set(['wa-auth', 'wa-channels', 'voices', 'config.json', 'templates.json', 'ai-config.json', 'tracking-config.json']);
+  const allowedRoots = new Set(['wa-auth', 'wa-channels', 'voices', 'media', 'chat-media', '.voice.key', 'config.json', 'templates.json', 'ai-config.json', 'tracking-config.json']);
+  // Clean stale session/voice directories before extracting when archive includes replacements
+  const dirsInArchive = new Set(extraFiles.map((f) => f.path.replace(/\\/g, '/').replace(/^\/+/, '').split('/')[0]));
+  for (const cleanDir of ['wa-auth', 'wa-channels', 'voices']) {
+    if (dirsInArchive.has(cleanDir)) {
+      try { fs.rmSync(path.join(dataDir, cleanDir), { recursive: true, force: true }); } catch {}
+    }
+  }
   let restoredFiles = 1;
   for (const f of extraFiles) {
     const cleanRel = f.path.replace(/\\/g, '/').replace(/^\/+/, '');

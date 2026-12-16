@@ -250,20 +250,21 @@ export function releaseTempVoiceRef(token) {
   const clean = String(token || '').replace(/\.wav$/i, '').trim();
   if (clean) tempVoiceRefs.delete(clean);
 }
-let cachedVoiceKey = null;
+const cachedVoiceKeys = new Map();
 export function getVoiceCryptoKey(dataDir) {
-  if (cachedVoiceKey) return cachedVoiceKey;
   if (process.env.VOICE_CRYPTO_KEY && String(process.env.VOICE_CRYPTO_KEY).trim().length >= 16) {
-    cachedVoiceKey = crypto.createHash('sha256').update(String(process.env.VOICE_CRYPTO_KEY).trim()).digest();
-    return cachedVoiceKey;
+    return crypto.createHash('sha256').update(String(process.env.VOICE_CRYPTO_KEY).trim()).digest();
   }
+  const cacheKey = path.resolve(String(dataDir || '.'));
+  if (cachedVoiceKeys.has(cacheKey)) return cachedVoiceKeys.get(cacheKey);
   const keyFile = path.join(dataDir, '.voice.key');
   try {
     if (fs.existsSync(keyFile)) {
       const hex = fs.readFileSync(keyFile, 'utf8').trim();
       if (/^[a-f0-9]{64}$/i.test(hex)) {
-        cachedVoiceKey = Buffer.from(hex, 'hex');
-        return cachedVoiceKey;
+        const buf = Buffer.from(hex, 'hex');
+        cachedVoiceKeys.set(cacheKey, buf);
+        return buf;
       }
     }
   } catch {}
@@ -272,8 +273,8 @@ export function getVoiceCryptoKey(dataDir) {
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(keyFile, key.toString('hex'), { encoding: 'utf8', mode: 0o600 });
   } catch {}
-  cachedVoiceKey = key;
-  return cachedVoiceKey;
+  cachedVoiceKeys.set(cacheKey, key);
+  return key;
 }
 
 export function encryptVoiceBuffer(plainBuf, dataDir) {
@@ -1207,30 +1208,23 @@ async function synthesizeWithEdgeNeural({ text, presetVoiceId, gender, langMeta,
   };
 }
 
-// ---- Provider 4B (Optional): Fish Audio Open-Source / Cloud S1 ----
-async function synthesizeWithFishAudio({ apiKey, text, refWavBuffer, voiceName = 'default' }) {
+// ---- Provider 4B (Managed / Optional): Fish Audio Neural Cloning (S2.1 / S3 Pro) ----
+async function synthesizeWithFishAudio({ apiKey, text, refWavBuffer, voiceName = 'default', model = '' }) {
   if (!apiKey) throw new Error('Chave Fish Audio não configurada.');
-  const fd = new FormData();
-  fd.append('text', text);
-  fd.append('format', 'wav');
-  fd.append('normalize', 'true');
-  fd.append('latency', 'normal');
-  if (refWavBuffer) {
-    fd.append('references', JSON.stringify([{ audio: refWavBuffer.toString('base64'), text: '' }]));
-  }
-  // Use official Fish Audio JSON payload with inline base64 reference audio
+  const fishModel = String(model || process.env.FISH_AUDIO_MODEL || 's2-pro').trim() || 's2-pro';
+  const refB64 = refWavBuffer ? refWavBuffer.toString('base64') : '';
   const res = await fetch('https://api.fish.audio/v1/tts', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
-      model: 's1',
+      model: fishModel,
     },
     body: JSON.stringify({
       text,
       format: 'wav',
       normalize: true,
-      references: refWavBuffer ? [{ audio: refWavBuffer.toString('base64'), text: '' }] : undefined,
+      references: refB64 ? [{ audio: refB64, text: '' }] : undefined,
     }),
     signal: AbortSignal.timeout(40000),
   });
@@ -1240,7 +1234,7 @@ async function synthesizeWithFishAudio({ apiKey, text, refWavBuffer, voiceName =
     buffer: Buffer.from(await res.arrayBuffer()),
     ext: '.wav',
     engine: 'fish_audio',
-    engineLabel: `Fish Audio S1 (${voiceName})`,
+    engineLabel: `Voz Neural (${voiceName})`,
   };
 }
 
@@ -1572,9 +1566,11 @@ export async function synthesizeVoiceMessage({
 
     if (!synth) {
       if (!canFallback) {
+        const isManagedClient = Boolean(engineConfig?.hideInternalErrors);
         throw new Error(
-          `Sua voz clonada "${voiceProfile.name}" não pôde ser sintetizada agora (${fallbackNote || 'motores gratuitos ocupados'}). ` +
-          'Cota ZeroGPU do Chatterbox acabou: cole um Token Hugging Face grátis em Motor Open-Source (huggingface.co/settings/tokens) ou tente de novo em alguns minutos. O backup XTTS não usa essa cota.'
+          isManagedClient
+            ? `Sua voz clonada "${voiceProfile.name}" está temporariamente indisponível no momento. Tente novamente em instantes ou ative o fallback para voz neural pronta.`
+            : `Sua voz clonada "${voiceProfile.name}" não pôde ser sintetizada agora (${fallbackNote || 'motores ocupados'}). Configure a chave Fish Audio / servidor de voz nas Configurações de Voz do Admin ou tente novamente em alguns minutos.`
         );
       }
       synth = await synthesizeWithEdgeNeural({

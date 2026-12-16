@@ -19,7 +19,7 @@
       fallbackToNeural: false,
       ffmpegAvailable: false,
     },
-    genderFilter: 'cloned',
+    genderFilter: 'all',
     lastSynth: null,
   };
 
@@ -125,14 +125,9 @@
     for (const item of selects) {
       const el = $(item.id);
       if (!el) continue;
-      const prev = el.value;
-      // Prefer keeping a previously selected CLONE; never silently stick on a catalog preset when clones exist
-      const keepPrev = prev && [...(el.options || [])].some(() => true) && (
-        String(prev).startsWith('clone:') || !preferredClone
-      ) ? prev : '';
+      const prev = String(el.value || '').trim();
       const defaultPick = preferredClone || 'edge:pt-BR-AntonioNeural';
-      const selectedHint = (keepPrev && String(keepPrev).startsWith('clone:')) ? keepPrev
-        : (String(prev || '').startsWith('clone:') ? prev : defaultPick);
+      const selectedHint = prev || defaultPick;
       el.innerHTML = buildVoiceOptionsHtml(selectedHint, item.filter);
       if (selectedHint && [...el.options].some((o) => o.value === selectedHint)) {
         el.value = selectedHint;

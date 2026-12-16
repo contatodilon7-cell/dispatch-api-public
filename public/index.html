@@ -14,15 +14,15 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp?v=2" />
-  <link rel="stylesheet" href="/styles.css?v=24" />
-  <link rel="stylesheet" href="/hybrid.css?v=74" />
+  <link rel="stylesheet" href="/styles.css?v=25" />
+  <link rel="stylesheet" href="/hybrid.css?v=75" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
 
   <div class="global-bg" aria-hidden="true">
     <img id="globalBgImg" class="global-bg-img" alt="" />
-    <script src="/boot-art.js?v=8"></script>
+    <script src="/boot-art.js?v=9"></script>
     <div class="global-bg-scrim"></div>
   </div>
 
@@ -87,7 +87,7 @@
         <span class="btn-label">Tela cheia</span>
       </button>
 
-      <button id="btnPeekArt" class="icon-btn theme-owner-only" type="button" aria-pressed="false" title="Ver arte limpa sem o console">
+      <button id="btnPeekArt" class="icon-btn" type="button" aria-pressed="false" title="Ver arte limpa sem o console">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/>
           <circle cx="12" cy="12" r="3"/>
@@ -247,6 +247,7 @@
 
       <div id="loginModeTabs" class="auth-art-mode-bar">
         <button id="btnToggleRegisterMode" class="auth-art-mode-btn is-signup" type="button">Criar conta</button>
+        <button id="btnLoginKeyToggle" class="auth-art-mode-btn" type="button" data-login-mode="key">Entrar com chave</button>
         <button id="btnOpenForgotPw" class="auth-art-mode-btn" type="button">Esqueci a senha</button>
       </div>
     </div>
@@ -384,7 +385,7 @@
       <div class="stage-visual-area">
         <div class="stage-canvas">
           <img id="stageImg" class="stage-img" alt="Arte oficial do painel Dispatch Ordem e Progresso" />
-          <script src="/boot-art.js?v=8"></script>
+          <script src="/boot-art.js?v=9"></script>
           <div class="stage-scrim"></div>
           <div class="stage-empty-badge" id="stageEmptyTitle">DISPATCH</div>
 
@@ -3509,7 +3510,7 @@
             <div class="btn-row" style="margin-bottom:8px">
               <button id="btnRunBackupNow" class="btn btn-primary btn-sm" type="button">Gerar cofre completo</button>
               <label class="btn btn-secondary btn-sm" style="cursor:pointer;margin:0">
-                <input id="backupRestoreUpload" type="file" accept=".gz,.tgz,application/gzip,application/x-gzip" style="display:none" />
+                <input id="backupRestoreUpload" type="file" accept=".gz,.tgz,.db,.sqlite,application/gzip,application/x-gzip,application/x-sqlite3" style="display:none" />
                 Importar e restaurar
               </label>
               <a class="btn btn-secondary btn-sm" href="/v1/admin/backup/db" download><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Só SQLite (.db)</a>
@@ -4160,7 +4161,7 @@
         <h3 class="drawer-group-title">Ajuste da arte</h3>
         <div class="art-live-frame" aria-hidden="true">
           <img id="artLivePreview" class="art-live-img" alt="" />
-          <script src="/boot-art.js?v=8"></script>
+          <script src="/boot-art.js?v=9"></script>
           <div class="art-live-scrim"></div>
           <div class="art-live-glass"><span>Vidro do console</span></div>
         </div>
@@ -4607,8 +4608,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=69" defer></script>
-  <script src="/workspace.js?v=48" defer></script>
-  <script src="/voice-studio.js?v=15" defer></script>
+  <script src="/app.js?v=70" defer></script>
+  <script src="/workspace.js?v=49" defer></script>
+  <script src="/voice-studio.js?v=16" defer></script>
 </body>
 </html>

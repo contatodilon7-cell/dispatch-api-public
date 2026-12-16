@@ -71,8 +71,12 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
     PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
+    PRAGMA cache_size = -32000;
+    PRAGMA temp_store = MEMORY;
+    PRAGMA auto_vacuum = INCREMENTAL;
 
     CREATE TABLE IF NOT EXISTS workspaces (
       id TEXT PRIMARY KEY,
@@ -700,12 +704,28 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
   // ---- Bootstrap Admin Workspace, Admin User & Migrate Legacy Files ----
   function bootstrap() {
+    // Ensure composite indexes for hot paths (thermometer, replies, sessions, webhooks, billing orders)
+    try {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_logs_ws_ch_ok_at ON send_logs(workspace_id, channel_id, ok, at DESC);
+        CREATE INDEX IF NOT EXISTS idx_replies_ws_ch_created ON incoming_replies(workspace_id, channel_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_replies_ws_phone ON incoming_replies(workspace_id, phone, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_channels_ws ON channels(workspace_id, is_default DESC, created_at ASC);
+        CREATE INDEX IF NOT EXISTS idx_sessions_ws ON sessions(workspace_id);
+        CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
+        CREATE INDEX IF NOT EXISTS idx_billing_orders_prov_ext ON billing_orders(provider, mp_payment_id);
+        CREATE INDEX IF NOT EXISTS idx_wh_ws_status_sched ON webhook_events(workspace_id, status, scheduled_for);
+        CREATE INDEX IF NOT EXISTS idx_wh_ws_dedup ON webhook_events(workspace_id, source, order_ref, occasion, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_lists_ws ON contact_lists(workspace_id, updated_at DESC);
+      `);
+    } catch {}
+
     const now = new Date().toISOString();
     const envApiKey = String(process.env.DISPATCH_API_KEY || '').trim();
-    const fallbackKey =
-      (Array.isArray(legacyConfig.apiKeys) && String(legacyConfig.apiKeys[0] || '').trim()) ||
-      randomToken('dsp_', 20);
-    const adminApiKey = envApiKey || fallbackKey;
+    const rawLegacyKey = Array.isArray(legacyConfig.apiKeys) ? String(legacyConfig.apiKeys[0] || '').trim() : '';
+    const safeLegacyKey = rawLegacyKey && !/^change[_-]?me$/i.test(rawLegacyKey) ? rawLegacyKey : '';
+    const fallbackKey = safeLegacyKey || randomToken('dsp_', 20);
+    const adminApiKey = (envApiKey && !/^change[_-]?me$/i.test(envApiKey)) ? envApiKey : fallbackKey;
     const prefix = String(process.env.PHONE_PREFIX || legacyConfig.phoneCountryPrefix || '55').trim() || '55';
 
     let adminWs = db.prepare('SELECT * FROM workspaces WHERE id = ?').get(ADMIN_WORKSPACE_ID);
@@ -715,7 +735,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
           id, name, slug, status, api_key, webhook_token,
           ai_mode, ai_monthly_quota, ai_used_month, ai_used_count,
           max_channels, phone_prefix, created_at
-        ) VALUES (?, ?, ?, 'active', ?, ?, 'included', 0, ?, 0, 5, ?, ?)
+        ) VALUES (?, ?, ?, 'active', ?, ?, 'included', 0, ?, 0, 999, ?, ?)
       `).run(
         ADMIN_WORKSPACE_ID,
         'Admin · Principal',
@@ -727,11 +747,21 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         now
       );
       adminWs = db.prepare('SELECT * FROM workspaces WHERE id = ?').get(ADMIN_WORKSPACE_ID);
-    } else if (envApiKey && adminWs.api_key !== envApiKey) {
-      // Keep env DISPATCH_API_KEY synchronized on admin workspace
-      try {
-        db.prepare('UPDATE workspaces SET api_key = ? WHERE id = ?').run(envApiKey, ADMIN_WORKSPACE_ID);
-      } catch {}
+    } else {
+      if (envApiKey && !/^change[_-]?me$/i.test(envApiKey) && adminWs.api_key !== envApiKey) {
+        try {
+          db.prepare('UPDATE workspaces SET api_key = ? WHERE id = ?').run(envApiKey, ADMIN_WORKSPACE_ID);
+        } catch {}
+      } else if (/^change[_-]?me$/i.test(String(adminWs.api_key || '').trim())) {
+        try {
+          db.prepare('UPDATE workspaces SET api_key = ? WHERE id = ?').run(randomToken('dsp_', 20), ADMIN_WORKSPACE_ID);
+        } catch {}
+      }
+      if (Number(adminWs.max_channels || 0) <= 5) {
+        try {
+          db.prepare('UPDATE workspaces SET max_channels = 999 WHERE id = ?').run(ADMIN_WORKSPACE_ID);
+        } catch {}
+      }
     }
 
     // Ensure default WhatsApp channel maps directly to /app/data/wa-auth (preserves live WA session!)
@@ -1198,10 +1228,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       sendUsedCount: Number(r.send_used_count || 0),
       planExpiresAt: r.plan_expires_at || '',
       autoPauseExpired: r.auto_pause_expired === undefined ? true : Boolean(r.auto_pause_expired),
-      planName: r.plan_name || 'Pro',
+      planName: r.plan_name || 'Teste',
       planCycle: r.plan_cycle === 'weekly' ? 'weekly' : 'monthly',
       creditBalance: Math.max(0, Math.round(Number(r.credit_balance || 0))),
-      maxChannels: Number(r.max_channels || 1),
+      maxChannels: Number(r.max_channels) === 0 ? 999 : Math.max(1, Number(r.max_channels || 1)),
       webhookAutoEnabled: Boolean(r.webhook_auto_enabled),
       webhookAutoPosVenda: Boolean(r.webhook_auto_pos_venda),
       webhookDelayMin: Number(r.webhook_delay_min ?? 15),
@@ -1390,11 +1420,14 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const planCheck = checkWorkspacePlanStatus(ws);
     const isAdmin = ws.id === ADMIN_WORKSPACE_ID;
     const planOpen = isAdmin || planCheck.active;
-    const unlimited = isAdmin;
-    const limit = planOpen && !unlimited ? Math.max(0, Number(ws.monthlySendLimit || 0)) : 0;
+    const rawLimit = Math.max(0, Number(ws.monthlySendLimit || 0));
+    // Active workspace with monthlySendLimit === 0 explicitly means unlimited sends (0 = ∞)
+    const unlimited = isAdmin || (planOpen && rawLimit === 0);
+    const limit = planOpen && !unlimited ? rawLimit : 0;
     const planRemaining = unlimited ? 9999999 : (limit > 0 ? Math.max(0, limit - used) : 0);
-    const totalRemaining = unlimited ? 9999999 : planRemaining + credits;
-    const exceeded = !unlimited && totalRemaining <= 0;
+    // Decision 3A: expired/inactive plan locks panel even if extra credits are stored (credits stay preserved until renewal)
+    const totalRemaining = unlimited ? 9999999 : (planOpen ? (planRemaining + credits) : 0);
+    const exceeded = !unlimited && (!planOpen || totalRemaining <= 0);
     let lockReason = '';
     let lockMessage = '';
     if (exceeded) {
@@ -1610,6 +1643,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const phoneWithDdi = cleanPhone.startsWith('55') || cleanPhone.length >= 12 ? cleanPhone : `55${cleanPhone}`;
     const period = periodKeyForCycle('monthly');
 
+    const initialStatus = arguments[0]?.requireManualApproval === true ? 'pending_review' : 'pending_payment';
+    const initialPlanLabel = initialStatus === 'pending_review' ? 'Em análise' : 'Aguardando Pix';
+
     db.prepare(`
       INSERT INTO workspaces (
         id, name, slug, status, api_key, webhook_token,
@@ -1617,15 +1653,17 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         monthly_send_limit, send_used_month, send_used_count, plan_expires_at, plan_name,
         plan_cycle, credit_balance, max_channels, phone_prefix,
         owner_phone, recovery_notified_at, signup_plan_hint, created_at
-      ) VALUES (?, ?, ?, 'pending_review', ?, ?, 'included', 0, ?, 0, 0, ?, 0, '', 'Em análise', 'monthly', 0, 1, '55', ?, '', ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, 'included', 0, ?, 0, 0, ?, 0, '', ?, 'monthly', 0, 1, '55', ?, '', ?, ?)
     `).run(
       wsId,
       cleanUser,
       slug,
+      initialStatus,
       randomToken('dsp_', 20),
       randomToken('whk_', 18),
       currentMonthKey(),
       period,
+      initialPlanLabel,
       phoneWithDdi,
       cleanHint,
       now
@@ -1657,7 +1695,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       FROM workspaces w
       LEFT JOIN users u ON u.workspace_id = w.id AND u.active = 1
       WHERE w.id != ?
-        AND w.status = 'pending_payment'
+        AND w.status IN ('pending_payment', 'pending_review')
         AND w.owner_phone != ''
         AND w.recovery_notified_at = ''
         AND w.created_at <= ?
@@ -2367,22 +2405,29 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         base_message, message, source, status
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')
     `);
-    for (let i = 0; i < payload.items.length; i++) {
-      const it = payload.items[i];
-      insItem.run(
-        id,
-        i + 1,
-        String(it.raw || it.phone || ''),
-        String(it.phone || ''),
-        it.valid ? 1 : 0,
-        String(it.name || ''),
-        String(it.occasion || ''),
-        String(it.obs || ''),
-        JSON.stringify(it.vars || {}),
-        String(it.baseMessage || ''),
-        String(it.message || ''),
-        String(it.source || 'base')
-      );
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (let i = 0; i < payload.items.length; i++) {
+        const it = payload.items[i];
+        insItem.run(
+          id,
+          i + 1,
+          String(it.raw || it.phone || ''),
+          String(it.phone || ''),
+          it.valid ? 1 : 0,
+          String(it.name || ''),
+          String(it.occasion || ''),
+          String(it.obs || ''),
+          JSON.stringify(it.vars || {}),
+          String(it.baseMessage || ''),
+          String(it.message || ''),
+          String(it.source || 'base')
+        );
+      }
+      db.exec('COMMIT');
+    } catch (txErr) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw txErr;
     }
     return getCampaignById(id);
   }
@@ -3821,9 +3866,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return r ? mapTrackedLinkRow(r) : null;
   }
 
-  function recordTrackedLinkClick(code, { ip = '', userAgent = '' } = {}) {
+  function recordTrackedLinkClick(code, { ip = '', userAgent = '', skipCount = false } = {}) {
     const cur = getTrackedLinkByCode(code);
     if (!cur) return null;
+    if (skipCount) return cur;
     const now = new Date().toISOString();
     db.prepare(`
       UPDATE tracked_links
@@ -3835,6 +3881,29 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       WHERE code = ?
     `).run(now, now, String(ip || '').slice(0, 64), String(userAgent || '').slice(0, 260), cur.code);
     return getTrackedLinkByCode(cur.code);
+  }
+
+  function hasRecentScheduledWebhookEvent(workspaceId, { source = '', orderRef = '', phone = '', occasion = '', hours = 6 } = {}) {
+    const cutoff = new Date(Date.now() - Math.max(1, Number(hours) || 6) * 3600_000).toISOString();
+    if (orderRef) {
+      const row = db.prepare(`
+        SELECT * FROM webhook_events
+        WHERE workspace_id = ? AND source = ? AND order_ref = ? AND occasion = ?
+          AND status IN ('scheduled', 'sent') AND created_at >= ?
+        ORDER BY created_at DESC LIMIT 1
+      `).get(workspaceId, String(source || ''), String(orderRef), String(occasion || ''), cutoff);
+      return row ? mapWebhookRow(row) : null;
+    }
+    if (phone) {
+      const row = db.prepare(`
+        SELECT * FROM webhook_events
+        WHERE workspace_id = ? AND source = ? AND phone = ? AND occasion = ?
+          AND status = 'scheduled' AND created_at >= ?
+        ORDER BY created_at DESC LIMIT 1
+      `).get(workspaceId, String(source || ''), String(phone), String(occasion || ''), cutoff);
+      return row ? mapWebhookRow(row) : null;
+    }
+    return null;
   }
 
   function listTrackedLinks(workspaceId, limit = 60) {
@@ -4918,11 +4987,13 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         ? planCycle
         : (days > 0 && days <= 10 ? 'weekly' : (days >= 25 ? 'monthly' : ws.planCycle));
       const nextLimit = Number(monthlySendLimit) > 0 ? Math.round(Number(monthlySendLimit)) : Number(ws.monthlySendLimit || 0);
-      const nextMaxCh = Number(maxChannels) > 0
-        ? (Number(maxChannels) >= 999 ? 999 : Math.max(1, Math.min(998, Math.round(Number(maxChannels)))))
+      const nextMaxCh = maxChannels !== undefined && maxChannels !== null && String(maxChannels) !== ''
+        ? normalizeMaxChannels(maxChannels, ws.maxChannels)
         : Number(ws.maxChannels || 1);
       const nextAiQuota = Number(aiMonthlyQuota) > 0 ? Math.round(Number(aiMonthlyQuota)) : Number(ws.aiMonthlyQuota || 0);
-      const resetUsage = ws.status === 'pending_payment' && days > 0;
+      // Always reset send_used_count & align period when renewing or upgrading a plan (days > 0)
+      const resetUsage = days > 0;
+      const nextPeriod = periodKeyForCycle(nextCycle);
       db.prepare(`
         UPDATE workspaces
         SET status = 'active',
@@ -4933,10 +5004,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
             monthly_send_limit = ?,
             max_channels = ?,
             ai_monthly_quota = ?,
+            send_used_month = CASE WHEN ? = 1 THEN ? ELSE send_used_month END,
             send_used_count = CASE WHEN ? = 1 THEN 0 ELSE send_used_count END,
             recovery_notified_at = CASE WHEN ? > 0 THEN '' ELSE recovery_notified_at END
         WHERE id = ?
-      `).run(nextExpires, nextCredits, nextPlanName, nextCycle, nextLimit, nextMaxCh, nextAiQuota, resetUsage ? 1 : 0, days, ws.id);
+      `).run(nextExpires, nextCredits, nextPlanName, nextCycle, nextLimit, nextMaxCh, nextAiQuota, resetUsage ? 1 : 0, nextPeriod, resetUsage ? 1 : 0, days, ws.id);
 
       const id = 'bil_' + crypto.randomBytes(6).toString('hex');
       const now = new Date().toISOString();
@@ -5015,5 +5087,6 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     markWorkspaceRecoveryNotified,
     cleanupAbandonedPendingWorkspaces,
     listContactTranscriptData,
+    hasRecentScheduledWebhookEvent,
   };
 }

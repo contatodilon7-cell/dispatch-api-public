@@ -53,6 +53,7 @@ import {
   extractClientIp,
   extractUaFamily,
   formatForensicCsv,
+  normalizeIp,
   parseDeviceLabel,
 } from './security.js';
 import {
@@ -60,6 +61,7 @@ import {
   generateBackupCodes,
   generateTotpSecret,
   verifyTotpCode,
+  verifyTotpCodeWithStep,
 } from './totp.js';
 import {
   normalizeCloudBackupConfig,
@@ -898,7 +900,7 @@ function getWorkspaceAiPublicStatus(workspaceId) {
   };
 }
 
-function assertSafeExternalUrl(rawUrl, label = 'URL') {
+function assertSafeExternalUrl(rawUrl, label = 'URL', { allowPrivate = false } = {}) {
   const s = String(rawUrl || '').trim();
   if (!s) return '';
   let u;
@@ -910,6 +912,7 @@ function assertSafeExternalUrl(rawUrl, label = 'URL') {
   if (!['http:', 'https:'].includes(u.protocol)) {
     throw new Error(`${label} deve usar http:// ou https://.`);
   }
+  if (allowPrivate) return u.toString();
   const host = String(u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
   if (
     !host
@@ -926,7 +929,7 @@ function assertSafeExternalUrl(rawUrl, label = 'URL') {
     || /^169\.254\./.test(host)
     || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
     || /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(host)
-    || /^(fc|fd|fe80)/i.test(host)
+    || /^(fc[0-9a-f]{2}:|fd[0-9a-f]{2}:|fe80:)/i.test(host)
   ) {
     throw new Error(`${label} não pode apontar para endereço interno ou local.`);
   }
@@ -948,11 +951,12 @@ function saveWorkspaceAiConfig(workspaceId, { provider, apiKey, model, baseUrl }
   }
 
   const meta = AI_PROVIDERS[prov];
-  if (!meta.noKeyRequired && !cleanKey) {
+  if (!meta.noKeyRequired && prov !== 'custom' && !cleanKey) {
     throw new Error('Informe a API Key do provedor (ou escolha "IA Grátis Dispatch" que funciona sem chave).');
   }
   const rawBase = prov === 'custom' ? String(baseUrl || prev.baseUrl || '').trim() : meta.baseUrl;
-  const cleanBase = prov === 'custom' && rawBase ? assertSafeExternalUrl(rawBase, 'Endpoint URL da IA') : rawBase;
+  const isAdminWs = workspaceId === ADMIN_WORKSPACE_ID;
+  const cleanBase = prov === 'custom' && rawBase ? assertSafeExternalUrl(rawBase, 'Endpoint URL da IA', { allowPrivate: isAdminWs }) : rawBase;
   if (prov === 'custom' && !cleanBase) {
     throw new Error('Para provedor Custom/Ollama, informe a URL do endpoint OpenAI-compatível.');
   }
@@ -1017,16 +1021,23 @@ function getWorkspaceTrackingPublicStatus(workspaceId) {
 function getWorkspaceVoiceEngineConfig(workspaceId) {
   const saved = store.kvGet(workspaceId, 'voice_engine_config')?.value || {};
   const isAdminWs = workspaceId === ADMIN_WORKSPACE_ID;
+  const adminSaved = isAdminWs ? saved : (store.kvGet(ADMIN_WORKSPACE_ID, 'voice_engine_config')?.value || {});
+  const managedFishKey = String(adminSaved.fishAudioKey || process.env.FISH_AUDIO_API_KEY || '').trim();
+  const managedCustomUrl = String(adminSaved.customUrl || process.env.VOICE_CUSTOM_URL || '').trim();
+  const managedCustomKey = String(adminSaved.customApiKey || process.env.VOICE_CUSTOM_KEY || '').trim();
+  const managedElevenKey = String(adminSaved.elevenLabsKey || process.env.ELEVENLABS_API_KEY || '').trim();
+  const managedHfToken = String(adminSaved.hfToken || process.env.HF_TOKEN || '').trim();
   return {
     ...DEFAULT_VOICE_ENGINE_CONFIG,
     ...saved,
-    hfToken: String(saved.hfToken || (isAdminWs ? process.env.HF_TOKEN : '') || '').trim(),
-    customUrl: String(saved.customUrl || (isAdminWs ? process.env.VOICE_CUSTOM_URL : '') || '').trim(),
-    customApiKey: String(saved.customApiKey || (isAdminWs ? process.env.VOICE_CUSTOM_KEY : '') || '').trim(),
-    elevenLabsKey: String(saved.elevenLabsKey || (isAdminWs ? process.env.ELEVENLABS_API_KEY : '') || '').trim(),
-    fishAudioKey: String(saved.fishAudioKey || (isAdminWs ? process.env.FISH_AUDIO_API_KEY : '') || '').trim(),
+    hfToken: String(saved.hfToken || managedHfToken || '').trim(),
+    customUrl: String(saved.customUrl || managedCustomUrl || '').trim(),
+    customApiKey: String(saved.customApiKey || managedCustomKey || '').trim(),
+    elevenLabsKey: String(saved.elevenLabsKey || managedElevenKey || '').trim(),
+    fishAudioKey: String(saved.fishAudioKey || managedFishKey || '').trim(),
     // Opt-in only: old installs had fallbackToNeural:true which silently swapped clones for stock Edge voices
     fallbackToNeural: saved.fallbackToNeural === true,
+    hideInternalErrors: !isAdminWs,
   };
 }
 
@@ -1464,33 +1475,47 @@ function computeRotationBlockTarget(rot) {
   return Math.max(1, base + delta);
 }
 
-function selectCampaignChannelForTick(workspaceId, camp, runner) {
+function selectCampaignChannelForTick(workspaceId, camp, runner, excludeIds = null) {
   const rot = normalizeCampaignRotation(camp.ai?.rotation, camp.channelId);
   if (rot.mode === 'single') {
     const chId = camp.channelId && camp.channelId !== 'rotate' ? camp.channelId : '';
-    return { channelId: chId, rot, picked: null, nextCh: null, poolCount: 1 };
+    return { channelId: chId, rot, picked: null, nextCh: null, poolCount: 1, pool: [], poolExhausted: false };
   }
   const allStatuses = waManager.listWorkspaceChannelsStatus(workspaceId);
   let scoped = allStatuses;
   if (rot.channelIds.length > 0) {
     const allowedSet = new Set(rot.channelIds);
-    const filtered = allStatuses.filter((c) => allowedSet.has(c.id));
-    if (filtered.length > 0) scoped = filtered;
+    // Strict pool: NEVER leak sends into unchecked channels
+    scoped = allStatuses.filter((c) => allowedSet.has(c.id));
+  }
+  if (excludeIds && excludeIds.size > 0) {
+    scoped = scoped.filter((c) => !excludeIds.has(c.id));
   }
   const healthy = scoped.filter((c) => c.canSend);
   const readyHealthy = healthy.filter((c) => c.ready);
   const pool = readyHealthy.length ? readyHealthy : healthy;
   if (!pool.length) {
-    return { channelId: 'rotate', rot, picked: null, nextCh: null, poolCount: 0 };
+    return { channelId: '', rot, picked: null, nextCh: null, poolCount: 0, pool: [], poolExhausted: true };
   }
   if (!runner.rotState) {
-    runner.rotState = {
-      poolIndex: 0,
-      currentChannelId: '',
-      sentInBlock: 0,
-      blockTarget: computeRotationBlockTarget(rot),
-      lastLive: null,
-    };
+    const persisted = store.kvGet(workspaceId, 'campaign_rot_state')?.value;
+    if (persisted && persisted.campaignId === camp.id) {
+      runner.rotState = {
+        poolIndex: Number(persisted.poolIndex || 0),
+        currentChannelId: String(persisted.currentChannelId || ''),
+        sentInBlock: Number(persisted.sentInBlock || 0),
+        blockTarget: Math.max(1, Number(persisted.blockTarget || computeRotationBlockTarget(rot))),
+        lastLive: persisted.lastLive || null,
+      };
+    } else {
+      runner.rotState = {
+        poolIndex: 0,
+        currentChannelId: '',
+        sentInBlock: 0,
+        blockTarget: computeRotationBlockTarget(rot),
+        lastLive: null,
+      };
+    }
   }
   const st = runner.rotState;
   let curIdx = pool.findIndex((c) => c.id === st.currentChannelId);
@@ -1515,7 +1540,7 @@ function selectCampaignChannelForTick(workspaceId, camp, runner) {
     nextLabel: nextCh ? nextCh.label : '',
     poolCount: pool.length,
   };
-  return { channelId: picked.id, rot, picked, nextCh, poolCount: pool.length };
+  return { channelId: picked.id, rot, picked, nextCh, poolCount: pool.length, pool, poolExhausted: false };
 }
 
 function campaignStatusForWorkspace(workspaceId) {
@@ -1811,19 +1836,43 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
       });
     } else {
     try {
-      const result = await dispatchForWorkspace(
-        workspaceId,
-        phone,
-        {
-          text: outboundMessage,
-          mediaId: camp.mediaId,
-          voice: camp.voice?.enabled ? camp.voice : null,
-          humanPresence: camp.ai?.humanPresence !== false,
-          splitBubbles: Boolean(camp.ai?.splitBubbles),
-        },
-        cfg,
-        tickChannelId
-      );
+      let activePick = rotPick;
+      let result = null;
+      const triedChannels = new Set();
+      if (activePick.poolExhausted && activePick.rot.mode !== 'single') {
+        result = {
+          ok: false,
+          status: 503,
+          response: 'Todos os chips selecionados no rodízio atingiram o teto diário ou estão desconectados.',
+          provider: cfg.transport,
+        };
+      } else {
+        const maxFailoverAttempts = activePick.rot.mode === 'single' ? 1 : Math.max(1, Math.min(5, activePick.poolCount || 1));
+        for (let attempt = 0; attempt < maxFailoverAttempts; attempt++) {
+          const chForAttempt = attempt === 0 ? tickChannelId : activePick.channelId;
+          if (chForAttempt) triedChannels.add(chForAttempt);
+          result = await dispatchForWorkspace(
+            workspaceId,
+            phone,
+            {
+              text: outboundMessage,
+              mediaId: camp.mediaId,
+              voice: camp.voice?.enabled ? camp.voice : null,
+              humanPresence: camp.ai?.humanPresence !== false,
+              splitBubbles: Boolean(camp.ai?.splitBubbles),
+            },
+            cfg,
+            chForAttempt
+          );
+          if (result.ok || (result.status !== 429 && result.status !== 503) || activePick.rot.mode === 'single') {
+            break;
+          }
+          // Intra-tick failover to next healthy chip in the selected pool
+          const nextPick = selectCampaignChannelForTick(workspaceId, camp, runner, triedChannels);
+          if (!nextPick || nextPick.poolExhausted || !nextPick.channelId) break;
+          activePick = nextPick;
+        }
+      }
       if (!result.ok && (result.status === 429 || result.status === 503)) {
         // Protecao anti-queima de lista: teto diario, circuit-breaker ou chip desconectado pausa a fila mantendo o contato na fila
         const pauseReason = `Pausa automática de segurança: ${String(result.response || 'canal indisponível ou limite atingido')}`;
@@ -1853,11 +1902,21 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
       lastError = result.ok ? '' : String(result.response || '');
       if (result.ok) {
         sentDelta = 1;
-        if (rotPick.rot.mode !== 'single' && runner.rotState) {
+        if (activePick.rot.mode !== 'single' && runner.rotState) {
           runner.rotState.sentInBlock += 1;
           if (runner.rotState.lastLive) {
             runner.rotState.lastLive.sentInBlock = runner.rotState.sentInBlock;
           }
+          try {
+            store.kvSet(workspaceId, 'campaign_rot_state', {
+              campaignId,
+              poolIndex: runner.rotState.poolIndex,
+              currentChannelId: runner.rotState.currentChannelId,
+              sentInBlock: runner.rotState.sentInBlock,
+              blockTarget: runner.rotState.blockTarget,
+              lastLive: runner.rotState.lastLive,
+            });
+          } catch {}
         }
       } else {
         failedDelta = 1;
@@ -2071,16 +2130,36 @@ async function processDueWebhookEvents() {
       launchWorkspaceCampaignRunner(c.workspaceId, c.id, 0);
     }
 
-    // 2. Process due scheduled webhook events (supports multi-step cadences + media)
-    const due = store.getDueScheduledWebhookEvents(nowIso, 10);
+    // 2. Process due scheduled webhook events (supports multi-step cadences + media, zero global starvation)
+    const due = store.getDueScheduledWebhookEvents(nowIso, 30);
     if (!due.length) return;
     const cfg = readConfig();
 
     for (const ev of due) {
       const ws = store.getWorkspaceById(ev.workspaceId);
-      if (!ws) continue;
+      if (!ws) {
+        store.updateWebhookEvent(ev.id, { status: 'skipped_inactive', error: 'Conta removida' });
+        continue;
+      }
       const planCheck = store.checkWorkspacePlanStatus(ws);
-      if (!planCheck.active) continue;
+      if (!planCheck.active) {
+        store.updateWebhookEvent(ev.id, { status: 'skipped_inactive', error: planCheck.reason || 'Plano inativo/vencido' });
+        continue;
+      }
+      const wsTier = ws.id === ADMIN_WORKSPACE_ID ? 5 : resolvePlanTierLevel({ workspace: ws, user: { role: 'client' } });
+      if (wsTier < 3) {
+        store.updateWebhookEvent(ev.id, { status: 'skipped_plan', error: 'Webhooks requerem plano Mensal ou superior' });
+        continue;
+      }
+      const quotaCheck = store.getSendQuotaState(ws.id);
+      if (quotaCheck.exceeded) {
+        store.updateWebhookEvent(ev.id, { status: 'skipped_quota', error: quotaCheck.lockMessage || 'Sem cota de envios disponível' });
+        continue;
+      }
+      if (ev.occasion === 'reembolso') {
+        store.updateWebhookEvent(ev.id, { status: 'refunded', error: 'Estorno/reembolso não dispara cobrança' });
+        continue;
+      }
 
       if (store.isBlacklisted(ws.id, ev.phone, phoneMatchKeys)) {
         store.updateWebhookEvent(ev.id, { status: 'skipped_blacklist', error: 'Número na blacklist' });
@@ -2164,6 +2243,7 @@ async function processDueWebhookEvents() {
         ? `[PTT ${result.voiceMeta.voiceName} · ${result.voiceMeta.lang} · ${result.voiceMeta.seconds}s] ${result.voiceMeta.spokenScript || outboundWhMsg}`
         : (outboundWhMsg || `[${result.mediaKind || 'mídia'}]`);
       if (result.ok) {
+        try { store.incrementSendUsage(ws.id, 1); } catch {}
         store.updateWebhookEvent(ev.id, {
           status: 'sent',
           sentAt,
@@ -2341,6 +2421,12 @@ function resolveRequestAuth(req) {
       if (ctx.user.role === 'admin') {
         const gate = sec.checkAdminAccessGate(req, ctx.user.email);
         if (!gate.allowed) return null;
+      } else {
+        // Decision 5A: API HTTP + n8n via x-api-key requires Pro plan (tier >= 4)
+        const tier = resolvePlanTierLevel(ctx);
+        if (tier < 4) {
+          ctx.apiPlanBlocked = true;
+        }
       }
       return ctx;
     }
@@ -2358,8 +2444,24 @@ function resolveRequestAuth(req) {
 
 function requireAuth(req, res, next) {
   const ctx = resolveRequestAuth(req);
+  if (ctx?.apiPlanBlocked) {
+    return res.status(403).json({
+      ok: false,
+      upgradeRequired: true,
+      minPlan: 'Pro',
+      error: 'A API HTTP + integração n8n estão disponíveis exclusivamente no plano Pro. Faça upgrade na aba Planos.',
+    });
+  }
   if (!ctx) {
     return res.status(401).json({ ok: false, error: 'Faça login para acessar o painel.' });
+  }
+  if (ctx.apiPlanBlocked) {
+    return res.status(403).json({
+      ok: false,
+      upgradeRequired: true,
+      minPlan: 'Pro',
+      error: 'A API HTTP + integração n8n estão disponíveis exclusivamente no plano Pro. Faça upgrade na aba Planos.',
+    });
   }
   capturePublicBaseUrl(req);
   req.ctx = ctx;
@@ -2412,7 +2514,7 @@ function publicWorkspaceSummary(ws) {
     aiMonthlyQuota: ws.aiMonthlyQuota,
     monthlySendLimit: ws.monthlySendLimit || 0,
     planExpiresAt: ws.planExpiresAt || '',
-    planName: ws.planName || 'Pro',
+    planName: ws.planName || 'Teste',
     planCycle: ws.planCycle === 'weekly' ? 'weekly' : 'monthly',
     creditBalance: Math.max(0, Number(ws.creditBalance || 0)),
     autoPauseExpired: Boolean(ws.autoPauseExpired),
@@ -2483,9 +2585,12 @@ app.get('/r/:code', (req, res) => {
   }
   const code = String(req.params.code || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
   if (!code) return res.status(404).type('text/plain').send('Not Found');
+  const ua = String(req.headers['user-agent'] || '');
+  const isPreviewBot = /(WhatsApp\/|facebookexternalhit|Facebot|Slackbot|TelegramBot|Twitterbot|LinkedInBot|Discordbot|Googlebot|bingbot|Applebot)/i.test(ua);
   const link = store.recordTrackedLinkClick(code, {
     ip,
-    userAgent: String(req.headers['user-agent'] || ''),
+    userAgent: ua,
+    skipCount: isPreviewBot,
   });
   if (!link || !/^https?:\/\//i.test(link.targetUrl)) {
     return res.status(404).type('text/plain').send('Link indisponível.');
@@ -2626,6 +2731,7 @@ function buildHealthPayload(ctx) {
   const aiStatus = getWorkspaceAiPublicStatus(wsId);
   const trkStatus = getWorkspaceTrackingPublicStatus(wsId);
 
+  const isAdminOwner = ctx.user?.role === 'admin' && !ctx.impersonating?.active;
   return {
     ok: true,
     service: 'dispatch-api',
@@ -2638,17 +2744,23 @@ function buildHealthPayload(ctx) {
     user: ctx.user,
     ai: {
       configured: aiStatus.configured,
-      provider: aiStatus.configured ? aiStatus.provider : null,
-      model: aiStatus.configured ? aiStatus.model : null,
-      source: aiStatus.source,
+      provider: isAdminOwner && aiStatus.configured ? aiStatus.provider : null,
+      model: isAdminOwner && aiStatus.configured ? aiStatus.model : null,
+      source: isAdminOwner ? aiStatus.source : (aiStatus.configured ? 'managed' : 'none'),
       quota: aiStatus.quota,
       quotaExceeded: aiStatus.quotaExceeded,
     },
-    tracking: {
-      configured: trkStatus.configured,
-      baseUrl: trkStatus.baseUrl,
-      source: trkStatus.source,
-    },
+    tracking: isAdminOwner
+      ? {
+          configured: trkStatus.configured,
+          baseUrl: trkStatus.baseUrl,
+          source: trkStatus.source,
+        }
+      : {
+          configured: false,
+          baseUrl: '',
+          source: 'none',
+        },
     whatsapp: {
       status: primary.status,
       ready: primary.ready,
@@ -3017,10 +3129,32 @@ app.post('/v1/auth/register', (req, res) => {
       force: true,
     }).catch(() => {});
 
+    if (created.workspace.status === 'pending_payment') {
+      const ua = String(req.headers['user-agent'] || '').slice(0, 300);
+      const sess = store.createSession(created.user, {
+        ip,
+        userAgent: ua,
+        deviceLabel: parseDeviceLabel(ua),
+        uaFamily: extractUaFamily(ua),
+        authType: 'password',
+      });
+      setSessionCookie(req, res, sess.token);
+      return res.status(201).json({
+        ok: true,
+        authenticated: true,
+        accessLocked: true,
+        pendingReview: false,
+        signupState: 'ready_for_pix',
+        workspace: publicWorkspaceSummary(created.workspace),
+        message: 'Conta criada! Escolha seu plano e pague no Pix para liberar na hora.',
+      });
+    }
+
     return res.status(201).json({
       ok: true,
       pendingReview: true,
       signupState: 'processing',
+      workspace: publicWorkspaceSummary(created.workspace),
       message: 'Cadastro em processamento',
     });
   } catch (err) {
@@ -3032,6 +3166,14 @@ app.get('/v1/auth/me', (req, res) => {
   const secCfg = sec.getConfig();
   const billCfg = getBillingConfig();
   const ctx = resolveRequestAuth(req);
+  if (ctx?.apiPlanBlocked) {
+    return res.status(403).json({
+      ok: false,
+      upgradeRequired: true,
+      minPlan: 'Pro',
+      error: 'A API HTTP + integração n8n estão disponíveis exclusivamente no plano Pro. Faça upgrade na aba Planos.',
+    });
+  }
   if (!ctx) {
     return res.json({
       ok: true,
@@ -3082,7 +3224,11 @@ app.post('/v1/auth/2fa/setup', requireAuth, async (req, res) => {
     const u = store.getUserById(req.ctx.user.id);
     if (!u) return res.status(404).json({ ok: false, error: 'Usuário não encontrado.' });
     const secret = generateTotpSecret(20);
-    store.setUserTotpSecret(u.id, secret);
+    // Keep active 2FA secret intact until the new setup is confirmed via /2fa/verify
+    store.kvSet(req.ctx.workspace.id, `totp_pending:${u.id}`, { secret, createdAt: Date.now() });
+    if (!u.totp_enabled) {
+      store.setUserTotpSecret(u.id, secret);
+    }
     const otpauthUrl = buildOtpAuthUri({ secret, accountName: u.email, issuer: 'Dispatch' });
     const qrDataUrl = await qrcode.toDataURL(otpauthUrl);
     return res.json({ ok: true, secret, otpauthUrl, qrDataUrl });
@@ -3094,12 +3240,20 @@ app.post('/v1/auth/2fa/setup', requireAuth, async (req, res) => {
 app.post('/v1/auth/2fa/verify', requireAuth, (req, res) => {
   const code = String(req.body?.code || '').trim();
   const u = store.getUserById(req.ctx.user.id);
-  if (!u || !u.totp_secret) {
+  const pending = store.kvGet(req.ctx.workspace.id, `totp_pending:${u?.id || ''}`)?.value;
+  const candidateSecret = pending?.secret || u?.totp_secret || '';
+  if (!u || !candidateSecret) {
     return res.status(400).json({ ok: false, error: 'Inicie a configuração do 2FA primeiro.' });
   }
-  if (!verifyTotpCode(u.totp_secret, code)) {
+  const chk = verifyTotpCodeWithStep(candidateSecret, code);
+  if (!chk.valid) {
     return res.status(400).json({ ok: false, error: 'Código inválido. Confira o relógio do celular e tente novamente.' });
   }
+  if (pending?.secret) {
+    store.setUserTotpSecret(u.id, pending.secret);
+    store.kvSet(req.ctx.workspace.id, `totp_pending:${u.id}`, null);
+  }
+  store.kvSet(req.ctx.workspace.id, `totp_last_step:${u.id}`, { step: chk.step });
   const backupCodes = generateBackupCodes(6);
   const hashes = backupCodes.map((c) => sha256Hex(c));
   store.enableUserTotp(u.id, hashes);
@@ -3115,11 +3269,18 @@ app.post('/v1/auth/2fa/disable', requireAuth, (req, res) => {
   if (!verifyPassword(password, u.password_hash)) {
     return res.status(400).json({ ok: false, error: 'Senha atual incorreta.' });
   }
-  if (u.totp_enabled && u.totp_secret && code) {
-    const ok = verifyTotpCode(u.totp_secret, code) || store.consumeUserBackupCode(u.id, code);
-    if (!ok) return res.status(400).json({ ok: false, error: 'Código 2FA inválido.' });
+  if (u.totp_enabled && u.totp_secret) {
+    if (!code) {
+      return res.status(400).json({ ok: false, error: 'Informe o código 2FA do autenticador (ou um código de reserva) para desativar.' });
+    }
+    const lastStep = Number(store.kvGet(req.ctx.workspace.id, `totp_last_step:${u.id}`)?.value?.step ?? -1);
+    const totpRes = verifyTotpCodeWithStep(u.totp_secret, code, { lastUsedStep: lastStep });
+    const ok = totpRes.valid || store.consumeUserBackupCode(u.id, code);
+    if (!ok) return res.status(400).json({ ok: false, error: 'Código 2FA inválido ou já utilizado.' });
+    if (totpRes.valid) store.kvSet(req.ctx.workspace.id, `totp_last_step:${u.id}`, { step: totpRes.step });
   }
   store.disableUserTotp(u.id);
+  store.kvSet(req.ctx.workspace.id, `totp_pending:${u.id}`, null);
   audit(req, '2FA_DISABLED', u.email, 'Autenticação 2FA desativada');
   return res.json({ ok: true, enabled: false });
 });
@@ -3167,7 +3328,7 @@ app.post('/v1/auth/forgot-password', async (req, res) => {
   const genericMsg = 'Se este e-mail estiver cadastrado, enviamos o código de 6 dígitos (no WhatsApp conectado da conta e para o administrador).';
   const user = store.getUserByEmail(email);
   if (!user || !user.active) {
-    return res.json({ ok: true, message: genericMsg, deliveredVia: 'none' });
+    return res.json({ ok: true, message: genericMsg });
   }
   const reset = store.createPasswordReset(user.id, user.workspace_id, user.email, 30);
   const baseUrl = resolvePublicBaseUrl(req);
@@ -3190,10 +3351,7 @@ app.post('/v1/auth/forgot-password', async (req, res) => {
 
   return res.json({
     ok: true,
-    deliveredVia,
-    message: deliveredVia === 'whatsapp'
-      ? 'Código de 6 dígitos enviado no WhatsApp conectado da sua conta. Confira suas mensagens e digite abaixo.'
-      : genericMsg,
+    message: genericMsg,
   });
 });
 
@@ -3385,6 +3543,15 @@ app.patch('/v1/whatsapp/channels/:id/settings', requireAuth, async (req, res) =>
   try {
     const prev = store.getChannelById(req.ctx.workspace.id, req.params.id);
     if (!prev) return res.status(404).json({ ok: false, error: 'Canal não encontrado.' });
+    const incomingProxy = req.body?.proxyUrl !== undefined ? String(req.body.proxyUrl || '').trim() : undefined;
+    if (incomingProxy && incomingProxy !== (prev.proxyUrl || '') && resolvePlanTierLevel(req.ctx) < 4) {
+      return res.status(403).json({
+        ok: false,
+        upgradeRequired: true,
+        minPlan: 'Pro',
+        error: 'Proxy dedicado por chip está disponível exclusivamente no plano Pro. Faça upgrade na aba Planos.',
+      });
+    }
     const ch = store.updateChannelSettings(req.ctx.workspace.id, req.params.id, {
       label: req.body?.label,
       dailyLimit: req.body?.dailyLimit,
@@ -3454,14 +3621,17 @@ function resolvePlanTierLevel(ctx) {
   const isAdminOwner = ctx.user?.role === 'admin' && !ctx.impersonating?.active;
   if (isAdminOwner) return 5;
   const ws = ctx.workspace || {};
+  if (ws.id === ADMIN_WORKSPACE_ID) return 5;
   const raw = String(ws.planName || '').trim().toLowerCase();
   const limit = Number(ws.monthlySendLimit || 0);
-  if (limit === 0 && ws.status === 'active') return 5;
+  if (ws.status === 'pending_payment' || ws.status === 'pending_review' || ws.status === 'paused') return 0;
+  if (limit === 0 && ws.status === 'active' && !raw.includes('aguard') && !raw.includes('analise') && !raw.includes('análise')) return 5;
   if (raw.includes('pro') || Number(ws.maxChannels || 0) >= 999 || limit >= 2500) return 4;
   if (raw.includes('mensal') || limit >= 800) return 3;
   if (raw.includes('seman') || limit >= 250) return 2;
   if (raw.includes('teste') || raw.includes('test')) return 1;
-  return 4;
+  // Safe conservative default: unknown/custom low-tier plan NEVER escalates to Pro VIP
+  return 1;
 }
 
 app.post('/v1/chatbot/config', requireAuth, async (req, res) => {
@@ -3965,14 +4135,35 @@ app.get('/v1/chatbot/media/:file', requireAuth, (req, res) => {
 app.post('/v1/whatsapp/test-self', requireAuth, async (req, res) => {
   try {
     const ws = req.ctx.workspace;
+    const isAdminOwner = req.ctx.user?.role === 'admin' && !req.ctx.impersonating?.active;
+    if (!isAdminOwner && !sec.checkRateLimit('test_self', ws.id, 8, 60 * 60_000).allowed) {
+      return res.status(429).json({ ok: false, error: 'Limite de testes atingido (máx. 8/hora). Aguarde um pouco.' });
+    }
     const cfg = readConfig();
     const rawPhone = String(req.body?.phone || '').trim();
     const phone = rawPhone ? normalizePhone(rawPhone, ws.phonePrefix || cfg.phoneCountryPrefix) : '';
     const channelId = String(req.body?.channelId || '').trim();
     const text = String(req.body?.text || '').trim();
+    const chList = waManager.listWorkspaceChannelsStatus(ws.id);
+    const ownDigitsSet = new Set(
+      chList.map((c) => (c?.me?.id ? String(c.me.id).split(':')[0].split('@')[0].replace(/\D/g, '') : '')).filter(Boolean)
+    );
+    const isOwnTarget = !phone || ownDigitsSet.has(phone);
+    if (!isOwnTarget) {
+      if (store.isBlacklisted(ws.id, phone, phoneMatchKeys)) {
+        return res.status(403).json({ ok: false, error: 'Este número está na Blacklist (opt-out).' });
+      }
+      const quota = store.getSendQuotaState(ws.id);
+      if (quota.exceeded) {
+        return res.status(402).json({ ok: false, paymentRequired: true, error: quota.lockMessage || 'Sem cota de envios disponível.' });
+      }
+    }
     const result = await waManager.sendSelfTest(ws.id, { channelId, phone, text });
     if (!result.ok) {
       return res.status(result.status || 400).json({ ok: false, error: result.response || 'Falha no envio de teste.' });
+    }
+    if (!isOwnTarget) {
+      try { store.incrementSendUsage(ws.id, 1); } catch {}
     }
     audit(req, 'WHATSAPP_SELF_TEST', result.channelLabel || 'chip', `Teste enviado para ${result.phone}`);
     return res.json({
@@ -4372,6 +4563,15 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
       ? renderTemplate(rawText, sampleRec).text
       : rawText;
 
+    const isAdminOwner = req.ctx.user?.role === 'admin' && !req.ctx.impersonating?.active;
+    if (voiceProfile && resolvePlanTierLevel(req.ctx) < 3) {
+      return res.status(403).json({
+        ok: false,
+        upgradeRequired: true,
+        minPlan: 'Mensal',
+        error: 'A síntese com Voz Clonada está disponível a partir do plano Mensal. Faça upgrade na aba Planos.',
+      });
+    }
     const synth = await synthesizeVoiceMessage({
       text: renderedText,
       voiceId,
@@ -4388,7 +4588,9 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
       aiConfig: resolveWorkspaceAi(ws.id),
       dataDir: DATA_DIR,
       publicBaseUrl: resolvePublicBaseUrl(req),
-      allowNeuralFallback: Boolean(req.body?.allowNeuralFallback),
+      allowNeuralFallback: req.body?.allowNeuralFallback !== undefined
+        ? Boolean(req.body.allowNeuralFallback)
+        : Boolean(engineConfig.fallbackToNeural),
       skipCache: Boolean(req.body?.skipCache),
     });
 
@@ -4427,9 +4629,20 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
         ? sendPhoneRaw
         : normalizePhone(sendPhoneRaw, ws.phonePrefix || cfg.phoneCountryPrefix);
       if (!phone) return res.status(400).json({ ok: false, error: 'Número de destino inválido para envio.' });
-      const allowSelfStudio = req.body?.allowSelf !== false;
-      if (!allowSelfStudio && store.isBlacklisted(ws.id, phone, phoneMatchKeys)) {
-        return res.status(403).json({ ok: false, error: 'Este número está na Blacklist (opt-out).' });
+      const chListAll = waManager.listWorkspaceChannelsStatus(ws.id);
+      const ownChipDigits = new Set(
+        chListAll.map((c) => (c?.me?.id ? String(c.me.id).split(':')[0].split('@')[0].replace(/\D/g, '') : '')).filter(Boolean)
+      );
+      const isSelfTarget = req.body?.sendToPhone === 'self' || ownChipDigits.has(phone);
+      const allowSelfStudio = isSelfTarget;
+      if (!isSelfTarget) {
+        if (store.isBlacklisted(ws.id, phone, phoneMatchKeys)) {
+          return res.status(403).json({ ok: false, error: 'Este número está na Blacklist (opt-out).' });
+        }
+        const quota = store.getSendQuotaState(ws.id);
+        if (quota.exceeded) {
+          return res.status(402).json({ ok: false, paymentRequired: true, error: quota.lockMessage || 'Sem cota de envios disponível.' });
+        }
       }
       const wrappedComp = synth.companionText && req.body?.sendToPhone !== 'self'
         ? maybeWrapRecoveryLinks(ws.id, { text: synth.companionText, phone, name: sampleRec.name, req })
@@ -4471,8 +4684,16 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
         provider: sendRes.provider,
         mediaKind: 'audio',
       });
+      if (sendRes.ok && !isSelfTarget) {
+        try { store.incrementSendUsage(ws.id, 1); } catch {}
+      }
       delivery = { ok: Boolean(sendRes.ok), phone, status: sendRes.status, error: sendRes.ok ? '' : sendRes.response };
     }
+
+    const safeEngineLabel = isAdminOwner
+      ? synth.engineLabel
+      : (synth.cloned ? (synth.isFallback ? 'Voz Neural (fallback)' : 'Voz Clonada Neural') : 'Voz Pronta Neural');
+    const safeEngine = isAdminOwner ? synth.engine : (synth.cloned ? 'neural_clone' : 'neural_preset');
 
     return res.json({
       ok: true,
@@ -4486,9 +4707,9 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
       voiceName: synth.voiceName,
       cloned: synth.cloned,
       isFallback: Boolean(synth.isFallback),
-      engine: synth.engine,
-      engineLabel: synth.engineLabel,
-      fallbackNote: synth.fallbackNote || '',
+      engine: safeEngine,
+      engineLabel: safeEngineLabel,
+      fallbackNote: isAdminOwner ? (synth.fallbackNote || '') : '',
       lang: synth.lang,
       langLabel: synth.langLabel,
       style: synth.style,
@@ -4619,7 +4840,9 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
         aiConfig: aiCfg,
         dataDir: DATA_DIR,
         publicBaseUrl: resolvePublicBaseUrl(req),
-        allowNeuralFallback: req.body?.allowNeuralFallback !== false,
+        allowNeuralFallback: req.body?.allowNeuralFallback !== undefined
+          ? Boolean(req.body.allowNeuralFallback)
+          : Boolean(engineConfig.fallbackToNeural),
       });
 
       let savedGeneratedMedia = null;
@@ -4843,7 +5066,14 @@ app.post('/v1/ai/generate-copy', requireAuth, async (req, res) => {
       });
     }
 
+    const wsForAi = store.getWorkspaceById(req.ctx.workspace.id) || req.ctx.workspace;
+    if (wsForAi?.aiMode === 'disabled' && req.ctx.user?.role !== 'admin') {
+      return res.status(403).json({ ok: false, error: 'A IA está desativada para esta conta.' });
+    }
     const aiCfg = resolveWorkspaceAi(req.ctx.workspace.id);
+    if (aiCfg?.quotaExceeded && req.ctx.user?.role !== 'admin') {
+      return res.status(429).json({ ok: false, error: 'Cota mensal de gerações IA atingida. Faça upgrade na aba Planos.' });
+    }
 
     let pageBrief = null;
     let urlWarning = '';
@@ -5240,7 +5470,11 @@ app.get('/v1/webhooks/config', requireAuth, (req, res) => {
 
 app.post('/v1/webhooks/config', requireAuth, (req, res) => {
   try {
-    if (resolvePlanTierLevel(req.ctx) < 3) {
+    const body = req.body || {};
+    const tier = resolvePlanTierLevel(req.ctx);
+    const hasOnlyOptOut = Object.keys(body).length > 0
+      && Object.keys(body).every((k) => k === 'autoOptoutEnabled' || k === 'autoOptoutKeywords');
+    if (tier < 3 && !hasOnlyOptOut) {
       return res.status(403).json({
         ok: false,
         upgradeRequired: true,
@@ -5248,12 +5482,12 @@ app.post('/v1/webhooks/config', requireAuth, (req, res) => {
         error: 'Os Webhooks de checkout estão disponíveis a partir do plano Mensal. Faça upgrade na aba Planos.',
       });
     }
-    const ws = store.updateWebhookSettings(req.ctx.workspace.id, req.body || {});
-    if (req.body?.cadence && typeof req.body.cadence === 'object') {
-      saveWorkspaceCadence(req.ctx.workspace.id, req.body.cadence);
+    const ws = store.updateWebhookSettings(req.ctx.workspace.id, body);
+    if (tier >= 3 && body?.cadence && typeof body.cadence === 'object') {
+      saveWorkspaceCadence(req.ctx.workspace.id, body.cadence);
     }
-    if (req.body?.voice && typeof req.body.voice === 'object') {
-      saveWorkspaceWebhookVoice(req.ctx.workspace.id, req.body.voice);
+    if (tier >= 3 && body?.voice && typeof body.voice === 'object') {
+      saveWorkspaceWebhookVoice(req.ctx.workspace.id, body.voice);
     }
     audit(req, 'WEBHOOK_CONFIG_SAVED', ws.name, `auto=${ws.webhookAutoEnabled}, stopOnReply=${ws.webhookStopOnReply}, optOut=${ws.autoOptoutEnabled}`);
     return res.json({ ok: true, ...buildWebhookConfigPayload(req, ws) });
@@ -5290,11 +5524,37 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
   let refundedEntry = null;
   if (parsed.isRefund) {
     const keys = phoneMatchKeys(parsed.phone);
+    canceledCount = store.cancelPendingRecoveriesForPhone(ws.id, keys, {
+      status: 'canceled_refund',
+      error: 'Estorno/reembolso recebido — recuperação cancelada',
+    });
     refundedEntry = store.markLedgerRefunded(ws.id, {
       orderRef: parsed.orderRef,
       phoneKeys: keys,
       note: `Estorno/Reembolso via ${parsed.source} (${parsed.eventType || 'refund'})`,
     });
+    const savedRefund = store.insertWebhookEvent(ws.id, {
+      source: parsed.source,
+      eventType: parsed.eventType,
+      occasion: 'reembolso',
+      phone: parsed.phone,
+      name: parsed.name,
+      email: parsed.email,
+      orderRef: parsed.orderRef,
+      amount: parsed.amount,
+      vars: parsed.vars,
+      raw: body,
+      status: 'refunded',
+      scheduledFor: '',
+    });
+    return {
+      ok: true,
+      statusCode: 200,
+      event: savedRefund,
+      refunded: true,
+      canceledPreviousRecoveries: canceledCount,
+      refundedEntry,
+    };
   } else if (parsed.occasion === 'pos_venda') {
     const keys = phoneMatchKeys(parsed.phone);
     canceledCount = store.cancelPendingRecoveriesForPhone(ws.id, keys, {
@@ -5302,44 +5562,75 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
       error: 'Pagamento aprovado antes do disparo',
     });
     const grossVal = store.parseCurrencyNumber(parsed.amount);
-    const dedupKey = parsed.orderRef
-      ? `wh:${parsed.source}:${parsed.orderRef}`
-      : `wh:${parsed.source}:${parsed.phone}:${grossVal.toFixed(2)}:${new Date().toISOString().slice(0, 13)}`;
-    const ledRes = recordPaidConversionIntoLedger(ws.id, {
-      dedupKey,
-      source: parsed.source,
-      offerName: parsed.product || parsed.vars?.oferta || '',
-      phone: parsed.phone,
-      customerName: parsed.name,
-      orderRef: parsed.orderRef,
-      currency: parsed.currency,
-      grossAmount: grossVal,
-      rawAmount: parsed.amount,
-      paidAt: new Date().toISOString(),
-      status: 'confirmed',
-    });
-    ledgerEntry = ledRes.entry;
-    if (ledRes.attributed) {
-      attributedSendLogId = Number(ledRes.prevSend?.id || 0);
-      attributedRevenue = grossVal;
+    if (grossVal > 0) {
+      const dedupKey = parsed.orderRef
+        ? `order:${parsed.orderRef}`
+        : `wh:${parsed.source}:${parsed.phone}:${grossVal.toFixed(2)}:${new Date().toISOString().slice(0, 13)}`;
+      const ledRes = recordPaidConversionIntoLedger(ws.id, {
+        dedupKey,
+        source: parsed.source,
+        offerName: parsed.product || parsed.vars?.oferta || '',
+        phone: parsed.phone,
+        customerName: parsed.name,
+        orderRef: parsed.orderRef,
+        currency: parsed.currency,
+        grossAmount: grossVal,
+        rawAmount: parsed.amount,
+        paidAt: new Date().toISOString(),
+        status: 'confirmed',
+      });
+      ledgerEntry = ledRes.entry;
+      if (ledRes.attributed) {
+        attributedSendLogId = Number(ledRes.prevSend?.id || 0);
+        attributedRevenue = grossVal;
+      }
     }
   }
 
+  const wsTier = ws.id === ADMIN_WORKSPACE_ID ? 5 : resolvePlanTierLevel({ workspace: ws, user: { role: 'client' } });
+  const canAutoWebhook = wsTier >= 3 && ws.webhookAutoEnabled;
   const blacklisted = store.isBlacklisted(ws.id, parsed.phone, phoneMatchKeys);
   const cadence = getWorkspaceCadence(ws.id);
   const activeCadenceSteps = cadence.enabled ? cadence.steps.filter((s) => s.enabled) : [];
 
-  // Multi-step cadence scheduling for unpaid events when auto-recovery + cadence are enabled
-  if (!blacklisted && ws.webhookAutoEnabled && parsed.occasion !== 'pos_venda' && activeCadenceSteps.length > 1) {
+  // Deduplicate gateway retries on unpaid events (same order_ref/phone+occasion within 6h)
+  if (parsed.occasion !== 'pos_venda' && typeof store.hasRecentScheduledWebhookEvent === 'function') {
+    const dup = store.hasRecentScheduledWebhookEvent(ws.id, {
+      source: parsed.source,
+      orderRef: parsed.orderRef,
+      phone: parsed.phone,
+      occasion: parsed.occasion,
+      hours: 6,
+    });
+    if (dup) {
+      return {
+        ok: true,
+        statusCode: 200,
+        deduplicated: true,
+        event: dup,
+        canceledPreviousRecoveries: canceledCount,
+      };
+    }
+  }
+
+  // Multi-step cadence scheduling for unpaid events when auto-recovery + cadence are enabled (relative chaining)
+  if (!blacklisted && canAutoWebhook && parsed.occasion !== 'pos_venda' && activeCadenceSteps.length > 1) {
     const cadenceGroupId = 'cad_' + crypto.randomBytes(5).toString('hex');
     const createdEvents = [];
+    let prevTime = new Date();
+    let prevDelayMin = 0;
     for (let idx = 0; idx < activeCadenceSteps.length; idx++) {
       const step = activeCadenceSteps[idx];
+      const stepDelay = Math.max(1, Number(step.delayMin || 15));
+      const deltaMin = idx === 0 ? stepDelay : Math.max(15, stepDelay - prevDelayMin);
       const scheduledFor = computeScheduledTime({
-        delayMin: step.delayMin,
+        delayMin: deltaMin,
         windowStart: ws.webhookWindowStart,
         windowEnd: ws.webhookWindowEnd,
+        now: prevTime,
       });
+      prevTime = new Date(scheduledFor);
+      prevDelayMin = stepDelay;
       const saved = store.insertWebhookEvent(ws.id, {
         source: parsed.source,
         eventType: parsed.eventType,
@@ -5375,7 +5666,7 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
   let mediaId = '';
   if (blacklisted) {
     status = 'skipped_blacklist';
-  } else if (ws.webhookAutoEnabled) {
+  } else if (canAutoWebhook) {
     const allowAuto = parsed.occasion !== 'pos_venda' || ws.webhookAutoPosVenda;
     if (allowAuto) {
       status = 'scheduled';
@@ -5437,6 +5728,8 @@ app.post('/v1/webhooks/in/:webhookToken', (req, res) => {
     occasion: result.event.occasion,
     status: result.event.status,
     scheduledFor: result.event.scheduledFor,
+    deduplicated: Boolean(result.deduplicated),
+    refunded: Boolean(result.refunded),
     canceledPreviousRecoveries: result.canceledPreviousRecoveries,
   } : { ok: false, error: result.error });
 });
@@ -5940,7 +6233,7 @@ async function reconcileWorkspaceWithNoctra(workspaceId, { days = 30, projectId 
       }
 
       const dedupKey = orderRef
-        ? `noctra:${orderRef}`
+        ? `order:${orderRef}`
         : `noctra:${phone}:${gross.toFixed(2)}:${String(paidAt).slice(0, 16)}`;
 
       const rec = recordPaidConversionIntoLedger(workspaceId, {
@@ -6456,6 +6749,7 @@ app.post('/v1/admin/impersonate/exit', requireAuth, requireAdmin, (req, res) => 
   if (req.ctx.sessionHash) {
     store.setSessionImpersonation(req.ctx.sessionHash, '');
   }
+  if (req.ctx.workspace) req.ctx.workspace = { ...req.ctx.workspace, id: ADMIN_WORKSPACE_ID };
   audit(req, 'IMPERSONATE_EXIT', 'ws_admin', 'Admin voltou ao workspace principal');
   return res.json({ ok: true });
 });
@@ -6906,6 +7200,17 @@ app.post('/v1/billing/pix/create', requireAuth, async (req, res) => {
         });
       }
     }
+    if (item.kind === 'plan' && req.ctx.user?.role !== 'admin' && !req.body?.confirmDowngrade) {
+      const planCheck = store.checkWorkspacePlanStatus(targetWs);
+      const curTier = resolvePlanTierLevel({ workspace: targetWs, user: { role: 'client' } });
+      if (planCheck.active && curTier > Number(item.tierLevel || 0)) {
+        return res.status(409).json({
+          ok: false,
+          downgradeGuard: true,
+          error: `Seu plano atual (${targetWs.planName}) é superior ao plano ${item.name}. Para evitar perda de recursos e chips, escolha renovar seu plano atual ou subir de nível.`,
+        });
+      }
+    }
 
     const base = resolvePublicBaseUrl(req) || '';
     const notificationUrl = base && /^https:\/\//i.test(base)
@@ -7032,6 +7337,14 @@ app.post('/v1/billing/webhook/mercadopago', async (req, res) => {
     }
     const cfg = getBillingConfig();
     if (!cfg.enabled) return res.status(200).json({ ok: true, ignored: true });
+    if (cfg.webhookSecret) {
+      const qSec = String(req.query?.secret || req.headers['x-webhook-secret'] || '').trim();
+      const a = Buffer.from(String(cfg.webhookSecret), 'utf8');
+      const b = Buffer.from(qSec, 'utf8');
+      if (!qSec || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return res.status(401).json({ ok: false, error: 'invalid_webhook_secret' });
+      }
+    }
     const mpTok = String(cfg.mpAccessToken || process.env.MP_ACCESS_TOKEN || '').trim();
     if (!mpTok) return res.status(200).json({ ok: true, ignored: true, reason: 'no_mp_token' });
 
@@ -7133,20 +7446,12 @@ app.post('/v1/admin/billing/checkout-link', requireAuth, requireAdmin, async (re
     const list = store.listWorkspacesForAdmin();
     const ownerEmail = list.find((x) => x.id === ws.id)?.ownerEmail || '';
     const base = resolvePublicBaseUrl(req) || 'https://localhost';
-    let amountCents = cfg.monthlyPriceCents;
-    let days = 30;
-    let credits = 0;
-    let planName = 'Mensal';
-    if (kind === 'weekly') {
-      amountCents = cfg.weeklyPriceCents;
-      days = 7;
-      planName = 'Semanal';
-    } else if (kind === 'credits') {
-      amountCents = cfg.creditPackPriceCents;
-      days = 0;
-      credits = cfg.creditPackAmount;
-      planName = ws.planName || 'Pro';
-    }
+    const aliasMap = { weekly: 'semanal', monthly: 'mensal', credits: 'credits_1' };
+    const catItem = findCatalogItem(cfg, aliasMap[kind] || kind);
+    const amountCents = catItem ? catItem.priceCents : cfg.monthlyPriceCents;
+    const days = catItem ? (catItem.kind === 'plan' ? catItem.days : 0) : 30;
+    const credits = catItem ? (catItem.kind === 'credits' ? catItem.credits : 0) : 0;
+    const planName = catItem ? (catItem.kind === 'plan' ? catItem.name : (ws.planName || 'Mensal')) : 'Mensal';
     const session = await createStripeCheckoutSession({
       secretKey: cfg.stripeSecretKey,
       workspaceId: ws.id,
@@ -7203,14 +7508,18 @@ app.post('/v1/billing/webhook/pix', async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Conta de cliente não encontrada (envie workspaceId ou email).' });
     }
     const planRaw = String(b.plan || b.planName || b.metadata?.planName || '').toLowerCase();
+    const matchedPlan = findCatalogItem(cfg, planRaw.includes('pro') ? 'pro' : planRaw.includes('mensal') ? 'mensal' : (planRaw.includes('seman') || planRaw.includes('week')) ? 'semanal' : (planRaw.includes('test')) ? 'teste' : '');
     let daysAdded = Number(b.days ?? b.daysAdded ?? b.metadata?.days ?? 0) || 0;
     let creditsAdded = Number(b.credits ?? b.creditsAdded ?? b.metadata?.credits ?? 0) || 0;
-    let planName = b.planName || ws.planName || 'Mensal';
+    let planName = b.planName || matchedPlan?.name || ws.planName || 'Mensal';
     if (!daysAdded && !creditsAdded) {
-      if (planRaw.includes('seman') || planRaw.includes('week')) { daysAdded = 7; planName = 'Semanal'; }
+      if (matchedPlan && matchedPlan.kind === 'plan') { daysAdded = matchedPlan.days; planName = matchedPlan.name; }
       else if (planRaw.includes('cred')) { creditsAdded = cfg.creditPackAmount; }
       else { daysAdded = 30; planName = 'Mensal'; }
     }
+    const presetForLimits = matchedPlan && matchedPlan.kind === 'plan'
+      ? matchedPlan
+      : (daysAdded > 0 ? findCatalogItem(cfg, daysAdded <= 4 ? 'teste' : daysAdded <= 10 ? 'semanal' : planName.toLowerCase().includes('pro') ? 'pro' : 'mensal') : null);
     const amountRaw = Number(b.amountCents ?? b.amount_cents ?? 0) || Math.round((Number(b.amount ?? b.value ?? 0) || 0) * 100);
     const extId = String(b.eventId || b.txid || b.id || b.order_id || b.payment?.id || `pix_${Date.now()}_${ws.id}`);
     const applied = store.applyWorkspaceRenewal({
@@ -7220,8 +7529,12 @@ app.post('/v1/billing/webhook/pix', async (req, res) => {
       eventType: String(b.event || 'pix.paid'),
       amountCents: amountRaw,
       planName,
+      planCycle: presetForLimits?.cycle || '',
       daysAdded,
       creditsAdded,
+      monthlySendLimit: Number(b.monthlySendLimit || presetForLimits?.sendLimit || 0),
+      maxChannels: Number(b.maxChannels || presetForLimits?.maxChannels || 0),
+      aiMonthlyQuota: Number(b.aiMonthlyQuota || presetForLimits?.aiQuota || 0),
       rawJson: b,
     });
     if (!applied.duplicate && opsAlerts.getConfig().onPaymentReceived) {
@@ -7262,6 +7575,10 @@ app.post('/v1/billing/webhook/stripe', async (req, res) => {
     const creditsAdded = Number(meta.credits || (meta.kind === 'credits' ? cfg.creditPackAmount : 0)) || 0;
     const planName = String(meta.planName || ws.planName || 'Mensal');
     const amountCents = Number(obj.amount_total || obj.amount_paid || 0) || 0;
+    const stripeAlias = { weekly: 'semanal', monthly: 'mensal', test: 'teste' };
+    const stripePlan = daysAdded > 0
+      ? (findCatalogItem(cfg, stripeAlias[String(meta.kind || '').toLowerCase()] || String(meta.kind || planName).toLowerCase()) || findCatalogItem(cfg, 'mensal'))
+      : null;
 
     const applied = store.applyWorkspaceRenewal({
       workspaceId: ws.id,
@@ -7270,8 +7587,12 @@ app.post('/v1/billing/webhook/stripe', async (req, res) => {
       eventType: evType,
       amountCents,
       planName,
+      planCycle: stripePlan?.cycle || '',
       daysAdded,
       creditsAdded,
+      monthlySendLimit: Number(stripePlan?.sendLimit || 0),
+      maxChannels: Number(stripePlan?.maxChannels || 0),
+      aiMonthlyQuota: Number(stripePlan?.aiQuota || 0),
       rawJson: ev,
     });
     if (!applied.duplicate && opsAlerts.getConfig().onPaymentReceived) {
@@ -7407,15 +7728,17 @@ app.post('/v1/admin/master-ai/test', requireAuth, requireAdmin, async (req, res)
     let aiCfg = resolveMasterAiConfig();
     const reqProv = AI_PROVIDERS[req.body?.provider] ? req.body.provider : null;
     const overrideKey = String(req.body?.apiKey || '').trim();
+    const reqModelInput = String(req.body?.model || '').trim();
+    const reqBaseUrl = String(req.body?.baseUrl || '').trim();
     if (reqProv === 'free_auto') {
       aiCfg = {
         ...FREE_BUILTIN_AI_CONFIG,
-        model: String(req.body?.model || FREE_BUILTIN_AI_CONFIG.model).trim() || FREE_BUILTIN_AI_CONFIG.model,
+        model: reqModelInput || FREE_BUILTIN_AI_CONFIG.model,
       };
-    } else if (overrideKey) {
-      let prov = reqProv || 'groq';
-      let reqModel = String(req.body?.model || '').trim();
-      if (prov !== 'custom') {
+    } else if (overrideKey || reqProv) {
+      let prov = reqProv || aiCfg.provider || 'groq';
+      let reqModel = reqModelInput || (prov === aiCfg.provider ? aiCfg.model : '');
+      if (overrideKey && prov !== 'custom') {
         const detected = detectProviderFromApiKey(overrideKey);
         if (detected && detected !== prov) {
           prov = detected;
@@ -7426,10 +7749,13 @@ app.post('/v1/admin/master-ai/test', requireAuth, requireAdmin, async (req, res)
       aiCfg = {
         configured: true,
         provider: prov,
-        apiKey: overrideKey,
+        apiKey: overrideKey || (prov === aiCfg.provider ? aiCfg.apiKey : ''),
         model: reqModel || meta.defaultModel,
-        baseUrl: prov === 'custom' ? String(req.body?.baseUrl || '').trim() : meta.baseUrl,
+        baseUrl: prov === 'custom' ? (reqBaseUrl || aiCfg.baseUrl || '') : meta.baseUrl,
+        allowFreeFallback: false,
       };
+    } else {
+      aiCfg = { ...aiCfg, allowFreeFallback: false };
     }
     if (!isAiConfigRunnable(aiCfg)) return res.status(400).json({ ok: false, error: 'Nenhuma IA Mestre configurada.' });
     const sample = await rewriteWithAI({
@@ -7531,8 +7857,8 @@ app.get('/v1/admin/security/bans', requireAuth, requireAdmin, (req, res) => {
 
 app.post('/v1/admin/security/bans', requireAuth, requireAdmin, (req, res) => {
   try {
-    const ip = String(req.body?.ip || '').trim();
-    const myIp = extractClientIp(req);
+    const ip = normalizeIp(String(req.body?.ip || '').trim());
+    const myIp = normalizeIp(extractClientIp(req));
     if (!ip) return res.status(400).json({ ok: false, error: 'Informe o IP para banir.' });
     if (ip === myIp) return res.status(400).json({ ok: false, error: 'Você não pode banir o seu próprio IP atual.' });
     const ban = store.upsertIpBan({
@@ -7563,13 +7889,13 @@ app.post('/v1/admin/security/bans', requireAuth, requireAdmin, (req, res) => {
 });
 
 app.delete('/v1/admin/security/bans/:ip', requireAuth, requireAdmin, (req, res) => {
-  store.removeIpBan(req.params.ip);
+  store.removeIpBan(normalizeIp(req.params.ip));
   return res.json({ ok: true, bans: store.listIpBans() });
 });
 
 app.post('/v1/admin/security/whitelist', requireAuth, requireAdmin, (req, res) => {
   try {
-    const ip = String(req.body?.ip || extractClientIp(req)).trim();
+    const ip = normalizeIp(String(req.body?.ip || extractClientIp(req)).trim());
     const label = String(req.body?.label || 'IP Admin confiável').trim();
     const item = store.addIpWhitelist(ip, label);
     return res.json({ ok: true, item, whitelist: store.listIpWhitelist(), bans: store.listIpBans() });
@@ -7579,7 +7905,13 @@ app.post('/v1/admin/security/whitelist', requireAuth, requireAdmin, (req, res) =
 });
 
 app.delete('/v1/admin/security/whitelist/:ip', requireAuth, requireAdmin, (req, res) => {
-  store.removeIpWhitelist(req.params.ip);
+  const targetIp = normalizeIp(req.params.ip);
+  const myIp = normalizeIp(extractClientIp(req));
+  const secCfg = sec.getConfig();
+  if (secCfg.adminWhitelistOnly && targetIp === myIp) {
+    return res.status(400).json({ ok: false, error: 'Não é possível remover seu próprio IP enquanto a trava exclusiva por Whitelist estiver ativa.' });
+  }
+  store.removeIpWhitelist(targetIp);
   return res.json({ ok: true, whitelist: store.listIpWhitelist() });
 });
 
@@ -7685,9 +8017,13 @@ app.use((err, _req, res, _next) => {
 // ---- Start Server ----
 const port = Number(process.env.PORT || legacyCfg0.port || 8080);
 
+const PKG_VERSION = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '4.6.0'; } catch { return '4.6.0'; }
+})();
+
 const server = app.listen(port, async () => {
   console.log('');
-  console.log('Dispatch API v4.3.0 (Estacao WhatsApp iPhone 18 Pro Max + Voz Clonada PTT + Fotos Reais + Chatbot IA) no ar');
+  console.log(`Dispatch API v${PKG_VERSION} (Estacao WhatsApp + Voz Clonada Neural + Webhooks + Chatbot IA) no ar`);
   console.log(`  Painel:  http://localhost:${port}/`);
   console.log(`  Health:  http://localhost:${port}/health`);
   console.log(`  DB:      ${store.dbPath}`);
@@ -7722,7 +8058,8 @@ const signupRecoveryInterval = setInterval(async () => {
     const adminChs = waManager.listWorkspaceChannelsStatus(ADMIN_WORKSPACE_ID);
     const readyAdmin = adminChs.some((c) => c.ready);
     if (!readyAdmin) return;
-    const baseUrl = store.platformGet('public_base_url')?.value || 'https://dispatchbrazil.sbs';
+    const rawBaseUrl = store.platformGet('public_base_url')?.value;
+    const baseUrl = (typeof rawBaseUrl === 'string' ? rawBaseUrl : (rawBaseUrl && typeof rawBaseUrl === 'object' ? rawBaseUrl.url : '')) || 'https://dispatchbrazil.sbs';
     for (const ws of pending) {
       const firstName = String(ws.ownerName || ws.name || '').trim().split(/\s+/)[0] || 'tudo bem';
       const text = `Oi ${firstName}, seu acesso no DispatchBrazil já está criado.\n\nEscolha um plano ou um pacote de créditos para liberar o disparo:\n${baseUrl}`;
