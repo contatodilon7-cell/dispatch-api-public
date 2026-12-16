@@ -753,6 +753,7 @@
     root.style.setProperty('--radius-sm', Math.max(2, themeCfg.radius - 2) + 'px');
     root.style.setProperty('--radius-lg', (themeCfg.radius + 2) + 'px');
 
+    const artDisplaySrc = (u) => (u && u.startsWith('/assets/dispatch-art-') && !u.includes('?') ? `${u}?v=2` : u);
     const stageImg = $('stageImg');
     const globalBgImg = $('globalBgImg');
     if (isStealth || !themeCfg.bgSrc || themeCfg.bgSrc === 'none') {
@@ -761,10 +762,11 @@
       stageImg.removeAttribute('src');
       globalBgImg.removeAttribute('src');
     } else {
+      const dispBg = artDisplaySrc(themeCfg.bgSrc);
       stageImg.dataset.empty = '0';
       globalBgImg.dataset.empty = '0';
-      if (stageImg.getAttribute('src') !== themeCfg.bgSrc) stageImg.src = themeCfg.bgSrc;
-      if (globalBgImg.getAttribute('src') !== themeCfg.bgSrc) globalBgImg.src = themeCfg.bgSrc;
+      if (stageImg.getAttribute('src') !== dispBg) stageImg.src = dispBg;
+      if (globalBgImg.getAttribute('src') !== dispBg) globalBgImg.src = dispBg;
     }
     const livePrev = $('artLivePreview');
     if (livePrev) {
@@ -772,8 +774,9 @@
         livePrev.dataset.empty = '1';
         livePrev.removeAttribute('src');
       } else {
+        const dispBg = artDisplaySrc(themeCfg.bgSrc);
         livePrev.dataset.empty = '0';
-        if (livePrev.getAttribute('src') !== themeCfg.bgSrc) livePrev.src = themeCfg.bgSrc;
+        if (livePrev.getAttribute('src') !== dispBg) livePrev.src = dispBg;
       }
       livePrev.style.removeProperty('left');
       livePrev.style.removeProperty('top');
@@ -822,7 +825,7 @@
     }
     document.title = isStealth ? 'Workspace · Atendimento' : 'DispatchBrazil';
     const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute('content', isStealth ? '#FFFFFF' : '#050706');
+    if (metaTheme) metaTheme.setAttribute('content', isStealth ? '#141C2B' : '#050706');
 
     const chkStealth = $('chkStealthMode');
     if (chkStealth) chkStealth.checked = isStealth;
@@ -1363,7 +1366,7 @@
     btn.setAttribute('aria-pressed', 'false');
     const img = document.createElement('img');
     img.className = 'art-thumb';
-    img.src = src;
+    img.src = src && src.startsWith('/assets/dispatch-art-') && !src.includes('?') ? `${src}?v=2` : src;
     img.alt = 'Arte ' + label;
     img.loading = 'lazy';
     img.draggable = false;
