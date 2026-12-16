@@ -240,11 +240,13 @@
     return u.toISOString().slice(0, 10);
   }
 
+  const isUnlimitedChips = (n) => Number(n) >= 999;
+
   const PLAN_PRESETS = {
     teste: { planName: 'Teste', planCycle: 'weekly', days: 3, monthlySendLimit: 100, maxChannels: 1, aiMonthlyQuota: 30 },
-    semanal: { planName: 'Semanal', planCycle: 'weekly', days: 7, monthlySendLimit: 250, maxChannels: 1, aiMonthlyQuota: 100 },
-    mensal: { planName: 'Mensal', planCycle: 'monthly', days: 30, monthlySendLimit: 800, maxChannels: 2, aiMonthlyQuota: 350 },
-    pro: { planName: 'Pro', planCycle: 'monthly', days: 30, monthlySendLimit: 2500, maxChannels: 5, aiMonthlyQuota: 1000 },
+    semanal: { planName: 'Semanal', planCycle: 'weekly', days: 7, monthlySendLimit: 250, maxChannels: 3, aiMonthlyQuota: 100 },
+    mensal: { planName: 'Mensal', planCycle: 'monthly', days: 30, monthlySendLimit: 800, maxChannels: 5, aiMonthlyQuota: 350 },
+    pro: { planName: 'Pro', planCycle: 'monthly', days: 30, monthlySendLimit: 2500, maxChannels: 999, aiMonthlyQuota: 1000 },
   };
 
   function quotaLine(sq, ws) {
@@ -278,7 +280,7 @@
     const exp = $(prefix === 'new' ? 'newCliPlanExpires' : 'editPlanExpires');
     const ai = prefix === 'new' ? $('newCliAiQuota') : null;
     if (limit) limit.value = String(preset.monthlySendLimit);
-    if (chips) chips.value = String(preset.maxChannels);
+    if (chips) chips.value = isUnlimitedChips(preset.maxChannels) ? '0' : String(preset.maxChannels);
     if (cycle) cycle.value = preset.planCycle;
     if (exp) exp.value = ymdPlusDays(preset.days);
     if (ai) ai.value = String(preset.aiMonthlyQuota);
@@ -298,7 +300,8 @@
     planEditName = btn.dataset.wsPlan || 'Manual';
     if ($('planModalAccount')) $('planModalAccount').textContent = btn.dataset.wsName || 'Conta';
     if ($('editPlanLimit')) $('editPlanLimit').value = btn.dataset.wsLimit || '0';
-    if ($('editPlanChips')) $('editPlanChips').value = btn.dataset.wsChips || '1';
+    const rawWsChips = Number(btn.dataset.wsChips || 1);
+    if ($('editPlanChips')) $('editPlanChips').value = isUnlimitedChips(rawWsChips) ? '0' : String(rawWsChips);
     if ($('editPlanExpires')) $('editPlanExpires').value = btn.dataset.wsExp || '';
     if ($('editPlanCycle')) $('editPlanCycle').value = btn.dataset.wsCycle === 'weekly' ? 'weekly' : 'monthly';
     if ($('editPlanCredit')) $('editPlanCredit').value = '0';
@@ -799,7 +802,11 @@
     if ($('accWsName')) $('accWsName').textContent = ws.name || '—';
     if ($('accEmail')) $('accEmail').textContent = u.email || '—';
     if ($('newEmailInput') && !$('newEmailInput').matches(':focus')) $('newEmailInput').value = u.email || '';
-    if ($('accChannels')) $('accChannels').textContent = `${channelsCache.length || 1} / ${ws.maxChannels || 1} chip(s)`;
+    if ($('accChannels')) {
+      $('accChannels').textContent = isUnlimitedChips(ws.maxChannels)
+        ? `${channelsCache.length || 1} / Ilimitado`
+        : `${channelsCache.length || 1} / ${ws.maxChannels || 1} chip(s)`;
+    }
     if ($('accAiPlan')) {
       if (ws.aiMode === 'included') {
         $('accAiPlan').textContent = q.unlimited ? 'IA Inclusa (ilimitada)' : `IA Inclusa (${q.used || 0}/${q.quota || 0})`;
@@ -1059,10 +1066,13 @@
     if (!bar) return;
     const activeId = core()?.getSelectedChannelId() || channelsCache[0]?.id || '';
     const readyN = channelsCache.filter((c) => c.ready).length;
+    const unlimitedChips = isUnlimitedChips(maxChannelsCache);
     if ($('waChipsQuotaLabel')) {
-      $('waChipsQuotaLabel').textContent = `Chips WhatsApp (${readyN} online · ${channelsCache.length}/${maxChannelsCache})`;
+      $('waChipsQuotaLabel').textContent = unlimitedChips
+        ? `Chips WhatsApp (${readyN} online · ${channelsCache.length} · ilimitado)`
+        : `Chips WhatsApp (${readyN} online · ${channelsCache.length}/${maxChannelsCache})`;
     }
-    const canAdd = channelsCache.length < maxChannelsCache;
+    const canAdd = unlimitedChips || channelsCache.length < maxChannelsCache;
     if ($('btnAddChip')) $('btnAddChip').style.display = canAdd ? '' : 'none';
     if ($('newChipLabel')) $('newChipLabel').style.display = canAdd ? '' : 'none';
 
@@ -2133,7 +2143,7 @@
               <span>${esc(w.name)}</span>
               ${statusBadge}
               ${accessTag}
-              <span class="mini-tag">${w.waReadyCount}/${w.maxChannels} chip(s)</span>
+              <span class="mini-tag">${w.waReadyCount}/${isUnlimitedChips(w.maxChannels) ? '∞' : w.maxChannels} chip(s)</span>
               ${planTag}
               <span class="mini-tag">${esc(aiTxt)}</span>
               <span class="mini-tag">${esc(sendTxt)}</span>
@@ -2213,7 +2223,10 @@
         planName: preset?.planName || planEditName || 'Manual',
         planCycle: $('editPlanCycle')?.value === 'monthly' ? 'monthly' : 'weekly',
         monthlySendLimit: Number($('editPlanLimit')?.value || 0),
-        maxChannels: Number($('editPlanChips')?.value || 1),
+        maxChannels: (() => {
+          const v = String($('editPlanChips')?.value ?? '').trim();
+          return v === '' ? 1 : Number(v);
+        })(),
         planExpiresAt: ($('editPlanExpires')?.value || '').trim(),
         addCredits,
       }),
@@ -2233,7 +2246,8 @@
     const password = ($('newCliPass')?.value || '').trim();
     const aiMode = $('newCliAiMode')?.value || 'included';
     const aiMonthlyQuota = Number($('newCliAiQuota')?.value || 2000);
-    const maxChannels = Number($('newCliMaxChips')?.value || 1);
+    const rawNewChips = String($('newCliMaxChips')?.value ?? '').trim();
+    const maxChannels = rawNewChips === '' ? 1 : Number(rawNewChips);
     const monthlySendLimit = Number($('newCliSendLimit')?.value || 0);
     const planExpiresAt = ($('newCliPlanExpires')?.value || '').trim();
     const planLevel = $('newCliPlan')?.value || 'teste';
@@ -2666,16 +2680,30 @@
     }
     const raw = String(ws.planName || sq.planName || '').toLowerCase();
     const limit = Number(sq.limit ?? ws.monthlySendLimit ?? 0);
-    if (raw.includes('pro') || limit >= 10000) {
+    if (raw.includes('pro') || isUnlimitedChips(ws.maxChannels) || limit >= 2500) {
       return { level: 4, key: 'pro', badge: 'Nível 4 · Pro', cls: 'is-active' };
     }
-    if (raw.includes('mensal') || limit >= 4000) {
+    if (raw.includes('mensal') || limit >= 800) {
       return { level: 3, key: 'mensal', badge: 'Nível 3 · Mensal', cls: 'is-active' };
     }
-    if (raw.includes('seman') || limit >= 800) {
+    if (raw.includes('seman') || limit >= 250) {
       return { level: 2, key: 'semanal', badge: 'Nível 2 · Semanal', cls: 'is-active' };
     }
-    return { level: 1, key: 'teste', badge: 'Nível 1 · Teste', cls: 'is-base' };
+    if (raw.includes('teste') || raw.includes('test')) {
+      return { level: 1, key: 'teste', badge: 'Nível 1 · Teste', cls: 'is-base' };
+    }
+    return { level: 4, key: 'pro', badge: ws.planName || 'Ativo', cls: 'is-active' };
+  }
+
+  function syncPlanFeatureGates(tier) {
+    const botGate = $('chatbotPlanGate');
+    if (botGate) {
+      botGate.style.display = tier.level === 1 ? 'flex' : 'none';
+    }
+    const voiceGate = $('voicePlanGate');
+    if (voiceGate) {
+      voiceGate.style.display = (tier.level === 1 || tier.level === 2) ? 'flex' : 'none';
+    }
   }
 
   function syncTopbarGrowthDock(ws = {}, sq = {}, isAdminOwner = false) {
@@ -2683,6 +2711,7 @@
     if (!dock) return;
     dock.style.display = '';
     const tier = resolveAccountTier(ws, sq, isAdminOwner);
+    syncPlanFeatureGates(tier);
     const lvlBtn = $('btnTopLevel');
     if (lvlBtn) {
       lvlBtn.className = `top-tier-pill ${tier.cls}`;
@@ -2862,6 +2891,7 @@
     const cyc = (sq.cycle || ws.planCycle) === 'weekly' ? 'Semanal' : 'Mensal';
     const isAdminOwner = authState.user?.role === 'admin' && !authState.impersonating?.active;
     const tier = resolveAccountTier(ws, sq, isAdminOwner);
+    syncPlanFeatureGates(tier);
     syncTopbarGrowthDock(ws, sq, isAdminOwner);
 
     const mpPillText = data.mpEnabled
@@ -2885,7 +2915,11 @@
           : `${cyc} · usado ${Number(sq.used || 0).toLocaleString('pt-BR')} / ${Number(sq.limit || 0).toLocaleString('pt-BR')}`;
     }
     if ($('cliCreditsBal')) $('cliCreditsBal').textContent = credBal.toLocaleString('pt-BR');
-    if ($('cliMaxChips')) $('cliMaxChips').textContent = `${channelsCache.length || 1} / ${ws.maxChannels || 1}`;
+    if ($('cliMaxChips')) {
+      $('cliMaxChips').textContent = isUnlimitedChips(ws.maxChannels)
+        ? `${channelsCache.length || 1} / ∞`
+        : `${channelsCache.length || 1} / ${ws.maxChannels || 1}`;
+    }
     if ($('cliAiQuotaMeta')) {
       $('cliAiQuotaMeta').textContent = 'IA Copywriter Grátis inclusa';
     }
@@ -2947,10 +2981,14 @@
             <div class="plan-unit-line">${esc(fmtBrl(p.dailyCents || Math.round(p.priceCents / Math.max(1, p.days))))} por dia</div>
             <p class="plan-card-desc">${esc(p.desc || '')}</p>
             <ul class="plan-card-specs">
-              <li><strong>${Number(p.sendLimit || 0).toLocaleString('pt-BR')}</strong> disparos no ciclo</li>
-              <li>Até <strong>${p.maxChannels}</strong> chip${p.maxChannels > 1 ? 's' : ''} WhatsApp</li>
-              <li>Validação WA e Modo Chip Novo</li>
-              <li><strong>IA Copywriter Grátis</strong> inclusa (leitor de oferta)</li>
+              ${Array.isArray(p.features) && p.features.length
+                ? p.features.map((f) => `<li class="${f.included === false ? 'spec-locked' : ''}">${f.text}</li>`).join('')
+                : `<li><strong>${Number(p.sendLimit || 0).toLocaleString('pt-BR')}</strong> disparos no ciclo</li>
+                   ${(p.unlimitedChannels || isUnlimitedChips(p.maxChannels))
+                     ? '<li><strong>Chips ilimitados</strong> WhatsApp</li>'
+                     : `<li>Até <strong>${p.maxChannels}</strong> chip${p.maxChannels > 1 ? 's' : ''} WhatsApp</li>`}
+                   <li>Validação WA e Modo Chip Novo</li>
+                   <li><strong>IA Copywriter Grátis</strong> inclusa (leitor de oferta)</li>`}
             </ul>
             <div class="plan-card-cta">
               <button class="btn ${isHighlighted ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" data-buy-pix="${esc(p.key)}">${esc(ctaLabel)}</button>

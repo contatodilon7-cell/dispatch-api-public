@@ -2556,6 +2556,48 @@ html[data-font="brutal"] .panel-box-head strong {
   border-radius: 1px;
   background: var(--ok, #4ade80);
 }
+.plan-card-specs li.spec-locked {
+  color: var(--ink-3);
+  opacity: 0.72;
+  text-decoration: line-through;
+}
+.plan-card-specs li.spec-locked::before {
+  background: transparent;
+  content: "×";
+  top: -1px;
+  left: -1px;
+  width: auto;
+  height: auto;
+  color: var(--err, #f87171);
+  font-weight: 700;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+.plan-gate-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(245, 200, 20, 0.36);
+  background: rgba(245, 200, 20, 0.09);
+  color: var(--ink);
+  font-size: 0.82rem;
+}
+.plan-gate-banner strong {
+  color: var(--warn, #f5c814);
+}
+[data-stealth="1"] .plan-gate-banner {
+  background: #FFFBEB;
+  border-color: #F59E0B;
+  color: #78350F;
+}
+[data-stealth="1"] .plan-gate-banner strong {
+  color: #92400E;
+}
 .plan-card-cta {
   margin-top: auto;
   padding-top: 6px;

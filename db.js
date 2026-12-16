@@ -1342,18 +1342,29 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return `${utc.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
   }
 
+  function normalizeMaxChannels(val, fallback = 1) {
+    if (val === undefined || val === null || String(val).trim() === '') return fallback;
+    const n = Math.round(Number(val));
+    if (!Number.isFinite(n)) return fallback;
+    if (n <= 0 || n >= 999) return 999;
+    return Math.max(1, Math.min(998, n));
+  }
+
   function resolvePlanPreset(preset) {
     const p = String(preset || '').trim().toLowerCase();
     if (!p) return null;
     const exp = (days) => addDaysYmd(todayKeyBr(), days);
     if (p === 'teste' || p === 'test') {
-      return { planName: 'Teste', planCycle: 'weekly', monthlySendLimit: 200, maxChannels: 1, aiMonthlyQuota: 50, aiMode: 'included', planExpiresAt: exp(7) };
+      return { planName: 'Teste', planCycle: 'weekly', monthlySendLimit: 100, maxChannels: 1, aiMonthlyQuota: 30, aiMode: 'included', planExpiresAt: exp(3) };
     }
     if (p === 'semanal' || p === 'weekly') {
-      return { planName: 'Semanal', planCycle: 'weekly', monthlySendLimit: 800, maxChannels: 1, aiMonthlyQuota: 400, planExpiresAt: exp(7) };
+      return { planName: 'Semanal', planCycle: 'weekly', monthlySendLimit: 250, maxChannels: 3, aiMonthlyQuota: 100, aiMode: 'included', planExpiresAt: exp(7) };
     }
     if (p === 'mensal' || p === 'monthly') {
-      return { planName: 'Mensal', planCycle: 'monthly', monthlySendLimit: 4000, maxChannels: 2, aiMonthlyQuota: 2000, planExpiresAt: exp(30) };
+      return { planName: 'Mensal', planCycle: 'monthly', monthlySendLimit: 800, maxChannels: 5, aiMonthlyQuota: 350, aiMode: 'included', planExpiresAt: exp(30) };
+    }
+    if (p === 'pro') {
+      return { planName: 'Pro', planCycle: 'monthly', monthlySendLimit: 2500, maxChannels: 999, aiMonthlyQuota: 1000, aiMode: 'included', planExpiresAt: exp(30) };
     }
     return null;
   }
@@ -1512,9 +1523,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const sendLim = monthlySendLimit !== undefined && monthlySendLimit !== null && String(monthlySendLimit) !== ''
       ? Math.max(0, Math.round(Number(monthlySendLimit) || 0))
       : (preset ? preset.monthlySendLimit : 0);
-    const maxCh = maxChannels !== undefined && maxChannels !== null && String(maxChannels) !== ''
-      ? Math.min(10, Math.max(1, Math.round(Number(maxChannels) || 1)))
-      : (preset ? preset.maxChannels : 1);
+    const maxCh = normalizeMaxChannels(maxChannels, preset ? preset.maxChannels : 1);
     const expRaw = String(planExpiresAt || '').trim();
     const expClean = /^\d{4}-\d{2}-\d{2}$/.test(expRaw) ? expRaw : (preset?.planExpiresAt || '');
     const cycleAsked = String(planCycle || '').trim().toLowerCase();
@@ -1766,7 +1775,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         : (ws.autoPauseExpired ? 1 : 0);
     const maxChannels =
       patch.maxChannels !== undefined
-        ? Math.min(10, Math.max(1, Math.round(Number(patch.maxChannels) || 1)))
+        ? normalizeMaxChannels(patch.maxChannels, ws.maxChannels)
         : (preset?.maxChannels || ws.maxChannels);
 
     db.prepare(`
@@ -2021,7 +2030,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const ws = getWorkspaceById(workspaceId);
     if (!ws) throw new Error('Conta não encontrada.');
     const existing = listChannels(workspaceId);
-    if (existing.length >= ws.maxChannels) {
+    if (ws.maxChannels > 0 && ws.maxChannels < 999 && existing.length >= ws.maxChannels) {
       throw new Error(`Limite de ${ws.maxChannels} chip(s) atingido nesta conta.`);
     }
     const id = 'ch_' + crypto.randomBytes(6).toString('hex');
@@ -4909,7 +4918,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         ? planCycle
         : (days > 0 && days <= 10 ? 'weekly' : (days >= 25 ? 'monthly' : ws.planCycle));
       const nextLimit = Number(monthlySendLimit) > 0 ? Math.round(Number(monthlySendLimit)) : Number(ws.monthlySendLimit || 0);
-      const nextMaxCh = Number(maxChannels) > 0 ? Math.max(1, Math.min(20, Math.round(Number(maxChannels)))) : Number(ws.maxChannels || 1);
+      const nextMaxCh = Number(maxChannels) > 0
+        ? (Number(maxChannels) >= 999 ? 999 : Math.max(1, Math.min(998, Math.round(Number(maxChannels)))))
+        : Number(ws.maxChannels || 1);
       const nextAiQuota = Number(aiMonthlyQuota) > 0 ? Math.round(Number(aiMonthlyQuota)) : Number(ws.aiMonthlyQuota || 0);
       const resetUsage = ws.status === 'pending_payment' && days > 0;
       db.prepare(`

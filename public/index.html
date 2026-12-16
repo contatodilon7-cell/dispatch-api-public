@@ -15,7 +15,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp?v=2" />
   <link rel="stylesheet" href="/styles.css?v=24" />
-  <link rel="stylesheet" href="/hybrid.css?v=72" />
+  <link rel="stylesheet" href="/hybrid.css?v=73" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -1882,6 +1882,10 @@
 
         <!-- VIEW: ESTÚDIO DE VOZ OPEN-SOURCE (CLONAGEM + MULTILÍNGUE + WHATSAPP PTT HUMANIZER) -->
         <div id="view-voz" class="view" role="tabpanel" aria-labelledby="tab-voz">
+          <div id="voicePlanGate" class="plan-gate-banner" style="display:none">
+            <span><strong>Clonagem de Voz Neural</strong> é liberada a partir do <strong>Plano Mensal</strong> (5 chips + Voz Neural + Webhooks de vendas).</span>
+            <button class="btn btn-primary btn-sm" type="button" data-jump-tab="plano">Liberar no Mensal →</button>
+          </div>
           <div class="section-head">
             <div class="section-title-wrap">
               <h2>Estúdio de Voz</h2>
@@ -2365,6 +2369,10 @@
 
         <!-- VIEW: AUTOMAÇÃO (CHATBOT IA + WEBHOOK UNIVERSAL) -->
         <div id="view-automacao" class="view" role="tabpanel" aria-labelledby="tab-automacao">
+          <div id="chatbotPlanGate" class="plan-gate-banner" style="display:none">
+            <span><strong>Chatbot automático 24h</strong> é liberado a partir do <strong>Plano Semanal</strong> (3 chips em rodízio + IA + Chatbot).</span>
+            <button class="btn btn-primary btn-sm" type="button" data-jump-tab="plano">Liberar no Semanal →</button>
+          </div>
           <div id="autoTopSectionHead" class="section-head">
             <div class="section-title-wrap">
               <h2 id="autoSectionTitle">Chatbot IA &amp; Automação</h2>
@@ -3233,7 +3241,7 @@
                 </div>
                 <div class="guide-rule-card">
                   <strong>Chip novo x Chip aquecido</strong>
-                  <p>Chip zerado: comece em 20–35/dia (Modo Chip Novo). Chip aquecido: 150–300/dia por chip. Precisa escalar? Suba para o Mensal (2 chips) ou Pro (5 chips) com proxy por chip.</p>
+                  <p>Chip zerado: comece em 20–35/dia (Modo Chip Novo). Chip aquecido: 150–300/dia por chip. Precisa escalar? Use 3 chips no Semanal, 5 no Mensal ou chips ilimitados no Pro com proxy por chip.</p>
                 </div>
                 <div class="guide-rule-card">
                   <strong>Renovação instantânea via Pix</strong>
@@ -3415,8 +3423,8 @@
             </div>
             <div class="grid-3">
               <div class="field" style="margin-bottom:8px">
-                <label for="newCliMaxChips">Máx. chips WA</label>
-                <input id="newCliMaxChips" class="mono" type="number" min="1" max="10" value="1" />
+                <label for="newCliMaxChips">Máx. chips WA (0=∞)</label>
+                <input id="newCliMaxChips" class="mono" type="number" min="0" max="999" value="1" />
               </div>
               <div class="field" style="margin-bottom:8px">
                 <label for="newCliSendLimit">Envios no ciclo (0=∞)</label>
@@ -4322,8 +4330,8 @@
           <input id="editPlanLimit" class="mono" type="number" min="0" value="200" />
         </div>
         <div class="field" style="margin-bottom:8px">
-          <label for="editPlanChips">Chips</label>
-          <input id="editPlanChips" class="mono" type="number" min="1" max="10" value="1" />
+          <label for="editPlanChips">Chips (0=∞)</label>
+          <input id="editPlanChips" class="mono" type="number" min="0" max="999" value="1" />
         </div>
         <div class="field" style="margin-bottom:8px">
           <label for="editPlanExpires">Vencimento</label>
@@ -4557,7 +4565,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=68" defer></script>
-  <script src="/workspace.js?v=46" defer></script>
+  <script src="/workspace.js?v=47" defer></script>
   <script src="/voice-studio.js?v=15" defer></script>
 </body>
 </html>

@@ -3349,11 +3349,35 @@ app.get('/v1/chatbot/config', requireAuth, (req, res) => {
   });
 });
 
+function resolvePlanTierLevel(ctx) {
+  if (!ctx) return 0;
+  const isAdminOwner = ctx.user?.role === 'admin' && !ctx.impersonating?.active;
+  if (isAdminOwner) return 5;
+  const ws = ctx.workspace || {};
+  const raw = String(ws.planName || '').trim().toLowerCase();
+  const limit = Number(ws.monthlySendLimit || 0);
+  if (limit === 0 && ws.status === 'active') return 5;
+  if (raw.includes('pro') || Number(ws.maxChannels || 0) >= 999 || limit >= 2500) return 4;
+  if (raw.includes('mensal') || limit >= 800) return 3;
+  if (raw.includes('seman') || limit >= 250) return 2;
+  if (raw.includes('teste') || raw.includes('test')) return 1;
+  return 4;
+}
+
 app.post('/v1/chatbot/config', requireAuth, async (req, res) => {
   try {
     const wsId = req.ctx.workspace.id;
+    const incomingCfg = req.body?.config || req.body || {};
+    if (resolvePlanTierLevel(req.ctx) < 2 && incomingCfg.enabled) {
+      return res.status(403).json({
+        ok: false,
+        upgradeRequired: true,
+        minPlan: 'Semanal',
+        error: 'O Chatbot 24h está disponível a partir do plano Semanal. Faça upgrade na aba Planos.',
+      });
+    }
     const refreshUrl = Boolean(req.body?.refreshUrl);
-    const { config, urlWarning } = await chatbot.saveConfig(wsId, req.body?.config || req.body || {}, { refreshUrl });
+    const { config, urlWarning } = await chatbot.saveConfig(wsId, incomingCfg, { refreshUrl });
     audit(req, 'CHATBOT_UPDATED', config.enabled ? 'ativo' : 'pausado', `nicho=${config.niche}, url=${config.pageUrl || 'sem-url'}`);
     return res.json({
       ok: true,
@@ -4063,6 +4087,14 @@ app.get('/v1/voices', requireAuth, async (req, res) => {
 
 app.post('/v1/voices/clone', requireAuth, async (req, res) => {
   try {
+    if (resolvePlanTierLevel(req.ctx) < 3) {
+      return res.status(403).json({
+        ok: false,
+        upgradeRequired: true,
+        minPlan: 'Mensal',
+        error: 'A Clonagem de Voz Neural está disponível a partir do plano Mensal. Faça upgrade na aba Planos.',
+      });
+    }
     const wsId = req.ctx.workspace.id;
     const rawB64 = String(req.body?.dataBase64 || '').trim();
     if (!rawB64) return res.status(400).json({ ok: false, error: 'Envie ou grave um áudio de referência da voz (5s a 30s).' });
@@ -5108,6 +5140,14 @@ app.get('/v1/webhooks/config', requireAuth, (req, res) => {
 
 app.post('/v1/webhooks/config', requireAuth, (req, res) => {
   try {
+    if (resolvePlanTierLevel(req.ctx) < 3) {
+      return res.status(403).json({
+        ok: false,
+        upgradeRequired: true,
+        minPlan: 'Mensal',
+        error: 'Os Webhooks de checkout estão disponíveis a partir do plano Mensal. Faça upgrade na aba Planos.',
+      });
+    }
     const ws = store.updateWebhookSettings(req.ctx.workspace.id, req.body || {});
     if (req.body?.cadence && typeof req.body.cadence === 'object') {
       saveWorkspaceCadence(req.ctx.workspace.id, req.body.cadence);
@@ -6301,7 +6341,7 @@ app.patch('/v1/admin/workspaces/:id', requireAuth, requireAdmin, (req, res) => {
   try {
     const updated = store.updateWorkspaceAdmin(req.params.id, req.body || {});
     const ciclo = updated.planCycle === 'weekly' ? 'semana' : 'mês';
-    audit(req, 'CLIENT_UPDATED', updated.name, `status=${updated.status}, ${updated.planName}, chips=${updated.maxChannels}, lim=${updated.monthlySendLimit || '∞'}/${ciclo}, crédito=${updated.creditBalance || 0}, venc=${updated.planExpiresAt || '—'}`);
+    audit(req, 'CLIENT_UPDATED', updated.name, `status=${updated.status}, ${updated.planName}, chips=${updated.maxChannels >= 999 ? '∞' : updated.maxChannels}, lim=${updated.monthlySendLimit || '∞'}/${ciclo}, crédito=${updated.creditBalance || 0}, venc=${updated.planExpiresAt || '—'}`);
     return res.json({ ok: true, workspace: publicWorkspaceSummary(updated) });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
