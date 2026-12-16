@@ -1225,6 +1225,12 @@ function lockClientPanelTheme(cfg) {
     if (!Number.isFinite(v)) return fallback;
     return Math.max(min, Math.min(max, Math.round(v)));
   };
+  const ALLOWED_LOGO_PRESETS = ['anon-br', 'anon-j', 'hood-anon'];
+  const ALLOWED_LOGO_FRAMES = ['tatico', 'losango', 'circulo', 'livre'];
+  const logoPreset = ALLOWED_LOGO_PRESETS.includes(base.logoPreset) ? base.logoPreset : 'anon-br';
+  const logoFrame = ALLOWED_LOGO_FRAMES.includes(base.logoFrame) ? base.logoFrame : 'tatico';
+  const logoSize = clampNum(base.logoSize, 28, 46, 36);
+  const stageOverlay = base.stageOverlay === 'limpo' ? 'limpo' : 'checker';
   return {
     ...base,
     ...OFFICIAL_ART,
@@ -1232,10 +1238,10 @@ function lockClientPanelTheme(cfg) {
     title: 'DISPATCH',
     tag: '',
     motto: 'ORDEM E PROGRESSO',
-    logoPreset: 'anon-br',
+    logoPreset,
     customLogo: '',
-    logoFrame: 'tatico',
-    logoSize: 36,
+    logoFrame,
+    logoSize,
     symbolPack: 'anon-br',
     fontPack: 'tatico',
     mottoStyle: 'flag-tricolor',
@@ -1248,7 +1254,7 @@ function lockClientPanelTheme(cfg) {
     posY: clampNum(base.posY, 0, 100, 50),
     bright: clampNum(base.bright, 30, 125, 100),
     scrim: clampNum(base.scrim, 0, 85, 14),
-    stageOverlay: 'checker',
+    stageOverlay,
     stealthMode: base.stealthMode === true,
   };
 }

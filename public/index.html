@@ -4001,10 +4001,10 @@
         </div>
       </div>
 
-      <div class="drawer-group theme-owner-only stealth-hide-section">
-        <h3 class="drawer-group-title">Logo, símbolos e identidade BR</h3>
+      <div class="drawer-group stealth-hide-section">
+        <h3 class="drawer-group-title">Logo e tela esquerda</h3>
 
-        <span class="drawer-sub-label" style="margin-top:0">Emblema / Logo (Anônimo &amp; Brasil)</span>
+        <span class="drawer-sub-label" style="margin-top:0">Emblema / Logo</span>
         <div id="logoPickerGrid" class="logo-grid" role="group" aria-label="Modelos de logo"></div>
 
         <span class="drawer-sub-label">Moldura da logo</span>
@@ -4023,7 +4023,17 @@
           <input id="rngLogoSize" type="range" min="28" max="46" value="36" />
         </div>
 
-        <span class="drawer-sub-label">Estilo de fonte / tipografia</span>
+        <span class="drawer-sub-label">Tela esquerda (Arte + Envios)</span>
+        <div class="choice-grid-2" role="group" aria-label="Elemento na tela esquerda">
+          <button class="choice-btn" type="button" data-stage-overlay-opt="checker" aria-pressed="true">Checker lateral</button>
+          <button class="choice-btn" type="button" data-stage-overlay-opt="limpo" aria-pressed="false">Só Arte pura</button>
+        </div>
+      </div>
+
+      <div class="drawer-group theme-owner-only stealth-hide-section">
+        <h3 class="drawer-group-title">Símbolos e identidade BR</h3>
+
+        <span class="drawer-sub-label" style="margin-top:0">Estilo de fonte / tipografia</span>
         <div class="choice-grid-2" role="group" aria-label="Estilo de fonte">
           <button class="choice-btn" type="button" data-font-opt="tatico" aria-pressed="true" style="font-family:'Chakra Petch',sans-serif;letter-spacing:0.06em">TÁTICO BR</button>
           <button class="choice-btn" type="button" data-font-opt="cyber" aria-pressed="false" style="font-family:'Oxanium',sans-serif;letter-spacing:0.06em">CYBER J</button>
@@ -4046,12 +4056,6 @@
           <button class="choice-btn" type="button" data-motto-style-opt="flag-gradiente" aria-pressed="false">Letreiro Gradiente</button>
           <button class="choice-btn" type="button" data-motto-style-opt="tema" aria-pressed="false">Cor do Painel</button>
           <button class="choice-btn" type="button" data-motto-style-opt="mono" aria-pressed="false" style="grid-column:1/-1">Discreto Mono</button>
-        </div>
-
-        <span class="drawer-sub-label">Tela esquerda (Arte + Envios)</span>
-        <div class="choice-grid-2" role="group" aria-label="Elemento na tela esquerda">
-          <button class="choice-btn" type="button" data-stage-overlay-opt="checker" aria-pressed="true">Checker lateral</button>
-          <button class="choice-btn" type="button" data-stage-overlay-opt="limpo" aria-pressed="false">Só Arte pura</button>
         </div>
 
         <span class="drawer-sub-label">Filete superior da barra</span>
@@ -4552,7 +4556,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=67" defer></script>
+  <script src="/app.js?v=68" defer></script>
   <script src="/workspace.js?v=46" defer></script>
   <script src="/voice-studio.js?v=15" defer></script>
 </body>

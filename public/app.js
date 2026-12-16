@@ -647,6 +647,10 @@
       if (!Number.isFinite(v)) return fallback;
       return Math.max(min, Math.min(max, Math.round(v)));
     };
+    const logoPreset = LOGO_PRESETS.some((p) => p.id === stored.logoPreset) ? stored.logoPreset : 'anon-br';
+    const logoFrame = ['tatico', 'losango', 'circulo', 'livre'].includes(stored.logoFrame) ? stored.logoFrame : 'tatico';
+    const logoSize = clampNum(stored.logoSize, 28, 46, 36);
+    const stageOverlay = stored.stageOverlay === 'limpo' ? 'limpo' : 'checker';
     return {
       ...stored,
       ...OFFICIAL_ART,
@@ -654,10 +658,10 @@
       title: 'DISPATCH',
       tag: '',
       motto: 'ORDEM E PROGRESSO',
-      logoPreset: 'anon-br',
+      logoPreset,
       customLogo: '',
-      logoFrame: 'tatico',
-      logoSize: 36,
+      logoFrame,
+      logoSize,
       symbolPack: 'anon-br',
       fontPack: 'tatico',
       mottoStyle: 'flag-tricolor',
@@ -670,7 +674,7 @@
       posY: clampNum(stored.posY, 0, 100, 50),
       bright: clampNum(stored.bright, 30, 125, 100),
       scrim: clampNum(stored.scrim, 0, 85, 14),
-      stageOverlay: 'checker',
+      stageOverlay,
       stealthMode: Boolean(stored.stealthMode),
     };
   }
@@ -1346,10 +1350,16 @@
   $('drawerScrim').addEventListener('click', closeDrawer);
 
   document.querySelectorAll('[data-logo-preset]').forEach((btn) => {
-    btn.addEventListener('click', () => applyTheme({ ...themeCfg, logoPreset: btn.dataset.logoPreset, customLogo: '' }));
+    btn.addEventListener('click', () => {
+      applyTheme({ ...themeCfg, logoPreset: btn.dataset.logoPreset, customLogo: '' });
+      saveClientThemeNow('');
+    });
   });
   document.querySelectorAll('[data-logo-frame-opt]').forEach((btn) => {
-    btn.addEventListener('click', () => applyTheme({ ...themeCfg, logoFrame: btn.dataset.logoFrameOpt }));
+    btn.addEventListener('click', () => {
+      applyTheme({ ...themeCfg, logoFrame: btn.dataset.logoFrameOpt });
+      saveClientThemeNow('');
+    });
   });
   document.querySelectorAll('[data-symbol-opt]').forEach((btn) => {
     btn.addEventListener('click', () => applyTheme({ ...themeCfg, symbolPack: btn.dataset.symbolOpt }));
