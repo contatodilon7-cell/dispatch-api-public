@@ -1075,13 +1075,53 @@ function getWorkspaceVoiceEngineConfig(workspaceId) {
   };
 }
 
+const _workerHealthProbeCache = new Map();
+async function probeCinemaWorkerHealth(customUrl) {
+  const raw = String(customUrl || '').trim();
+  if (!raw) return null;
+  let healthUrl = '';
+  try {
+    const u = new URL(raw);
+    healthUrl = `${u.origin}/health`;
+  } catch {
+    return null;
+  }
+  const now = Date.now();
+  const cached = _workerHealthProbeCache.get(healthUrl);
+  if (cached && now - cached.ts < 20_000) return cached.data;
+  try {
+    const r = await fetch(healthUrl, { signal: AbortSignal.timeout(2500) });
+    if (!r.ok) {
+      _workerHealthProbeCache.set(healthUrl, { ts: now, data: null });
+      return null;
+    }
+    const j = await r.json().catch(() => null);
+    const data = j && j.ok ? { gpu: String(j.gpu || j.device || 'GPU'), model: String(j.model || '') } : null;
+    _workerHealthProbeCache.set(healthUrl, { ts: now, data });
+    return data;
+  } catch {
+    _workerHealthProbeCache.set(healthUrl, { ts: now, data: null });
+    return null;
+  }
+}
+
 async function getWorkspaceVoiceEnginePublicStatus(workspaceId, { isAdminOwner = false } = {}) {
   const cfg = getWorkspaceVoiceEngineConfig(workspaceId);
   const ffmpegOk = await hasFfmpeg();
   const ytDlpOk = await hasYtDlp();
   const workerMeta = store.kvGet(ADMIN_WORKSPACE_ID, 'voice_worker_heartbeat')?.value || null;
   const workerLastSeenMs = workerMeta?.seenAt ? Date.parse(workerMeta.seenAt) : 0;
-  const workerOnline = Boolean(workerLastSeenMs && Date.now() - workerLastSeenMs < 5 * 60_000 && cfg.customUrl);
+  let workerOnline = Boolean(workerLastSeenMs && Date.now() - workerLastSeenMs < 5 * 60_000 && cfg.customUrl);
+  let liveGpu = String(workerMeta?.gpu || '');
+  let liveModel = String(workerMeta?.model || '');
+  if (!workerOnline && cfg.customUrl) {
+    const probed = await probeCinemaWorkerHealth(cfg.customUrl);
+    if (probed) {
+      workerOnline = true;
+      liveGpu = probed.gpu || liveGpu || 'GPU';
+      liveModel = probed.model || liveModel || cfg.customModel || 'qwen3-tts-1.7b-cinema-v4';
+    }
+  }
   if (!isAdminOwner) {
     return {
       engineMode: 'auto_opensource',
@@ -1109,7 +1149,7 @@ async function getWorkspaceVoiceEnginePublicStatus(workspaceId, { isAdminOwner =
     hfTokenHint: cfg.hfToken ? maskSecret(cfg.hfToken) : '',
     hasHfToken: Boolean(cfg.hfToken),
     customUrl: cfg.customUrl || '',
-    customModel: cfg.customModel || 'chatterbox',
+    customModel: cfg.customModel || 'qwen3-tts-1.7b-cinema-v4',
     hasCustomKey: Boolean(cfg.customApiKey),
     hasElevenLabsKey: Boolean(cfg.elevenLabsKey),
     elevenLabsKeyHint: cfg.elevenLabsKey ? maskSecret(cfg.elevenLabsKey) : '',
@@ -1123,8 +1163,8 @@ async function getWorkspaceVoiceEnginePublicStatus(workspaceId, { isAdminOwner =
     ffmpegAvailable: ffmpegOk,
     ytDlpAvailable: ytDlpOk,
     workerOnline,
-    workerGpu: workerOnline ? String(workerMeta?.gpu || 'GPU') : '',
-    workerModel: workerOnline ? String(workerMeta?.model || cfg.customModel || 'chatterbox') : '',
+    workerGpu: workerOnline ? (liveGpu || 'GPU') : '',
+    workerModel: workerOnline ? (liveModel || cfg.customModel || 'qwen3-tts-1.7b-cinema-v4') : '',
     workerLastSeenAt: workerMeta?.seenAt || '',
   };
 }

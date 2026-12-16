@@ -178,7 +178,9 @@
     }
     const e = voiceState.engine || {};
     if (e.customUrl && (e.engineMode === 'self_hosted' || e.engineMode === 'auto_opensource')) {
-      return 'Colab GPU / Servidor Próprio';
+      const m = String(e.workerModel || e.customModel || '').toLowerCase();
+      if (m.includes('qwen3')) return e.workerOnline ? `Qwen3-TTS 1.7B Cinema · ${e.workerGpu || 'GPU'}` : 'Qwen3-TTS 1.7B Cinema (GPU)';
+      return e.workerOnline ? `Motor Cinema · ${e.workerGpu || 'GPU'}` : 'Colab GPU / Servidor Próprio';
     }
     if (e.engineMode === 'elevenlabs' && e.hasElevenLabsKey) return 'ElevenLabs';
     if ((e.engineMode === 'fish_audio' || (e.engineMode === 'auto_opensource' && e.hasFishAudioKey)) && e.hasFishAudioKey) {
@@ -336,7 +338,7 @@
     }
     if ($('vsCfgHfHint')) $('vsCfgHfHint').textContent = e.hasHfToken ? `ativo: ${e.hfTokenHint}` : 'opcional · grátis no huggingface.co';
     if ($('vsCfgCustomUrl')) $('vsCfgCustomUrl').value = e.customUrl || '';
-    if ($('vsCfgCustomModel')) $('vsCfgCustomModel').value = e.customModel || 'chatterbox-cinema';
+    if ($('vsCfgCustomModel')) $('vsCfgCustomModel').value = e.customModel || 'qwen3-tts-1.7b-cinema-v4';
     if ($('vsCfgFishHint')) $('vsCfgFishHint').textContent = e.hasFishAudioKey ? `ativa: ${e.fishAudioKeyHint}` : 'opcional';
     if ($('vsCfgDefaultMic')) $('vsCfgDefaultMic').value = e.defaultMicProfile || 'whatsapp_real';
     if ($('vsCfgDefaultDelivery')) $('vsCfgDefaultDelivery').value = e.defaultDeliveryMode || 'audio_plus_links';
@@ -344,8 +346,9 @@
     const wPill = $('vsWorkerLivePill');
     if (wPill) {
       if (e.workerOnline) {
+        const mTag = String(e.workerModel || e.customModel || '').toLowerCase().includes('qwen3') ? 'QWEN3-TTS 1.7B · ' : '';
         wPill.className = 'mini-tag ok';
-        wPill.textContent = `CINEMA ONLINE · ${(e.workerGpu || 'GPU').toUpperCase()}`;
+        wPill.textContent = `CINEMA ONLINE · ${mTag}${(e.workerGpu || 'GPU').toUpperCase()}`;
         wPill.style.display = 'inline-flex';
       } else if (e.customUrl) {
         wPill.className = 'mini-tag warn';
@@ -551,7 +554,7 @@
       $('vsSynthStatus'),
       isClone
         ? (isOwner
-          ? 'Clonando SUA voz real (Chatterbox Multilingual / XTTS-v2 · 5–25s). Não usa voz do catálogo...'
+          ? 'Clonando SUA voz real (Qwen3-TTS 1.7B Cinema · ~15–35s na GPU). Não usa voz do catálogo...'
           : 'Gerando áudio na SUA voz clonada (5–25s)...')
         : statusMsg,
       'warn',

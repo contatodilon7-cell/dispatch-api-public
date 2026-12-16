@@ -2309,7 +2309,7 @@
               <div class="field" style="margin-bottom:8px">
                 <label for="vsCfgMode">Modo do motor</label>
                 <select id="vsCfgMode">
-                  <option value="self_hosted">Motor Cinema · GPU Própria (Colab / Kaggle / PC — Qualidade Cinema)</option>
+                  <option value="self_hosted">Motor Cinema · Qwen3-TTS 1.7B GPU (Colab / Kaggle / PC)</option>
                   <option value="auto_opensource" selected>Automático Cinema (GPU Própria primeiro + reserva grátis)</option>
                   <option value="fish_audio">Fish Audio S1 (API paga opcional · Alta qualidade)</option>
                 </select>
@@ -2326,7 +2326,7 @@
                     <button id="btnVsDownloadColab" class="btn btn-secondary btn-sm" type="button"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Notebook Colab</button>
                   </div>
                 </div>
-                <p class="helper" style="margin-top:0;margin-bottom:8px">Qualidade <strong>nível cinema (~0,6s/áudio · R$ 0 · sem cartão)</strong> com <strong>Chatterbox Multilingual + Demucs Vocal Cleaner</strong>. Suba o notebook no <code class="inline-code">kaggle.com/code</code> (GPU T4 x2) ou rode nossa API local — com sua API Key no notebook ele <strong>se conecta sozinho</strong> neste campo.</p>
+                <p class="helper" style="margin-top:0;margin-bottom:8px">Qualidade <strong>nível cinema (PT-BR nativo · R$ 0)</strong> com <strong>Qwen3-TTS 1.7B + Demucs Vocal Cleaner</strong>. Suba o notebook no <code class="inline-code">colab.research.google.com</code> ou <code class="inline-code">kaggle.com/code</code> (GPU T4) — com sua API Key no notebook ele <strong>se conecta sozinho</strong> neste campo.</p>
                 <div class="grid-2">
                   <div class="field" style="margin-bottom:6px">
                     <label for="vsCfgCustomUrl">Endpoint URL (Colab / Self-Hosted / OpenAI-TTS)</label>
@@ -2334,7 +2334,7 @@
                   </div>
                   <div class="field" style="margin-bottom:6px">
                     <label for="vsCfgCustomModel">Modelo / Tag</label>
-                    <input id="vsCfgCustomModel" class="mono" type="text" value="chatterbox" />
+                    <input id="vsCfgCustomModel" class="mono" type="text" value="qwen3-tts-1.7b-cinema-v4" />
                   </div>
                 </div>
                 <div class="field" style="margin-bottom:0">
@@ -4678,6 +4678,6 @@
 
   <script src="/app.js?v=71" defer></script>
   <script src="/workspace.js?v=51" defer></script>
-  <script src="/voice-studio.js?v=18" defer></script>
+  <script src="/voice-studio.js?v=19" defer></script>
 </body>
 </html>
