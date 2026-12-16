@@ -98,7 +98,7 @@
 }
 .toggle-wrap {
   position: relative;
-  display: inline-flex;
+  display: inline-flex !important;
   align-items: center;
   gap: 8px;
   cursor: pointer;
@@ -117,6 +117,7 @@
 }
 .toggle-track {
   position: relative;
+  display: inline-block;
   width: 34px;
   height: 19px;
   border-radius: 99px;
@@ -1163,7 +1164,7 @@ html[data-layout="wide"] #view-seguranca.is-admin-hidden { display: none !import
   padding-top: 9px;
   border-top: 1px solid var(--line);
 }
-.camp-rot-sub > label {
+.camp-rot-sub > label:not(.toggle-wrap) {
   display: block;
   font-size: 0.76rem;
   color: var(--ink-2);
@@ -1197,6 +1198,8 @@ html[data-layout="wide"] #view-seguranca.is-admin-hidden { display: none !import
   font-size: 0.8rem;
 }
 .camp-jitter-toggle {
+  display: inline-flex;
+  align-items: center;
   margin-top: 8px;
 }
 .camp-jitter-toggle .toggle-label {
