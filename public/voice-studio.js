@@ -152,15 +152,11 @@
     const badge = $('vsEnginePill');
     if (badge) {
       const modeMap = {
-        auto_opensource: 'VOZ NATURAL · GRÁTIS',
-        xtts_free: 'CLONE DE VOZ · GRÁTIS',
-        chatterbox_hf: 'CLONE DE VOZ · ATIVO',
-        edge_neural: 'CATÁLOGO GRÁTIS',
-        self_hosted: 'SERVIDOR PRÓPRIO',
+        auto_opensource: 'MOTOR CINEMA · AUTO',
+        self_hosted: 'MOTOR CINEMA · GPU',
         fish_audio: 'FISH AUDIO S1',
-        elevenlabs: 'ELEVENLABS',
       };
-      badge.textContent = modeMap[voiceState.engine?.engineMode] || 'VOZ NATURAL · GRÁTIS';
+      badge.textContent = modeMap[voiceState.engine?.engineMode] || 'MOTOR CINEMA · GPU';
       badge.className = 'sec-shield-pill ok';
     }
 
@@ -332,12 +328,16 @@
 
   function applyEngineConfigToForm() {
     const e = voiceState.engine || {};
-    if ($('vsCfgMode')) $('vsCfgMode').value = e.engineMode || 'auto_opensource';
+    const modeSel = $('vsCfgMode');
+    if (modeSel) {
+      const targetMode = e.engineMode || 'auto_opensource';
+      const hasOption = [...modeSel.options].some((o) => o.value === targetMode);
+      modeSel.value = hasOption ? targetMode : (e.customUrl ? 'self_hosted' : 'auto_opensource');
+    }
     if ($('vsCfgHfHint')) $('vsCfgHfHint').textContent = e.hasHfToken ? `ativo: ${e.hfTokenHint}` : 'opcional · grátis no huggingface.co';
     if ($('vsCfgCustomUrl')) $('vsCfgCustomUrl').value = e.customUrl || '';
-    if ($('vsCfgCustomModel')) $('vsCfgCustomModel').value = e.customModel || 'chatterbox';
+    if ($('vsCfgCustomModel')) $('vsCfgCustomModel').value = e.customModel || 'chatterbox-cinema';
     if ($('vsCfgFishHint')) $('vsCfgFishHint').textContent = e.hasFishAudioKey ? `ativa: ${e.fishAudioKeyHint}` : 'opcional';
-    if ($('vsCfgElevenHint')) $('vsCfgElevenHint').textContent = e.hasElevenLabsKey ? `ativa: ${e.elevenLabsKeyHint}` : 'opcional (pago)';
     if ($('vsCfgDefaultMic')) $('vsCfgDefaultMic').value = e.defaultMicProfile || 'whatsapp_real';
     if ($('vsCfgDefaultDelivery')) $('vsCfgDefaultDelivery').value = e.defaultDeliveryMode || 'audio_plus_links';
     if ($('vsCfgFallbackNeural')) $('vsCfgFallbackNeural').checked = e.fallbackToNeural === true;
@@ -361,8 +361,7 @@
   function toggleEngineExtraFields() {
     const mode = $('vsCfgMode')?.value || 'auto_opensource';
     if ($('vsCfgSelfHostedBox')) $('vsCfgSelfHostedBox').style.display = (mode === 'self_hosted' || mode === 'auto_opensource') ? '' : 'none';
-    if ($('vsCfgFishBox')) $('vsCfgFishBox').style.display = (mode === 'fish_audio' || mode === 'auto_opensource') ? '' : 'none';
-    if ($('vsCfgElevenBox')) $('vsCfgElevenBox').style.display = mode === 'elevenlabs' ? '' : 'none';
+    if ($('vsCfgFishBox')) $('vsCfgFishBox').style.display = mode === 'fish_audio' ? '' : 'none';
   }
 
   async function loadAll() {

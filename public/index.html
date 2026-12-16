@@ -2309,22 +2309,10 @@
               <div class="field" style="margin-bottom:8px">
                 <label for="vsCfgMode">Modo do motor</label>
                 <select id="vsCfgMode">
-                  <option value="auto_opensource" selected>Auto Open-Source (Colab/Self-Hosted / Chatterbox HF / XTTS-v2 Grátis)</option>
-                  <option value="xtts_free">Coqui XTTS-v2 Grátis (Sem Token · Sem Cota ZeroGPU · 17 idiomas)</option>
-                  <option value="chatterbox_hf">Chatterbox ZeroGPU (Requer Token HF gratuito · PT/ES/EN)</option>
-                  <option value="self_hosted">Servidor Próprio / Google Colab GPU Grátis (Qualidade Máxima ~1,5s)</option>
-                  <option value="fish_audio">Fish Audio S1 (API opcional · Alta qualidade PT/ES)</option>
-                  <option value="elevenlabs">ElevenLabs (Upgrade opcional futuro)</option>
-                  <option value="edge_neural">Somente Vozes Prontas do Catálogo (Grátis · ~1s)</option>
+                  <option value="self_hosted">Motor Cinema · GPU Própria (Colab / Kaggle / PC — Qualidade Cinema)</option>
+                  <option value="auto_opensource" selected>Automático Cinema (GPU Própria primeiro + reserva grátis)</option>
+                  <option value="fish_audio">Fish Audio S1 (API paga opcional · Alta qualidade)</option>
                 </select>
-              </div>
-
-              <div class="field" style="margin-bottom:8px">
-                <div class="field-row">
-                  <label for="vsCfgHfToken">Token HuggingFace gratuito (libera cota ZeroGPU pro Chatterbox)</label>
-                  <span id="vsCfgHfHint" class="field-meta">opcional</span>
-                </div>
-                <input id="vsCfgHfToken" class="mono" type="password" placeholder="hf_... (grátis em huggingface.co/settings/tokens)" autocomplete="off" />
               </div>
 
               <div id="vsCfgSelfHostedBox" class="panel-box" style="margin-bottom:8px;background:rgba(0,0,0,0.28)">
@@ -2361,14 +2349,6 @@
                   <span id="vsCfgFishHint" class="field-meta">opcional</span>
                 </div>
                 <input id="vsCfgFishKey" class="mono" type="password" placeholder="Chave da fish.audio" autocomplete="off" />
-              </div>
-
-              <div id="vsCfgElevenBox" class="field" style="display:none;margin-bottom:8px">
-                <div class="field-row">
-                  <label for="vsCfgElevenKey">API Key ElevenLabs (opcional)</label>
-                  <span id="vsCfgElevenHint" class="field-meta">opcional</span>
-                </div>
-                <input id="vsCfgElevenKey" class="mono" type="password" placeholder="sk_..." autocomplete="off" />
               </div>
 
               <div class="grid-2">
@@ -4698,6 +4678,6 @@
 
   <script src="/app.js?v=71" defer></script>
   <script src="/workspace.js?v=51" defer></script>
-  <script src="/voice-studio.js?v=17" defer></script>
+  <script src="/voice-studio.js?v=18" defer></script>
 </body>
 </html>

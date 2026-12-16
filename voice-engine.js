@@ -1872,7 +1872,7 @@ export async function synthesizeVoiceMessage({
       }
 
       // 4) Chatterbox Multilingual (direct Gradio upload = real clone timbre)
-      if (!out && mode !== 'edge_neural' && mode !== 'xtts_free' && (mode === 'auto_opensource' || mode === 'chatterbox_hf' || mode === 'self_hosted')) {
+      if (!out && mode !== 'edge_neural' && mode !== 'xtts_free' && mode !== 'self_hosted' && (mode === 'auto_opensource' || mode === 'chatterbox_hf')) {
         const cb = await synthesizeWithChatterbox({
           text: segmentText,
           langMeta,
