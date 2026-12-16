@@ -1441,6 +1441,15 @@ async function fetchLimitedText(url, headers, timeoutMs, maxBytes = 650000) {
         if (!['http:', 'https:'].includes(nextUrl.protocol) || isPrivateOrMetaHost(nextUrl.hostname)) {
           throw new Error('Redirecionamento bloqueado por política SSRF.');
         }
+        try {
+          const hopAddrs = await dns.lookup(nextUrl.hostname, { all: true });
+          if (!hopAddrs.length || hopAddrs.some((a) => isPrivateIpAddress(a.address))) {
+            throw new Error('Redirecionamento resolve para rede privada (bloqueado).');
+          }
+        } catch (dnsErr) {
+          if (String(dnsErr?.message || '').includes('bloqueado')) throw dnsErr;
+          throw new Error('Falha ao resolver host de redirecionamento.');
+        }
         currentUrl = nextUrl;
         continue;
       }

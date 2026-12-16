@@ -1339,9 +1339,12 @@ export function createWhatsAppChannel({
             await runHumanPresence(state.sock, fallbackJid, simulatePresence, Math.min(3200, presenceMs || 2000));
           }
           const result = await state.sock.sendMessage(fallbackJid, contentObj);
+          rememberSystemOutbound(result, contentObj);
           if (extraTextAfter && String(extraTextAfter).trim()) {
+            const extraClean = String(extraTextAfter).trim();
             await new Promise((r) => setTimeout(r, 750));
-            await state.sock.sendMessage(fallbackJid, { text: String(extraTextAfter).trim() }).catch(() => {});
+            const extraRes = await state.sock.sendMessage(fallbackJid, { text: extraClean }).catch(() => null);
+            if (extraRes) rememberSystemOutbound(extraRes, { conversation: extraClean });
           }
           scheduleIdleOffline();
           return {

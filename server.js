@@ -2752,11 +2752,14 @@ app.set('etag', false);
 app.set('trust proxy', 1);
 app.use((req, res, next) => {
   if (req.method === 'GET' || req.method === 'HEAD') {
-    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-    if (/^www\./i.test(rawHost)) {
+    const rawHost = String(req.headers.host || '').split(',')[0].trim();
+    if (/^www\.[a-z0-9.-]+(?::\d{1,5})?$/i.test(rawHost) && !rawHost.includes('..')) {
       const proto = (req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https')) ? 'https' : 'http';
       const targetHost = rawHost.replace(/^www\./i, '');
-      return res.redirect(301, `${proto}://${targetHost}${req.originalUrl || '/'}`);
+      const safePath = String(req.originalUrl || '/').startsWith('/') && !String(req.originalUrl || '/').startsWith('//')
+        ? req.originalUrl
+        : '/';
+      return res.redirect(301, `${proto}://${targetHost}${safePath}`);
     }
   }
   return next();
@@ -8153,9 +8156,20 @@ app.post('/v1/admin/workspaces/:id/reopen-key-login', requireAuth, requireAdmin,
 
 app.delete('/v1/admin/workspaces/:id', requireAuth, requireAdmin, (req, res) => {
   try {
-    stopWorkspaceCampaign(req.params.id);
-    const removedChannels = store.deleteClientWorkspace(req.params.id);
+    const wsId = String(req.params.id || '').trim();
+    stopWorkspaceCampaign(wsId);
+    const removedChannels = store.deleteClientWorkspace(wsId);
     for (const ch of removedChannels) waManager.destroyChannelFiles(ch);
+    const cleanWs = wsId.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (cleanWs && cleanWs !== ADMIN_WORKSPACE_ID) {
+      for (const dir of [
+        path.join(CHAT_MEDIA_DIR, cleanWs),
+        path.join(DATA_DIR, 'voices', cleanWs),
+        path.join(DATA_DIR, 'media', cleanWs),
+      ]) {
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+      }
+    }
     return res.json({ ok: true });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message || String(err) });
