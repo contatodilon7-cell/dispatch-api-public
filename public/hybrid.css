@@ -9263,3 +9263,292 @@ html[data-stealth="1"] #signupProcessingDesc {
     font-size: 0.66rem !important;
   }
 }
+
+/* ============================================================================
+   Dispatch v4.9.0 · Physical Mobile Devices Polish (iOS Safari + Android Chrome)
+   - Strictly scoped to <= 768px (Desktop > 768px & Stealth Mode 100% untouched)
+   - Login Screen: 100% zero-crop hero artwork (Masks + Diamond + Dispatch 01
+     INTERNACIONAL + 5 Stars) above a native glowing green-gold card + motto
+   - Topbar: zero truncation on "DISPATCH" from 360px to 560px
+   - Console-first mobile hierarchy: tabs & active workspace immediately visible
+   - Touch targets, keyboard-safe modals, tables & Webhook/UTMify forms
+   ============================================================================ */
+
+@media (pointer: coarse), (max-width: 768px) {
+  button, a, input, select, textarea, summary, .tab-btn, .occ-chip, .seg-btn {
+    touch-action: manipulation;
+  }
+}
+
+@media (max-width: 768px) {
+  /* 1) ZERO-CROP LOGIN SCREEN (Normal BR Theme only — Stealth Mode keeps its own white card) */
+  html:not([data-stealth="1"]) .auth-overlay {
+    align-items: center !important;
+    justify-content: flex-start !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch;
+    background: #000000 !important;
+    padding: calc(52px + env(safe-area-inset-top, 0px)) 14px calc(28px + env(safe-area-inset-bottom, 0px)) !important;
+    height: var(--vvh, 100dvh) !important;
+  }
+  .login-stealth-pill {
+    top: max(12px, env(safe-area-inset-top, 0px)) !important;
+    right: max(12px, env(safe-area-inset-right, 0px)) !important;
+    min-height: 34px !important;
+    padding: 0 11px !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-stage {
+    position: relative !important;
+    width: 100% !important;
+    max-width: 430px !important;
+    height: auto !important;
+    min-height: 0 !important;
+    aspect-ratio: auto !important;
+    container-type: normal !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: auto 0 !important;
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+  }
+  /* Show 100% of the horizontal emblem (Masks + Diamond + "Dispatch 01 INTERNACIONAL" + 5 Stars) dead-center with ZERO cut */
+  html:not([data-stealth="1"]) .auth-art-img {
+    width: 100% !important;
+    max-width: 430px !important;
+    height: auto !important;
+    aspect-ratio: 1920 / 500 !important;
+    object-fit: cover !important;
+    object-position: 50% 0% !important;
+    transform: scale(1.16) !important;
+    transform-origin: center center !important;
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 88%, transparent 100%) !important;
+    mask-image: linear-gradient(to bottom, #000 0%, #000 88%, transparent 100%) !important;
+    display: block !important;
+    margin: 8px auto 12px !important;
+    flex-shrink: 0 !important;
+    pointer-events: none;
+  }
+  /* Native glowing green-to-gold login card right below the 5 golden stars */
+  html:not([data-stealth="1"]) .auth-art-slot,
+  html:not([data-stealth="1"]) .auth-art-slot:has(.is-register-mode:not([style*="none"])) {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    width: 100% !important;
+    max-width: 380px !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 8px auto 0 !important;
+    padding: 16px 14px 14px !important;
+    border-radius: 14px !important;
+    border: 1.5px solid transparent !important;
+    background:
+      linear-gradient(180deg, rgba(4, 11, 6, 0.94) 0%, rgba(2, 6, 3, 0.98) 100%) padding-box,
+      linear-gradient(135deg, #00d966 0%, #1ee916 42%, #f0d705 100%) border-box !important;
+    box-shadow:
+      0 0 24px rgba(0, 194, 71, 0.28),
+      0 0 32px rgba(240, 215, 5, 0.14),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-fields,
+  html:not([data-stealth="1"]) .auth-art-fields.is-key-mode,
+  html:not([data-stealth="1"]) .auth-art-fields.is-register-mode {
+    height: auto !important;
+    gap: 11px !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-field {
+    height: 48px !important;
+    min-height: 48px !important;
+    border-radius: 10px !important;
+    border: 1px solid rgba(164, 174, 162, 0.45) !important;
+    background: rgba(5, 10, 6, 0.92) !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-icon {
+    left: 13px !important;
+    width: 18px !important;
+    height: 18px !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-field input {
+    height: 100% !important;
+    padding: 0 44px 0 42px !important;
+    font-size: 16px !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-fields.is-register-mode .auth-art-field input {
+    padding: 0 14px !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-eye {
+    right: 6px !important;
+    width: 36px !important;
+    height: 36px !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-eye svg {
+    width: 18px !important;
+    height: 18px !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-submit {
+    height: 50px !important;
+    min-height: 50px !important;
+    margin-top: 4px !important;
+    border-radius: 10px !important;
+    font-size: 1.02rem !important;
+    letter-spacing: 0.06em !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-2fa {
+    position: static !important;
+    height: auto !important;
+    background: transparent !important;
+    margin-top: 10px !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-2fa .auth-art-field {
+    height: 48px !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-mode-bar {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    width: 100% !important;
+    max-width: 380px !important;
+    height: auto !important;
+    margin: 12px auto 0 !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+    gap: 4px 10px !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-mode-btn {
+    font-size: 0.82rem !important;
+    padding: 8px 10px !important;
+    min-height: 36px !important;
+    color: rgba(218, 232, 222, 0.84) !important;
+  }
+  html:not([data-stealth="1"]) .auth-art-stage::after {
+    content: "ORDEM E PROGRESSO";
+    display: block;
+    margin-top: 12px;
+    padding-bottom: 6px;
+    font-family: "Cinzel", "Space Grotesk", serif;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.34em;
+    color: rgba(232, 238, 226, 0.82);
+    text-align: center;
+    border-bottom: 1.5px solid transparent;
+    border-image: linear-gradient(90deg, transparent, #00d966 30%, #f0d705 70%, transparent) 1;
+    width: min(260px, 78%);
+  }
+  html:not([data-stealth="1"]) .auth-status-msg {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    transform: none !important;
+    width: 100% !important;
+    max-width: 380px !important;
+    margin: 6px auto 0 !important;
+    font-size: 0.78rem !important;
+  }
+
+  /* 2) CONSOLE-FIRST MOBILE HIERARCHY (Tabs & active view right below topbar; Stage/Checker cleanly below) */
+  .console-pane,
+  html[data-layout="full"] .console-pane,
+  html[data-layout="wide"] .console-pane {
+    order: -1 !important;
+  }
+  .stage-pane {
+    order: 2 !important;
+  }
+  /* Keep mobile Checker Live crisp without cluttering duplicate masks behind log rows */
+  .stage-checker {
+    max-height: 320px !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    background: rgba(6, 10, 8, 0.92) !important;
+  }
+  .stage-checker::before,
+  .stage-checker::after {
+    opacity: 0.08 !important;
+  }
+
+  /* 3) TOUCH-FRIENDLY FORMS, WEBHOOK SIMULATOR, MODALS & TABLES ON PHYSICAL PHONES */
+  .wh-sim-row {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+  .wh-sim-row select,
+  .wh-sim-row input,
+  .wh-sim-row button {
+    width: 100% !important;
+    flex: 1 1 auto !important;
+  }
+  .wh-url-box {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+  }
+  .wh-url-box .wh-url-text {
+    word-break: break-all !important;
+    font-size: 0.74rem !important;
+  }
+  .wh-url-box button {
+    width: 100% !important;
+  }
+  .table-wrap {
+    max-width: 100% !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  .modal-box {
+    max-height: calc(var(--vvh, 100dvh) - 24px) !important;
+    -webkit-overflow-scrolling: touch;
+  }
+  .ip18-emoji-grid button {
+    min-height: 34px !important;
+    font-size: 1.2rem !important;
+  }
+}
+
+/* Prevent "DISPATCH" brand name clipping on ALL physical smartphones (360px - 560px) */
+@media (max-width: 560px) {
+  #btnShowGuide {
+    display: none !important;
+  }
+  #livePill #liveText {
+    display: none !important;
+  }
+  #livePill {
+    width: 30px !important;
+    min-width: 30px !important;
+    padding: 0 !important;
+    justify-content: center !important;
+  }
+  .topbar {
+    gap: 5px !important;
+    padding-left: max(8px, env(safe-area-inset-left, 0px)) !important;
+    padding-right: max(8px, env(safe-area-inset-right, 0px)) !important;
+  }
+  .topbar .brand-cluster {
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
+    gap: 6px !important;
+  }
+  .topbar .brand-name {
+    font-size: 0.94rem !important;
+    letter-spacing: 0.04em !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+  }
+  .topbar .brand-mark {
+    width: 28px !important;
+    height: 28px !important;
+  }
+  .top-add-credits-btn {
+    padding: 0 7px !important;
+    font-size: 0.68rem !important;
+  }
+  .topbar-actions {
+    gap: 4px !important;
+  }
+}
