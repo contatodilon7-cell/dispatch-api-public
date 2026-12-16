@@ -580,33 +580,33 @@ export async function humanizeAudioToWhatsAppPtt(inputBuffer, {
       const baseChain = [...chain, 'aresample=48000', 'loudnorm=I=-16:TP=-1.5:LRA=9', 'apad=pad_dur=0.12'];
       filterComplex = `[0:a]${baseChain.join(',')}[out]`;
     } else {
-      const hp = profileKey === 'celular_limpo' ? 75 : profileKey === 'ambiente_movimento' ? 105 : 85;
-      const lp = profileKey === 'celular_limpo' ? 11000 : profileKey === 'ambiente_movimento' ? 8200 : 9800;
-      const warmthGain = profileKey === 'celular_limpo' ? 0.65 : 1.15;
-      const deHarshGain = profileKey === 'celular_limpo' ? -0.9 : -1.35;
-      const noiseVol = profileKey === 'celular_limpo' ? 0.00045 : profileKey === 'ambiente_movimento' ? 0.0038 : 0.0012;
+      const hp = profileKey === 'celular_limpo' ? 70 : profileKey === 'ambiente_movimento' ? 105 : 80;
+      const lp = profileKey === 'celular_limpo' ? 11500 : profileKey === 'ambiente_movimento' ? 8400 : 10400;
+      const warmthGain = profileKey === 'celular_limpo' ? 0.75 : 0.95;
+      const deEssGain = profileKey === 'celular_limpo' ? -1.0 : -1.25;
+      const noiseVol = profileKey === 'celular_limpo' ? 0.0005 : profileKey === 'ambiente_movimento' ? 0.0032 : 0.00095;
       const noiseColor = profileKey === 'ambiente_movimento' ? 'pink' : 'brown';
-      // Organic human thumb-tap lead-in (105..175ms) & natural release tail (0.18..0.26s) — kills robotic 0.000s instant start
-      const leadDelayMs = 105 + Math.floor(Math.random() * 70);
-      const tailPadSec = (0.18 + Math.random() * 0.08).toFixed(2);
+      // Organic human thumb-tap lead-in (95..165ms) & natural release tail (0.16..0.24s) — kills robotic 0.000s instant start
+      const leadDelayMs = 95 + Math.floor(Math.random() * 70);
+      const tailPadSec = (0.16 + Math.random() * 0.08).toFixed(2);
 
-      // Clean broadcast loudnorm + warm smartphone proximity curve + subtle room air presence
+      // Human phone mic curve: preserve real vocal dynamics (LRA=13, gentle 1.45:1 ratio) + de-ess synthetic sibilance
       const speechSteps = [
         ...chain,
         'aresample=48000',
         `highpass=f=${hp}`,
         `lowpass=f=${lp}`,
-        `equalizer=f=185:t=q:w=1.15:g=${warmthGain}`,
-        `equalizer=f=3200:t=q:w=1.4:g=${deHarshGain}`,
-        'acompressor=threshold=-21dB:ratio=2.1:attack=16:release=175:makeup=1.15',
-        'loudnorm=I=-16:TP=-1.5:LRA=10',
+        `equalizer=f=170:t=q:w=1.15:g=${warmthGain}`,
+        `equalizer=f=4600:t=q:w=1.6:g=${deEssGain}`,
+        'acompressor=threshold=-24dB:ratio=1.45:attack=24:release=220:makeup=1.06',
+        'loudnorm=I=-16:TP=-1.5:LRA=13',
         `adelay=${leadDelayMs}:all=1`,
         `apad=pad_dur=${tailPadSec}`,
       ].join(',');
 
       filterComplex = [
         `[0:a]${speechSteps}[sp]`,
-        `anoisesrc=color=${noiseColor}:r=48000:a=0.32,highpass=f=95,lowpass=f=3100,volume=${noiseVol}[rm]`,
+        `anoisesrc=color=${noiseColor}:r=48000:a=0.30,highpass=f=95,lowpass=f=3000,volume=${noiseVol}[rm]`,
         `[sp][rm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]`,
       ].join(';');
     }
@@ -732,6 +732,14 @@ export function humanizeScriptForSpeech(text, langId = 'pt-BR') {
       [/\bctz\b/gi, 'certeza'],
       [/\bmds\b/gi, 'meu Deus'],
       [/\bobs:\s*/gi, 'olha só, '],
+      // Natural Brazilian spoken contractions (kills stiff textbook/robotic phrasing in voice notes)
+      [/\bpara o\b/gi, 'pro'],
+      [/\bpara a\b/gi, 'pra'],
+      [/\bpara os\b/gi, 'pros'],
+      [/\bpara as\b/gi, 'pras'],
+      [/\bestou\b/gi, 'tô'],
+      [/\bestava\b/gi, 'tava'],
+      [/\bestá\b/gi, 'tá'],
     ];
     for (const [rx, rep] of ptMap) s = s.replace(rx, rep);
   }
@@ -1586,8 +1594,8 @@ export async function extractVoiceSpySample({
   }
 }
 
-// ---- Provider 3: Custom Self-Hosted Open-Source Server (Kaggle 2xT4 / Colab / Local PC Chatterbox/F5-TTS/XTTS) ----
-async function synthesizeWithSelfHosted({ customUrl, customApiKey, customModel, text, langMeta, refWavBuffer, voiceName = 'default', exaggeration = 0.5 }) {
+// ---- Provider 3: Custom Self-Hosted Open-Source Server (Kaggle 2xT4 / Colab / Local PC F5-TTS PT-BR + Chatterbox) ----
+async function synthesizeWithSelfHosted({ customUrl, customApiKey, customModel, text, langMeta, refWavBuffer, voiceName = 'default', exaggeration = 0.48, cfgWeight = 0.28, temperature = 0.70, speed = 1.0, styleId = 'natural' }) {
   const url = String(customUrl || '').trim();
   if (!/^https?:\/\//i.test(url)) throw new Error('URL do servidor próprio de voz inválida.');
 
@@ -1620,11 +1628,16 @@ async function synthesizeWithSelfHosted({ customUrl, customApiKey, customModel, 
     };
   }
 
-  // Generic multipart voice-cloning server (Chatterbox / F5-TTS / XTTS FastAPI)
+  // Generic multipart voice-cloning server (Cinema v2: F5-TTS PT-BR + Chatterbox FastAPI)
   const fd = new FormData();
   fd.append('text', text);
   fd.append('language', langMeta?.chatterbox || 'pt');
   fd.append('exaggeration', String(exaggeration));
+  fd.append('cfg_weight', String(cfgWeight));
+  fd.append('temperature', String(temperature));
+  fd.append('speed', String(speed));
+  fd.append('style', String(styleId || 'natural'));
+  if (customModel) fd.append('model', String(customModel));
   if (refWavBuffer) {
     fd.append('reference_audio', new Blob([refWavBuffer], { type: 'audio/wav' }), 'ref.wav');
   }
@@ -1837,6 +1850,10 @@ export async function synthesizeVoiceMessage({
             refWavBuffer,
             voiceName: voiceProfile.name,
             exaggeration: effExag,
+            cfgWeight: 0.28,
+            temperature: Number(styleMeta?.temperature || 0.70),
+            speed: effSpeed,
+            styleId: styleMeta?.id || 'natural',
           });
         } catch (err) {
           errBucket.push(`Self-hosted: ${err.message}`);
@@ -1909,9 +1926,10 @@ export async function synthesizeVoiceMessage({
       return out;
     };
 
-    // Split-Segment Caching (-86% API cost on personalized campaigns):
-    // Cache the fixed body once per voice+style+lang, synthesize only the short greeting ("Oi Maria,") and crossfade 35ms.
-    const splitParts = !skipCache ? splitGreetingAndBody(spokenScript) : null;
+    // Split-Segment Caching (-86% API cost on metered APIs):
+    // On FREE self-hosted Cinema GPU, generate ONE single continuous take for natural breathing & unbroken prosody!
+    const useSplitCache = !skipCache && mode !== 'self_hosted' && !(mode === 'auto_opensource' && engineConfig?.customUrl);
+    const splitParts = useSplitCache ? splitGreetingAndBody(spokenScript) : null;
     if (splitParts && await hasFfmpeg()) {
       const bodyHash = crypto
         .createHash('sha256')
@@ -2126,7 +2144,7 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           'DISPATCH_API_KEY = ""  # Opcional: cole sua API Key Admin do Dispatch para auto-conectar sem copiar URL\n',
           'WORKER_SECRET = "dispatch-cinema-worker"\n',
           '\n',
-          '!pip -q install chatterbox-tts fastapi uvicorn python-multipart torchaudio soundfile requests demucs\n',
+          '!pip -q install f5-tts num2words faster-whisper chatterbox-tts fastapi uvicorn python-multipart torchaudio soundfile requests demucs\n',
           '!wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared\n',
         ],
       },
@@ -2136,55 +2154,111 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
         metadata: {},
         outputs: [],
         source: [
-          'import io, os, re, shutil, subprocess, tempfile, threading, time, requests, torch, torchaudio, uvicorn\n',
+          'import hashlib, io, os, re, shutil, subprocess, tempfile, threading, time, requests, soundfile as sf, torch, torchaudio, uvicorn\n',
           'from fastapi import FastAPI, File, Form, UploadFile, Header, HTTPException\n',
           'from fastapi.responses import Response\n',
+          'from huggingface_hub import hf_hub_download\n',
+          'from num2words import num2words\n',
+          'from f5_tts.api import F5TTS\n',
+          'from faster_whisper import WhisperModel\n',
           'from chatterbox.mtl_tts import ChatterboxMultilingualTTS\n',
           '\n',
           'device = "cuda" if torch.cuda.is_available() else "cpu"\n',
-          'print(f"[Dispatch Cinema] Carregando Chatterbox Multilingual em {device} ({torch.cuda.get_device_name(0) if torch.cuda.is_available() else \'CPU\'})...")\n',
-          'model = ChatterboxMultilingualTTS.from_pretrained(device=device)\n',
+          'gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"\n',
+          'print(f"[Cinema v2] Carregando F5-TTS PT-BR Nativo + Whisper em {device} ({gpu_name})...")\n',
+          'f5_ckpt = hf_hub_download("firstpixel/F5-TTS-pt-br", filename="pt-br/model_last.safetensors")\n',
+          'f5_model = F5TTS(ckpt_file=f5_ckpt, vocoder_name="vocos", device=device)\n',
+          'whisper_model = WhisperModel("small", device=device, compute_type="float16" if device == "cuda" else "int8")\n',
+          'chatterbox_model = None\n',
+          'ref_cache = {}\n',
           'gpu_lock = threading.Lock()\n',
-          'app = FastAPI(title="Dispatch Cinema Voice Worker")\n',
+          'app = FastAPI(title="Dispatch Cinema v2 Voice Worker (F5-TTS PT-BR + Chatterbox)")\n',
+          '\n',
+          'def prepare_ptbr_text(txt: str) -> str:\n',
+          '    t = re.sub(r"\\d+", lambda m: num2words(int(m.group(0)), lang="pt_BR"), txt.strip())\n',
+          '    return t.lower()\n',
+          '\n',
+          'def prepare_ref_clip(raw_bytes: bytes):\n',
+          '    h = hashlib.sha256(raw_bytes).hexdigest()[:20]\n',
+          '    if h in ref_cache and os.path.exists(ref_cache[h]["path"]):\n',
+          '        return ref_cache[h]\n',
+          '    raw_p = f"/tmp/ref_{h}_raw.wav"\n',
+          '    trim_p = f"/tmp/ref_{h}_clean.wav"\n',
+          '    with open(raw_p, "wb") as f: f.write(raw_bytes)\n',
+          '    # Trim leading/trailing silence & cap at cleanest 10.5s (F5-TTS golden window for human timbre)\n',
+          '    subprocess.run([\n',
+          '        "ffmpeg", "-y", "-i", raw_p, "-af",\n',
+          '        "silenceremove=start_periods=1:start_silence=0.15:start_threshold=-42dB,atrim=0:10.5",\n',
+          '        "-ac", "1", "-ar", "24000", trim_p\n',
+          '    ], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n',
+          '    use_p = trim_p if os.path.exists(trim_p) and os.path.getsize(trim_p) > 4000 else raw_p\n',
+          '    segs, _ = whisper_model.transcribe(use_p, language="pt", beam_size=3)\n',
+          '    ref_text = " ".join(s.text.strip() for s in segs).strip().lower()\n',
+          '    print(f"[Cinema v2] Ref {h} transcrita: {ref_text[:90]}")\n',
+          '    entry = {"path": use_p, "text": ref_text}\n',
+          '    ref_cache[h] = entry\n',
+          '    return entry\n',
           '\n',
           '@app.get("/health")\n',
           'def health():\n',
-          '    return {"ok": True, "device": device, "model": "chatterbox-multilingual-cinema"}\n',
+          '    return {"ok": True, "device": device, "model": "f5-tts-ptbr-cinema-v2", "chatterbox_ready": chatterbox_model is not None}\n',
           '\n',
           '@app.post("/tts")\n',
           'async def tts(\n',
           '    text: str = Form(...),\n',
           '    language: str = Form("pt"),\n',
-          '    exaggeration: float = Form(0.54),\n',
-          '    cfg_weight: float = Form(0.45),\n',
+          '    exaggeration: float = Form(0.48),\n',
+          '    cfg_weight: float = Form(0.28),\n',
+          '    temperature: float = Form(0.70),\n',
+          '    speed: float = Form(1.0),\n',
+          '    style: str = Form("natural"),\n',
+          '    model: str = Form("f5-ptbr"),\n',
           '    reference_audio: UploadFile = File(None),\n',
           '    authorization: str = Header(default=""),\n',
           '):\n',
+          '    global chatterbox_model\n',
           '    if WORKER_SECRET and authorization and authorization != f"Bearer {WORKER_SECRET}":\n',
           '        raise HTTPException(status_code=401, detail="Invalid worker token")\n',
-          '    ref_path = None\n',
-          '    try:\n',
-          '        if reference_audio is not None:\n',
-          '            raw = await reference_audio.read()\n',
-          '            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")\n',
-          '            tmp.write(raw); tmp.close()\n',
-          '            ref_path = tmp.name\n',
-          '        lang_id = (language or "pt").split("-")[0].lower()\n',
-          '        with gpu_lock:\n',
-          '            wav = model.generate(\n',
-          '                text,\n',
-          '                audio_prompt_path=ref_path,\n',
-          '                language_id=lang_id,\n',
-          '                exaggeration=max(0.25, min(0.85, float(exaggeration))),\n',
-          '                cfg_weight=max(0.30, min(0.75, float(cfg_weight))),\n',
-          '            )\n',
+          '    lang_id = (language or "pt").split("-")[0].lower()\n',
+          '    raw_ref = await reference_audio.read() if reference_audio is not None else None\n',
+          '    with gpu_lock:\n',
+          '        if lang_id == "pt" and raw_ref and "chatterbox-only" not in (model or "").lower():\n',
+          '            ref = prepare_ref_clip(raw_ref)\n',
+          '            gen_txt = prepare_ptbr_text(text)\n',
+          '            out_wav = tempfile.NamedTemporaryFile(delete=False, suffix=".wav").name\n',
+          '            try:\n',
+          '                wav, sr, _ = f5_model.infer(\n',
+          '                    ref_file=ref["path"],\n',
+          '                    ref_text=ref["text"],\n',
+          '                    gen_text=gen_txt,\n',
+          '                    nfe_step=32,\n',
+          '                    cfg_strength=1.8,\n',
+          '                    speed=max(0.85, min(1.18, float(speed))),\n',
+          '                    cross_fade_duration=0.14,\n',
+          '                    remove_silence=False,\n',
+          '                    file_wave=out_wav,\n',
+          '                )\n',
+          '                with open(out_wav, "rb") as f:\n',
+          '                    return Response(content=f.read(), media_type="audio/wav")\n',
+          '            finally:\n',
+          '                if os.path.exists(out_wav): os.unlink(out_wav)\n',
+          '        # Non-PT languages (es/en/fr/it/de) or no ref: Chatterbox Multilingual tuned for human cadence\n',
+          '        if chatterbox_model is None:\n',
+          '            chatterbox_model = ChatterboxMultilingualTTS.from_pretrained(device=device)\n',
+          '        ref_p = None\n',
+          '        if raw_ref:\n',
+          '            ref_p = prepare_ref_clip(raw_ref)["path"]\n',
+          '        wav = chatterbox_model.generate(\n',
+          '            text,\n',
+          '            audio_prompt_path=ref_p,\n',
+          '            language_id=lang_id,\n',
+          '            exaggeration=max(0.25, min(0.75, float(exaggeration))),\n',
+          '            cfg_weight=max(0.18, min(0.45, float(cfg_weight))),\n',
+          '            temperature=max(0.50, min(0.85, float(temperature))),\n',
+          '        )\n',
           '        buf = io.BytesIO()\n',
-          '        torchaudio.save(buf, wav.cpu(), model.sr, format="wav")\n',
+          '        torchaudio.save(buf, wav.cpu(), chatterbox_model.sr, format="wav")\n',
           '        return Response(content=buf.getvalue(), media_type="audio/wav")\n',
-          '    finally:\n',
-          '        if ref_path and os.path.exists(ref_path):\n',
-          '            try: os.unlink(ref_path)\n',
-          '            except: pass\n',
           '\n',
           '@app.post("/isolate-vocals")\n',
           'async def isolate_vocals(audio: UploadFile = File(...)):\n',
@@ -2210,7 +2284,7 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '    while True:\n',
           '        if DISPATCH_API_KEY and DISPATCH_PANEL_URL:\n',
           '            try:\n',
-          '                r = requests.post(f"{DISPATCH_PANEL_URL}/v1/voices/worker-register", headers={"x-api-key": DISPATCH_API_KEY}, json={"url": base_url + "/tts", "apiKey": WORKER_SECRET, "model": "chatterbox-cinema", "gpu": device}, timeout=12)\n',
+          '                r = requests.post(f"{DISPATCH_PANEL_URL}/v1/voices/worker-register", headers={"x-api-key": DISPATCH_API_KEY}, json={"url": base_url + "/tts", "apiKey": WORKER_SECRET, "model": "f5-tts-ptbr-cinema-v2", "gpu": device}, timeout=12)\n',
           '                print(f"[Auto-Sync Dispatch] HTTP {r.status_code}: {r.text[:120]}")\n',
           '            except Exception as e:\n',
           '                print("[Auto-Sync Erro]", e)\n',
@@ -2221,7 +2295,7 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '    if m and not tunnel_url:\n',
           '        tunnel_url = m.group(0)\n',
           '        print("\\n=======================================================")\n',
-          '        print("DISPATCH CINEMA VOICE ENGINE ONLINE!")\n',
+          '        print("DISPATCH CINEMA v2 ONLINE (F5-TTS PT-BR NATIVO)!")\n',
           '        print("Endpoint URL:", tunnel_url + "/tts")\n',
           '        print("Bearer Key:  ", WORKER_SECRET)\n',
           '        print("=======================================================\\n")\n',
