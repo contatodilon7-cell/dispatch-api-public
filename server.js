@@ -1442,6 +1442,82 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
 // ---- Persistent Multi-Workspace Campaign Runner ----
 const activeRunners = new Map(); // workspaceId -> { campaignId, timer, stop, currentPhone }
 
+function normalizeCampaignRotation(rawRot, channelId = '') {
+  const r = rawRot && typeof rawRot === 'object' && !Array.isArray(rawRot) ? rawRot : {};
+  let mode = String(r.mode || '').trim().toLowerCase();
+  if (!['single', 'alternate_1', 'batch'].includes(mode)) {
+    mode = channelId === 'rotate' ? 'alternate_1' : 'single';
+  }
+  const batchSize = Math.max(2, Math.min(100, Math.round(Number(r.batchSize) || 10)));
+  const jitter = r.jitter !== false;
+  const channelIds = Array.isArray(r.channelIds)
+    ? Array.from(new Set(r.channelIds.map((x) => String(x || '').trim()).filter(Boolean)))
+    : [];
+  return { mode, batchSize, jitter, channelIds };
+}
+
+function computeRotationBlockTarget(rot) {
+  if (!rot || rot.mode !== 'batch') return 1;
+  const base = Math.max(2, Math.min(100, Math.round(Number(rot.batchSize) || 10)));
+  if (!rot.jitter) return base;
+  const delta = Math.floor(Math.random() * 5) - 2; // -2 .. +2
+  return Math.max(1, base + delta);
+}
+
+function selectCampaignChannelForTick(workspaceId, camp, runner) {
+  const rot = normalizeCampaignRotation(camp.ai?.rotation, camp.channelId);
+  if (rot.mode === 'single') {
+    const chId = camp.channelId && camp.channelId !== 'rotate' ? camp.channelId : '';
+    return { channelId: chId, rot, picked: null, nextCh: null, poolCount: 1 };
+  }
+  const allStatuses = waManager.listWorkspaceChannelsStatus(workspaceId);
+  let scoped = allStatuses;
+  if (rot.channelIds.length > 0) {
+    const allowedSet = new Set(rot.channelIds);
+    const filtered = allStatuses.filter((c) => allowedSet.has(c.id));
+    if (filtered.length > 0) scoped = filtered;
+  }
+  const healthy = scoped.filter((c) => c.canSend);
+  const readyHealthy = healthy.filter((c) => c.ready);
+  const pool = readyHealthy.length ? readyHealthy : healthy;
+  if (!pool.length) {
+    return { channelId: 'rotate', rot, picked: null, nextCh: null, poolCount: 0 };
+  }
+  if (!runner.rotState) {
+    runner.rotState = {
+      poolIndex: 0,
+      currentChannelId: '',
+      sentInBlock: 0,
+      blockTarget: computeRotationBlockTarget(rot),
+      lastLive: null,
+    };
+  }
+  const st = runner.rotState;
+  let curIdx = pool.findIndex((c) => c.id === st.currentChannelId);
+  if (curIdx === -1 || st.sentInBlock >= st.blockTarget) {
+    const nextIdx = curIdx >= 0 ? (curIdx + 1) % pool.length : (st.poolIndex % pool.length);
+    st.poolIndex = nextIdx;
+    st.currentChannelId = pool[nextIdx].id;
+    st.sentInBlock = 0;
+    st.blockTarget = computeRotationBlockTarget(rot);
+    curIdx = nextIdx;
+  }
+  const picked = pool[curIdx];
+  const nextCh = pool.length > 1 ? pool[(curIdx + 1) % pool.length] : null;
+  st.lastLive = {
+    mode: rot.mode,
+    batchSize: rot.batchSize,
+    jitter: rot.jitter,
+    activeChannelId: picked.id,
+    activeLabel: picked.label,
+    sentInBlock: st.sentInBlock,
+    blockTarget: st.blockTarget,
+    nextLabel: nextCh ? nextCh.label : '',
+    poolCount: pool.length,
+  };
+  return { channelId: picked.id, rot, picked, nextCh, poolCount: pool.length };
+}
+
 function campaignStatusForWorkspace(workspaceId) {
   const camp = store.getLatestCampaign(workspaceId);
   const runner = activeRunners.get(workspaceId);
@@ -1493,6 +1569,8 @@ function campaignStatusForWorkspace(workspaceId) {
     voiceEnabled: Boolean(camp.voice?.enabled),
     voice: camp.voice || { enabled: false },
     channelId: camp.channelId || '',
+    rotation: normalizeCampaignRotation(camp.ai?.rotation, camp.channelId),
+    rotationLive: runner && runner.campaignId === camp.id && runner.rotState?.lastLive ? runner.rotState.lastLive : null,
     currentPhone: runner && runner.campaignId === camp.id ? runner.currentPhone : '',
     nextSendAt: camp.running || camp.status === 'scheduled' ? camp.nextSendAt : '',
     lastPhone: camp.lastPhone,
@@ -1689,10 +1767,16 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
     });
   } else {
     const transportLow = String(cfg.transport || 'whatsapp').toLowerCase();
+    const rotPick = (transportLow === 'whatsapp' || transportLow === 'baileys')
+      ? selectCampaignChannelForTick(workspaceId, camp, runner)
+      : { channelId: camp.channelId, rot: normalizeCampaignRotation(camp.ai?.rotation, camp.channelId), picked: null, nextCh: null, poolCount: 1 };
+    const tickChannelId = rotPick.channelId || camp.channelId;
+    runner.lastChannelId = tickChannelId;
+
     let numberExistsOnWa = true;
     if (camp.preCheckWa !== false && (transportLow === 'whatsapp' || transportLow === 'baileys')) {
       try {
-        const chk = await waManager.checkSingleNumberCached(workspaceId, phone, camp.channelId);
+        const chk = await waManager.checkSingleNumberCached(workspaceId, phone, tickChannelId);
         if (chk.checked && !chk.exists) numberExistsOnWa = false;
       } catch {}
     }
@@ -1712,7 +1796,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
         aiError: resolved.aiError,
       });
       store.appendSendLog(workspaceId, {
-        channelId: camp.channelId,
+        channelId: tickChannelId,
         at: lastAt,
         phone,
         name: item.name,
@@ -1738,7 +1822,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
           splitBubbles: Boolean(camp.ai?.splitBubbles),
         },
         cfg,
-        camp.channelId
+        tickChannelId
       );
       if (!result.ok && (result.status === 429 || result.status === 503)) {
         // Protecao anti-queima de lista: teto diario, circuit-breaker ou chip desconectado pausa a fila mantendo o contato na fila
@@ -1752,7 +1836,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
           lastError: pauseReason,
           nextSendAt: '',
         });
-        activeRunners.delete(workspaceId);
+        if (activeRunners.get(workspaceId) === runner) activeRunners.delete(workspaceId);
         if (opsAlerts) {
           const wsObj = store.getWorkspaceById(workspaceId);
           opsAlerts.sendAlert({
@@ -1767,8 +1851,17 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
       lastOk = Boolean(result.ok);
       lastAt = new Date().toISOString();
       lastError = result.ok ? '' : String(result.response || '');
-      if (result.ok) sentDelta = 1;
-      else failedDelta = 1;
+      if (result.ok) {
+        sentDelta = 1;
+        if (rotPick.rot.mode !== 'single' && runner.rotState) {
+          runner.rotState.sentInBlock += 1;
+          if (runner.rotState.lastLive) {
+            runner.rotState.lastLive.sentInBlock = runner.rotState.sentInBlock;
+          }
+        }
+      } else {
+        failedDelta = 1;
+      }
       const loggedMsg = result.voiceMeta
         ? `[PTT ${result.voiceMeta.voiceName} · ${result.voiceMeta.lang} · ${result.voiceMeta.seconds}s] ${result.voiceMeta.spokenScript || outboundMessage}`
         : (outboundMessage || `[${result.mediaKind || 'mídia'}]`);
@@ -1850,7 +1943,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
       nextSendAt: '',
       finishedAt: finalStatus === 'paused' ? '' : new Date().toISOString(),
     });
-    activeRunners.delete(workspaceId);
+    if (activeRunners.get(workspaceId) === runner) activeRunners.delete(workspaceId);
     return;
   }
 
@@ -1863,8 +1956,11 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
   if (useMicroPause) {
     try {
       const chStatuses = waManager.listWorkspaceChannelsStatus(workspaceId);
-      const activeChSt = (camp.channelId && camp.channelId !== 'rotate'
-        ? chStatuses.find((c) => c.id === camp.channelId)
+      const thermTargetId = (runner.lastChannelId && runner.lastChannelId !== 'rotate')
+        ? runner.lastChannelId
+        : (camp.channelId && camp.channelId !== 'rotate' ? camp.channelId : '');
+      const activeChSt = (thermTargetId
+        ? chStatuses.find((c) => c.id === thermTargetId)
         : chStatuses.find((c) => c.ready && c.canSend)) || chStatuses[0];
       const th = activeChSt?.thermometer;
       if (th) {
@@ -1882,7 +1978,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
               lastError: brakeMsg,
               nextSendAt: '',
             });
-            activeRunners.delete(workspaceId);
+            if (activeRunners.get(workspaceId) === runner) activeRunners.delete(workspaceId);
             return;
           }
           thermometerFloor = 32;
@@ -1922,7 +2018,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
 
   runner.timer = setTimeout(() => {
     tickWorkspaceCampaign(workspaceId, campaignId).catch(() => {
-      activeRunners.delete(workspaceId);
+      if (activeRunners.get(workspaceId) === runner) activeRunners.delete(workspaceId);
     });
   }, waitMs);
 }
@@ -1933,14 +2029,18 @@ function launchWorkspaceCampaignRunner(workspaceId, campaignId, initialDelayMs =
     prev.stop = true;
     if (prev.timer) clearTimeout(prev.timer);
   }
-  const runner = { campaignId, timer: null, stop: false, currentPhone: '' };
+  const runner = { campaignId, timer: null, stop: false, currentPhone: '', lastChannelId: '', rotState: null };
   activeRunners.set(workspaceId, runner);
   if (initialDelayMs > 0) {
     runner.timer = setTimeout(() => {
-      tickWorkspaceCampaign(workspaceId, campaignId).catch(() => activeRunners.delete(workspaceId));
+      tickWorkspaceCampaign(workspaceId, campaignId).catch(() => {
+        if (activeRunners.get(workspaceId) === runner) activeRunners.delete(workspaceId);
+      });
     }, initialDelayMs);
   } else {
-    tickWorkspaceCampaign(workspaceId, campaignId).catch(() => activeRunners.delete(workspaceId));
+    tickWorkspaceCampaign(workspaceId, campaignId).catch(() => {
+      if (activeRunners.get(workspaceId) === runner) activeRunners.delete(workspaceId);
+    });
   }
 }
 
@@ -5642,6 +5742,8 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
   }
 
   const aiReq = req.body?.ai && typeof req.body.ai === 'object' ? req.body.ai : {};
+  const rotation = normalizeCampaignRotation(req.body?.rotation, channelId);
+  const effectiveChannelId = rotation.mode === 'single' ? (channelId === 'rotate' ? '' : channelId) : 'rotate';
   const aiOpts = {
     enabled: Boolean(aiReq.enabled),
     tone: String(aiReq.tone || 'natural'),
@@ -5650,6 +5752,7 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
     humanPresence: aiReq.humanPresence !== false,
     splitBubbles: Boolean(aiReq.splitBubbles),
     microPause: aiReq.microPause !== false,
+    rotation,
   };
   const voiceOpts = normalizeVoiceDispatchOptions(req.body?.voice, getWorkspaceVoiceEngineConfig(ws.id));
   if (voiceOpts.enabled && voiceOpts.voiceId.startsWith('clone:') && !store.getVoiceProfile(ws.id, voiceOpts.voiceId)) {
@@ -5658,7 +5761,7 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
 
   stopWorkspaceCampaign(ws.id);
   const camp = store.createCampaign(ws.id, {
-    channelId,
+    channelId: effectiveChannelId,
     message,
     mediaId,
     scheduledStartAt,

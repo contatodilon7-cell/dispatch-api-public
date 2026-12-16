@@ -1034,6 +1034,144 @@
   });
 
   // ===== MULTI-WHATSAPP CHANNELS =====
+  const CAMP_ROT_LS = 'dispatch_camp_rot_v1';
+  let campRotState = { mode: 'alternate_1', batchSize: 10, jitter: true, excludedIds: [] };
+  try {
+    const savedRot = JSON.parse(localStorage.getItem(CAMP_ROT_LS) || 'null');
+    if (savedRot && typeof savedRot === 'object') {
+      if (['single', 'alternate_1', 'batch'].includes(savedRot.mode)) campRotState.mode = savedRot.mode;
+      const bs = Math.round(Number(savedRot.batchSize || 10));
+      if (Number.isFinite(bs) && bs >= 2 && bs <= 100) campRotState.batchSize = bs;
+      if (typeof savedRot.jitter === 'boolean') campRotState.jitter = savedRot.jitter;
+      if (Array.isArray(savedRot.excludedIds)) campRotState.excludedIds = savedRot.excludedIds.map(String);
+    }
+  } catch {}
+
+  function persistCampRotState() {
+    try { localStorage.setItem(CAMP_ROT_LS, JSON.stringify(campRotState)); } catch {}
+  }
+
+  function getSelectedRotationPoolIds() {
+    const excluded = new Set(campRotState.excludedIds || []);
+    return channelsCache
+      .filter((c) => !excluded.has(c.id))
+      .map((c) => c.id);
+  }
+
+  function syncCampRotationUI() {
+    const mode = campRotState.mode;
+    document.querySelectorAll('[data-rot-mode]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.rotMode === mode));
+    });
+    if ($('campSingleWrap')) $('campSingleWrap').style.display = mode === 'single' ? '' : 'none';
+    if ($('campBatchWrap')) $('campBatchWrap').style.display = mode === 'batch' ? '' : 'none';
+    if ($('campPoolWrap')) $('campPoolWrap').style.display = mode === 'single' ? 'none' : '';
+
+    if ($('campBatchSize') && !$('campBatchSize').matches(':focus')) {
+      $('campBatchSize').value = String(campRotState.batchSize);
+    }
+    if ($('campBatchJitter')) {
+      $('campBatchJitter').checked = Boolean(campRotState.jitter);
+    }
+    document.querySelectorAll('[data-batch-preset]').forEach((b) => {
+      b.classList.toggle('is-on', Number(b.dataset.batchPreset) === Number(campRotState.batchSize));
+    });
+
+    const poolIds = getSelectedRotationPoolIds();
+    const summaryEl = $('campRotationSummary');
+    if (summaryEl) {
+      if (mode === 'single') {
+        const selId = $('campChannelSelect')?.value || '';
+        const ch = channelsCache.find((c) => c.id === selId);
+        summaryEl.textContent = ch ? `Fixo: ${ch.label}` : '1 chip fixo';
+      } else if (mode === 'batch') {
+        const jTxt = campRotState.jitter ? ' (±2)' : '';
+        summaryEl.textContent = `Bloco ${campRotState.batchSize}${jTxt} · ${poolIds.length} chip${poolIds.length === 1 ? '' : 's'}`;
+      } else {
+        summaryEl.textContent = `1 em 1 · ${poolIds.length} chip${poolIds.length === 1 ? '' : 's'}`;
+      }
+    }
+  }
+
+  function renderCampPoolList() {
+    const box = $('campPoolList');
+    if (!box) return;
+    const excluded = new Set(campRotState.excludedIds || []);
+    box.innerHTML = channelsCache.map((c) => {
+      const checked = !excluded.has(c.id);
+      const dotCls = c.ready ? 'ready' : c.hasQr || c.status === 'qr' || c.status === 'connecting' ? 'qr' : '';
+      const num = c.me?.id ? String(c.me.id).split(':')[0].split('@')[0] : '';
+      const stateTxt = c.ready ? 'online' : c.hasQr ? 'QR' : (c.status || 'off');
+      return `<label class="camp-pool-chip${checked ? ' is-checked' : ''}${c.ready ? '' : ' is-offline'}">
+        <input type="checkbox" data-pool-chip="${esc(c.id)}" ${checked ? 'checked' : ''} />
+        <span class="wa-chip-dot ${dotCls}"></span>
+        <span class="camp-pool-name">${esc(c.label)}</span>
+        <span class="camp-pool-meta">${esc(num ? '···' + num.slice(-4) : stateTxt)}</span>
+      </label>`;
+    }).join('');
+    box.querySelectorAll('[data-pool-chip]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const id = chk.dataset.poolChip;
+        const ex = new Set(campRotState.excludedIds || []);
+        if (chk.checked) ex.delete(id);
+        else ex.add(id);
+        // Prevent unchecking every single chip: keep at least 1 selected
+        if (channelsCache.length > 0 && channelsCache.every((c) => ex.has(c.id))) {
+          ex.delete(id);
+          chk.checked = true;
+          toast('Deixe ao menos 1 chip marcado no rodízio.', 'warn');
+        }
+        campRotState.excludedIds = Array.from(ex);
+        chk.closest('.camp-pool-chip')?.classList.toggle('is-checked', chk.checked);
+        persistCampRotState();
+        syncCampRotationUI();
+      });
+    });
+  }
+
+  document.querySelectorAll('[data-rot-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      campRotState.mode = btn.dataset.rotMode || 'alternate_1';
+      persistCampRotState();
+      syncCampRotationUI();
+    });
+  });
+  document.querySelectorAll('[data-batch-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const n = Math.max(2, Math.min(100, Math.round(Number(btn.dataset.batchPreset) || 10)));
+      campRotState.batchSize = n;
+      if ($('campBatchSize')) $('campBatchSize').value = String(n);
+      persistCampRotState();
+      syncCampRotationUI();
+    });
+  });
+  $('campBatchSize')?.addEventListener('input', (e) => {
+    const n = Math.max(2, Math.min(100, Math.round(Number(e.target.value) || 10)));
+    campRotState.batchSize = n;
+    persistCampRotState();
+    syncCampRotationUI();
+  });
+  $('campBatchJitter')?.addEventListener('change', (e) => {
+    campRotState.jitter = Boolean(e.target.checked);
+    persistCampRotState();
+    syncCampRotationUI();
+  });
+  $('campChannelSelect')?.addEventListener('change', () => {
+    syncCampRotationUI();
+  });
+  $('btnSelectOnlinePool')?.addEventListener('click', () => {
+    const onlineIds = new Set(channelsCache.filter((c) => c.ready).map((c) => c.id));
+    if (!onlineIds.size) {
+      campRotState.excludedIds = [];
+      toast('Nenhum chip online agora — todos mantidos marcados.', 'warn');
+    } else {
+      campRotState.excludedIds = channelsCache.filter((c) => !onlineIds.has(c.id)).map((c) => c.id);
+    }
+    persistCampRotState();
+    renderCampPoolList();
+    syncCampRotationUI();
+  });
+
   function renderChannelSelectors() {
     const list = channelsCache;
     const showMulti = list.length > 1;
@@ -1054,10 +1192,12 @@
     }
     if ($('campChannelSelect')) {
       const prev = $('campChannelSelect').value;
-      $('campChannelSelect').innerHTML =
-        `<option value="rotate">Rodízio automático entre chips online</option>` +
-        `<option value="">Padrão (1 chip)</option>` + opts;
-      if (prev) $('campChannelSelect').value = prev;
+      $('campChannelSelect').innerHTML = `<option value="">Padrão (chip principal)</option>` + opts;
+      if (prev && prev !== 'rotate') $('campChannelSelect').value = prev;
+    }
+    if (showMulti) {
+      renderCampPoolList();
+      syncCampRotationUI();
     }
   }
 
@@ -4602,6 +4742,29 @@
     },
     openAutomationDefault() {
       if (activeAutoPane === 'livechat') switchAutoPane('chatbot');
+    },
+    getCampaignRotationConfig() {
+      if (channelsCache.length <= 1) {
+        return { channelId: '', rotation: { mode: 'single', batchSize: 10, jitter: true, channelIds: [] } };
+      }
+      const mode = campRotState.mode || 'alternate_1';
+      if (mode === 'single') {
+        const chosen = $('campChannelSelect')?.value || '';
+        return {
+          channelId: chosen === 'rotate' ? '' : chosen,
+          rotation: { mode: 'single', batchSize: 10, jitter: true, channelIds: chosen ? [chosen] : [] },
+        };
+      }
+      const poolIds = getSelectedRotationPoolIds();
+      return {
+        channelId: 'rotate',
+        rotation: {
+          mode,
+          batchSize: Math.max(2, Math.min(100, Math.round(Number(campRotState.batchSize) || 10))),
+          jitter: Boolean(campRotState.jitter),
+          channelIds: poolIds,
+        },
+      };
     },
   };
 

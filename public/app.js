@@ -4849,6 +4849,21 @@
     if (btnPause) btnPause.style.display = s.running ? '' : 'none';
     if (btnResume) btnResume.style.display = (s.paused || s.scheduled) ? '' : 'none';
 
+    const rotLiveEl = $('campRotationLiveBadge');
+    if (rotLiveEl) {
+      const rl = s.running ? s.rotationLive : null;
+      if (rl && rl.mode && rl.mode !== 'single' && rl.activeLabel) {
+        const modeTag = rl.mode === 'batch'
+          ? `Bloco (${rl.sentInBlock || 0}/${rl.blockTarget || rl.batchSize})`
+          : 'Rodízio 1 em 1';
+        const nextTxt = rl.nextLabel ? ` → próximo: <strong>${esc(rl.nextLabel)}</strong>` : '';
+        rotLiveEl.innerHTML = `<span class="rot-live-dot" aria-hidden="true"></span><span>${modeTag} · <strong>${esc(rl.activeLabel)}</strong>${nextTxt} (${rl.poolCount || 1} chip${(rl.poolCount || 1) === 1 ? '' : 's'})</span>`;
+        rotLiveEl.style.display = 'flex';
+      } else {
+        rotLiveEl.style.display = 'none';
+      }
+    }
+
     if (s.running) {
       tabFilaDot.classList.add('show');
       const ivText = s.intervalMaxSec && s.intervalMaxSec > s.intervalSec
@@ -4856,10 +4871,16 @@
         : fmtInterval(s.intervalSec);
       const aiTxt = s.aiEnabled ? ' · IA' : '';
       const vTxt = s.voiceEnabled ? ' · VOZ PTT' : '';
+      const rl = s.rotationLive;
+      const rotTxt = rl && rl.mode && rl.mode !== 'single' && rl.activeLabel
+        ? (rl.mode === 'batch'
+          ? ` · ${rl.activeLabel} (${rl.sentInBlock || 0}/${rl.blockTarget || rl.batchSize})`
+          : ` · ${rl.activeLabel}`)
+        : '';
       setMetric('mQueue', `${s.index}/${s.total} (${ivText})`, 'warn');
       setStatus(
         campStatus,
-        `Em andamento: ${s.index}/${s.total} (OK ${s.sent}, Falha ${s.failed}) — ritmo ${ivText}${aiTxt}${vTxt}` +
+        `Em andamento: ${s.index}/${s.total} (OK ${s.sent}, Falha ${s.failed}) — ritmo ${ivText}${aiTxt}${vTxt}${rotTxt}` +
           (s.currentPhone ? ` — enviando: ${s.currentPhone}` : s.lastPhone ? ` — último: ${s.lastPhone}` : '') +
           (s.lastError ? ` — erro: ${s.lastError}` : ''),
         'warn'
@@ -5031,12 +5052,17 @@
       return;
     }
 
-    const channelId = $('campChannelSelect')?.value || '';
+    const rotCfg = window.DispatchWorkspace?.getCampaignRotationConfig?.() || {
+      channelId: $('campChannelSelect')?.value || '',
+      rotation: undefined,
+    };
+    const channelId = rotCfg.channelId || '';
+    const rotation = rotCfg.rotation;
     const preCheckWa = $('campPreCheckWa') ? $('campPreCheckWa').checked : true;
     const campVoice = window.DispatchVoice?.getCampVoiceOptions?.();
     const payload = usePreviewItems
-      ? { recipients: activePreviewItems, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions(), voice: campVoice?.enabled ? campVoice : undefined, channelId, preCheckWa }
-      : { phones, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions(), voice: campVoice?.enabled ? campVoice : undefined, channelId, preCheckWa };
+      ? { recipients: activePreviewItems, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, interval, intervalMax, unit, ai: getAiOptions(), voice: campVoice?.enabled ? campVoice : undefined, channelId, rotation, preCheckWa }
+      : { phones, message, mediaId: campMediaId || undefined, scheduledStartAt: scheduledStartAt || undefined, occasionTemplates, cooldownHours, interval, intervalMax, unit, ai: getAiOptions(), voice: campVoice?.enabled ? campVoice : undefined, channelId, rotation, preCheckWa };
 
     try {
       const r = await fetch('/v1/campaign/start', {

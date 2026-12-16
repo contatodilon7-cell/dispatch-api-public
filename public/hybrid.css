@@ -1141,6 +1141,148 @@ html[data-layout="wide"] #view-seguranca.is-admin-hidden { display: none !import
   font-size: 0.78rem;
 }
 
+.camp-rotation-box {
+  margin-bottom: 12px;
+  padding: 11px 12px !important;
+}
+.camp-rot-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.camp-rot-modes .choice-btn {
+  padding: 7px 6px;
+  font-size: 0.76rem;
+  justify-content: center;
+  text-align: center;
+}
+.camp-rot-sub {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.camp-rot-sub > label {
+  display: block;
+  font-size: 0.76rem;
+  color: var(--ink-2);
+  margin-bottom: 5px;
+}
+.camp-batch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.camp-batch-presets {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.camp-batch-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 !important;
+  font-size: 0.76rem;
+  color: var(--ink-2);
+}
+.camp-batch-input-wrap input {
+  width: 62px;
+  height: 28px;
+  padding: 2px 6px;
+  text-align: center;
+  font-size: 0.8rem;
+}
+.camp-jitter-toggle {
+  margin-top: 8px;
+}
+.camp-jitter-toggle .toggle-label {
+  font-size: 0.74rem;
+  color: var(--ink-2);
+}
+.camp-pool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.camp-pool-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.camp-pool-chip {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  margin: 0 !important;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.camp-pool-chip input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.camp-pool-chip.is-checked {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--ink);
+}
+.camp-pool-chip.is-offline {
+  opacity: 0.7;
+}
+.camp-pool-meta {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  color: var(--ink-3);
+}
+.camp-rot-live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  background: rgba(var(--accent-rgb), 0.1);
+  color: var(--ink);
+  font-size: 0.75rem;
+}
+.rot-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok, #4ade80);
+  flex: 0 0 auto;
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.7);
+}
+html[data-stealth="1"] .camp-pool-chip {
+  background: #F1F5F9 !important;
+  border-color: #CBD5E1 !important;
+  color: #334155 !important;
+}
+html[data-stealth="1"] .camp-pool-chip.is-checked {
+  background: #EFF6FF !important;
+  border-color: #2563EB !important;
+  color: #1E3A8A !important;
+}
+html[data-stealth="1"] .camp-rot-live {
+  background: #ECFDF5 !important;
+  border-color: #6EE7B7 !important;
+  color: #065F46 !important;
+}
+
 .wa-chips-bar {
   display: flex;
   flex-wrap: wrap;

@@ -15,7 +15,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp?v=2" />
   <link rel="stylesheet" href="/styles.css?v=24" />
-  <link rel="stylesheet" href="/hybrid.css?v=73" />
+  <link rel="stylesheet" href="/hybrid.css?v=74" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -1258,9 +1258,52 @@
             </button>
           </div>
 
-          <div id="campChannelRow" class="chip-select-row" style="display:none">
-            <label for="campChannelSelect">Chip da fila</label>
-            <select id="campChannelSelect"></select>
+          <div id="campChannelRow" class="panel-box camp-rotation-box" style="display:none">
+            <div class="panel-box-head" style="margin-bottom:8px">
+              <strong>Modo de envio · Chips da fila</strong>
+              <span id="campRotationSummary" class="field-meta">Rodízio 1 em 1</span>
+            </div>
+            <div class="camp-rot-modes" role="group" aria-label="Modo de distribuição entre chips">
+              <button class="choice-btn" type="button" data-rot-mode="alternate_1" aria-pressed="true">Alternar 1 em 1</button>
+              <button class="choice-btn" type="button" data-rot-mode="batch" aria-pressed="false">Por bloco</button>
+              <button class="choice-btn" type="button" data-rot-mode="single" aria-pressed="false">1 chip fixo</button>
+            </div>
+
+            <div id="campSingleWrap" class="camp-rot-sub" style="display:none">
+              <label for="campChannelSelect">Chip escolhido</label>
+              <select id="campChannelSelect"></select>
+            </div>
+
+            <div id="campBatchWrap" class="camp-rot-sub" style="display:none">
+              <div class="camp-batch-row">
+                <div class="camp-batch-presets" role="group" aria-label="Envios por bloco">
+                  <button class="pill-btn" type="button" data-batch-preset="5">5</button>
+                  <button class="pill-btn is-on" type="button" data-batch-preset="10">10</button>
+                  <button class="pill-btn" type="button" data-batch-preset="15">15</button>
+                  <button class="pill-btn" type="button" data-batch-preset="20">20</button>
+                </div>
+                <label class="camp-batch-input-wrap">
+                  <span>Trocar a cada</span>
+                  <input id="campBatchSize" class="mono" type="number" min="2" max="100" value="10" />
+                  <span>envios</span>
+                </label>
+              </div>
+              <label class="toggle-wrap camp-jitter-toggle" for="campBatchJitter">
+                <input id="campBatchJitter" type="checkbox" checked />
+                <span class="toggle-track" aria-hidden="true"><i></i></span>
+                <span class="toggle-label">Variar ±2 aleatório por bloco (ex.: 8, 11, 9 — evita padrão robótico)</span>
+              </label>
+            </div>
+
+            <div id="campPoolWrap" class="camp-rot-sub">
+              <div class="camp-pool-head">
+                <span class="field-meta">Chips participantes do rodízio</span>
+                <button id="btnSelectOnlinePool" class="link-btn" type="button" style="font-size:0.72rem">Marcar online</button>
+              </div>
+              <div id="campPoolList" class="camp-pool-list" role="group" aria-label="Chips no rodízio"></div>
+            </div>
+
+            <div id="campRotationLiveBadge" class="camp-rot-live" style="display:none"></div>
           </div>
 
           <div class="panel-box" id="filaStartCard">
@@ -4564,8 +4607,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=68" defer></script>
-  <script src="/workspace.js?v=47" defer></script>
+  <script src="/app.js?v=69" defer></script>
+  <script src="/workspace.js?v=48" defer></script>
   <script src="/voice-studio.js?v=15" defer></script>
 </body>
 </html>
