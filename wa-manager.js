@@ -183,7 +183,7 @@ function computeWarmupState(ch) {
   return { warmupEnabled: true, warmupDay: day, warmupDailyCap: cap, warmupStartedAt: started };
 }
 
-export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onChannelAlert } = {}) {
+export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onHumanFromMe, onChannelAlert } = {}) {
   const instances = new Map(); // channelId -> wa instance
   const rotateCursor = new Map(); // workspaceId -> int index
   const waExistsCache = new Map(); // `${wsId}:${phone}` -> { exists, ts }
@@ -216,6 +216,32 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
         onIncomingMessage: onIncomingMessage
           ? (msg) => onIncomingMessage({ channel: ch, workspaceId: ch.workspaceId, ...msg })
           : undefined,
+        onHumanFromMe: onHumanFromMe
+          ? (msg) => onHumanFromMe({ channel: ch, workspaceId: ch.workspaceId, ...msg })
+          : undefined,
+        jidCacheGet: (phone) => (store.getCachedJid ? store.getCachedJid(ch.id, phone) : ''),
+        jidCacheSet: (phone, jid) => { if (store.setCachedJid) store.setCachedJid(ch.id, phone, jid); },
+        onSoftBanDetected: (ds) => {
+          try {
+            // Auto-pause chip for 30 min on suspected silent soft-ban (<70% DELIVERY_ACK)
+            const pauseUntil = new Date(Date.now() + 30 * 60_000).toISOString();
+            store.updateChannelSettings?.(ch.workspaceId, ch.id, {});
+            if (store.recordChannelFailure) {
+              for (let i = 0; i < Math.max(3, Number(ch.circuitBreakerMax || 5)); i++) {
+                store.recordChannelFailure(ch.id, `Soft-ban suspeito: entrega ACK ${ds.deliveryRate}% (${ds.delivered}/${ds.eligible}) · pausa 30m (${pauseUntil})`);
+              }
+            }
+          } catch {}
+          if (onChannelAlert) {
+            onChannelAlert({
+              type: 'soft_ban_suspected',
+              workspaceId: ch.workspaceId,
+              channelId: ch.id,
+              channelLabel: ch.label,
+              reason: `Entrega silenciosa caiu para ${ds.deliveryRate}% (${ds.delivered}/${ds.eligible} ACKs). Chip pausado automaticamente por 30 min.`,
+            });
+          }
+        },
         onConnectionChange: (ev) => {
           if (ev.status === 'ready') {
             setTimeout(() => {
@@ -279,7 +305,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
       const planCheck = store.checkWorkspacePlanStatus(ws);
       if (!planCheck.active) return null;
     }
-    const ch = channelId
+    const ch = channelId && channelId !== 'default'
       ? store.getChannelById(workspaceId, channelId)
       : store.getDefaultChannel(workspaceId);
     if (!ch) return null;
@@ -362,7 +388,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
   }
 
   async function analyzeChannel(workspaceId, channelId) {
-    const ch = channelId
+    const ch = channelId && channelId !== 'default'
       ? store.getChannelById(workspaceId, channelId)
       : store.getDefaultChannel(workspaceId);
     if (!ch) throw new Error('Canal não encontrado.');
@@ -544,13 +570,27 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
   }
 
   async function logoutChannel(workspaceId, channelId) {
-    const ch = channelId
+    const ch = channelId && channelId !== 'default'
       ? store.getChannelById(workspaceId, channelId)
       : store.getDefaultChannel(workspaceId);
     if (!ch) throw new Error('Canal não encontrado.');
     const inst = getOrCreateInstance(ch);
     await inst.logout();
     return getChannelStatus(ch);
+  }
+
+  async function requestPairingCode(workspaceId, channelId, phone) {
+    if (workspaceId !== ADMIN_WORKSPACE_ID) {
+      const ws = store.getWorkspaceById(workspaceId);
+      const planCheck = store.checkWorkspacePlanStatus(ws);
+      if (!planCheck.active) throw new Error(planCheck.reason || 'Ative um plano para conectar o WhatsApp.');
+    }
+    const ch = channelId && channelId !== 'default'
+      ? store.getChannelById(workspaceId, channelId)
+      : store.getDefaultChannel(workspaceId);
+    if (!ch) throw new Error('Canal não encontrado.');
+    const inst = getOrCreateInstance(ch);
+    return inst.requestPairingCode(phone);
   }
 
   function destroyChannelFiles(ch) {
@@ -611,6 +651,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onCha
     checkSingleNumberCached,
     getContactProfilePictureUrl,
     logoutChannel,
+    requestPairingCode,
     destroyChannelFiles,
     shutdownAll,
   };

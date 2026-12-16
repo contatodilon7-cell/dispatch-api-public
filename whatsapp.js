@@ -3,6 +3,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   useMultiFileAuthState,
+  makeCacheableSignalKeyStore,
   fetchLatestBaileysVersion,
   jidNormalizedUser,
   downloadMediaMessage,
@@ -103,7 +104,48 @@ function extractSenderDigits(msg) {
   return raw.length >= 8 ? raw : '';
 }
 
-export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, proxyUrl = '', channelTag = '', onIncomingMessage, onConnectionChange } = {}) {
+function pickBrowserTupleForTag(tag = '') {
+  const pool = [
+    () => Browsers.macOS('Chrome'),
+    () => Browsers.windows('Chrome'),
+    () => Browsers.windows('Edge'),
+    () => Browsers.macOS('Safari'),
+    () => Browsers.ubuntu('Chrome'),
+  ];
+  let hash = 0;
+  const s = String(tag || 'wa');
+  for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0;
+  return pool[Math.abs(hash) % pool.length]();
+}
+
+function createSimpleRetryCache(maxEntries = 1000) {
+  const map = new Map();
+  return {
+    get(k) { return map.get(k); },
+    set(k, v) {
+      if (map.size >= maxEntries) {
+        const fk = map.keys().next().value;
+        if (fk !== undefined) map.delete(fk);
+      }
+      map.set(k, v);
+    },
+    del(k) { map.delete(k); },
+    flushAll() { map.clear(); },
+  };
+}
+
+export function createWhatsAppChannel({
+  authDir,
+  ownerFile: customOwnerFile,
+  proxyUrl = '',
+  channelTag = '',
+  onIncomingMessage,
+  onHumanFromMe,
+  onSoftBanDetected,
+  onConnectionChange,
+  jidCacheGet,
+  jidCacheSet,
+} = {}) {
   if (!fs.existsSync(authDir)) fs.mkdirSync(authDir, { recursive: true });
 
   const instanceId = crypto.randomUUID();
@@ -147,7 +189,117 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     yielded: false,
     stopped: false,
     claimedOnce: false,
+    qrCycleCount: 0,
+    lastPairingReqAt: 0,
+    softBanNotifiedAt: 0,
   };
+
+  // LRU cache for getMessage retries (prevents "Aguardando esta mensagem") + fromMe tracking + Soft-Ban receipt monitor
+  const recentSentMessages = new Map(); // msgId -> proto.IMessage
+  const outboundSystemMsgIds = new Set(); // tracks message IDs sent by Dispatch so real human fromMe is detected
+  const groupMetadataCache = new Map(); // jid -> { data, exp }
+  const msgRetryCounterCache = createSimpleRetryCache(1200);
+  const outboundDeliveryLog = []; // { id, sentAt, delivered: bool, read: bool, played: bool }
+  const outboundDeliveryById = new Map();
+  let cachedProbeSnapshot = null;
+  let cachedProbeAt = 0;
+
+  // Per-channel priority send mutex (1=Manual/Bot, 2=Webhook, 3=Campaign)
+  const sendQueue = [];
+  let sendQueueBusy = false;
+  function enqueueSend(priority, fn) {
+    return new Promise((resolve, reject) => {
+      const p = Number(priority) || 2;
+      let idx = sendQueue.findIndex((item) => item.priority > p);
+      if (idx < 0) idx = sendQueue.length;
+      sendQueue.splice(idx, 0, { priority: p, fn, resolve, reject });
+      drainSendQueue();
+    });
+  }
+  async function drainSendQueue() {
+    if (sendQueueBusy) return;
+    sendQueueBusy = true;
+    try {
+      while (sendQueue.length > 0) {
+        const job = sendQueue.shift();
+        try {
+          const out = await job.fn();
+          job.resolve(out);
+        } catch (err) {
+          job.reject(err);
+        }
+      }
+    } finally {
+      sendQueueBusy = false;
+    }
+  }
+
+  function rememberSystemOutbound(result, contentObj) {
+    const id = String(result?.key?.id || '').trim();
+    if (!id) return;
+    outboundSystemMsgIds.add(id);
+    if (outboundSystemMsgIds.size > 1200) {
+      const first = outboundSystemMsgIds.values().next().value;
+      if (first) outboundSystemMsgIds.delete(first);
+    }
+    if (result?.message || contentObj) {
+      recentSentMessages.set(id, result?.message || contentObj);
+      if (recentSentMessages.size > 512) {
+        const first = recentSentMessages.keys().next().value;
+        if (first) recentSentMessages.delete(first);
+      }
+    }
+    const entry = { id, sentAt: Date.now(), delivered: false, read: false, played: false };
+    outboundDeliveryLog.push(entry);
+    outboundDeliveryById.set(id, entry);
+    while (outboundDeliveryLog.length > 40) {
+      const old = outboundDeliveryLog.shift();
+      if (old) outboundDeliveryById.delete(old.id);
+    }
+    evaluateSoftBanWindow();
+  }
+
+  function markOutboundReceipt(msgId, statusLevel) {
+    const id = String(msgId || '').trim();
+    if (!id) return;
+    const entry = outboundDeliveryById.get(id);
+    if (!entry) return;
+    if (statusLevel >= 2) entry.delivered = true;
+    if (statusLevel >= 3) { entry.delivered = true; entry.read = true; }
+    if (statusLevel >= 4) { entry.delivered = true; entry.read = true; entry.played = true; }
+  }
+
+  function getDeliveryStats() {
+    const now = Date.now();
+    const recent = outboundDeliveryLog.filter((e) => now - e.sentAt <= 30 * 60_000);
+    // Only count messages older than 45s as eligible for ACK expectation
+    const eligible = recent.filter((e) => now - e.sentAt >= 45_000);
+    const delivered = eligible.filter((e) => e.delivered).length;
+    const read = eligible.filter((e) => e.read).length;
+    const deliveryRate = eligible.length > 0 ? Math.round((delivered / eligible.length) * 100) : 100;
+    const readRate = eligible.length > 0 ? Math.round((read / eligible.length) * 100) : 0;
+    const softBanSuspected = eligible.length >= 12 && deliveryRate < 70;
+    return {
+      tracked: recent.length,
+      eligible: eligible.length,
+      delivered,
+      read,
+      deliveryRate,
+      readRate,
+      softBanSuspected,
+    };
+  }
+
+  function evaluateSoftBanWindow() {
+    const ds = getDeliveryStats();
+    if (ds.softBanSuspected && typeof onSoftBanDetected === 'function') {
+      const now = Date.now();
+      if (now - state.softBanNotifiedAt >= 30 * 60_000) {
+        state.softBanNotifiedAt = now;
+        try { onSoftBanDetected(ds); } catch {}
+      }
+    }
+  }
 
   // Fila serializada para creds.update: evita gravacoes concorrentes que corrompem creds.json
   let credsSaveChain = Promise.resolve();
@@ -192,11 +344,13 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     const prev = readOwner();
     const hadOtherOwner = Boolean(prev && prev.ownerId && prev.ownerId !== instanceId);
     try {
+      const tmp = `${ownerFile}.tmp.${process.pid}`;
       fs.writeFileSync(
-        ownerFile,
+        tmp,
         JSON.stringify({ ownerId: instanceId, pid: process.pid, at: Date.now() }),
         'utf8'
       );
+      fs.renameSync(tmp, ownerFile);
     } catch {}
     return hadOtherOwner;
   }
@@ -293,9 +447,15 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
         }
 
         const proxyAgent = buildProxyAgent(proxyUrl);
+        const cacheableAuth = {
+          creds: authState.creds,
+          keys: typeof makeCacheableSignalKeyStore === 'function'
+            ? makeCacheableSignalKeyStore(authState.keys, logger)
+            : authState.keys,
+        };
         const sockOpts = {
-          auth: authState,
-          browser: Browsers.ubuntu('Chrome'),
+          auth: cacheableAuth,
+          browser: pickBrowserTupleForTag(tag),
           logger,
           keepAliveIntervalMs: 25_000,
           connectTimeoutMs: 60_000,
@@ -305,6 +465,16 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
           shouldSyncHistoryMessage: () => false,
           markOnlineOnConnect: false,
           generateHighQualityLinkPreview: false,
+          msgRetryCounterCache,
+          getMessage: async (key) => {
+            const id = String(key?.id || '').trim();
+            return (id && recentSentMessages.get(id)) || undefined;
+          },
+          cachedGroupMetadata: async (jid) => {
+            const hit = groupMetadataCache.get(jid);
+            if (hit && hit.exp > Date.now()) return hit.data;
+            return undefined;
+          },
         };
         if (version) sockOpts.version = version;
         if (proxyAgent) {
@@ -347,17 +517,54 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
           } catch {}
         });
 
-        // Escuta de respostas recebidas (Auto-Stop de cadencia + Auto Opt-Out)
+        // Monitor real-time delivery/read receipts for Soft-Ban detection
+        sock.ev.on('messages.update', (updates) => {
+          if (state.sock !== sock || state.stopped || state.yielded) return;
+          for (const u of (Array.isArray(updates) ? updates : [])) {
+            const id = u?.key?.id;
+            const st = Number(u?.update?.status ?? 0);
+            if (id && st >= 2) markOutboundReceipt(id, st);
+          }
+        });
+        sock.ev.on('message-receipt.update', (receipts) => {
+          if (state.sock !== sock || state.stopped || state.yielded) return;
+          for (const r of (Array.isArray(receipts) ? receipts : [])) {
+            const id = r?.key?.id;
+            const rec = r?.receipt || {};
+            if (!id) continue;
+            if (rec.playedTimestamp) markOutboundReceipt(id, 4);
+            else if (rec.readTimestamp) markOutboundReceipt(id, 3);
+            else if (rec.receiptTimestamp) markOutboundReceipt(id, 2);
+          }
+        });
+
+        // Escuta de respostas recebidas (Auto-Stop de cadencia + Auto Opt-Out + Human fromMe Auto-Pause)
         sock.ev.on('messages.upsert', async (upsert) => {
           if (state.sock !== sock || state.stopped || state.yielded) return;
-          if (!onIncomingMessage) return;
           if (upsert?.type && upsert.type !== 'notify') return;
           const msgs = Array.isArray(upsert?.messages) ? upsert.messages : [];
           for (const msg of msgs) {
             try {
-              if (!msg || !msg.key || msg.key.fromMe) continue;
+              if (!msg || !msg.key) continue;
               const rjid = String(msg.key.remoteJid || '');
               if (!rjid || rjid.endsWith('@g.us') || rjid === 'status@broadcast') continue;
+              if (msg.key.fromMe) {
+                const msgId = String(msg.key.id || '').trim();
+                if (msgId && !outboundSystemMsgIds.has(msgId) && typeof onHumanFromMe === 'function') {
+                  const humanTargetPhone = extractSenderDigits(msg);
+                  if (humanTargetPhone) {
+                    const humanText = extractMessageText(msg.message).trim();
+                    Promise.resolve(onHumanFromMe({
+                      phone: humanTargetPhone,
+                      text: humanText,
+                      messageId: msgId,
+                      at: new Date().toISOString(),
+                    })).catch(() => {});
+                  }
+                }
+                continue;
+              }
+              if (!onIncomingMessage) continue;
               const phone = extractSenderDigits(msg);
               if (!phone) continue;
               if (rjid) {
@@ -438,6 +645,15 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
 
           if (qr) {
             clearDisconnectAlertTimer();
+            state.qrCycleCount = (state.qrCycleCount || 0) + 1;
+            // Lazy QR: pause infinite QR regeneration after 5 unattended cycles (~2.5 min)
+            if (state.qrCycleCount > 5 && !state.authState?.creds?.registered) {
+              state.status = 'qr_paused';
+              state.qrDataUrl = null;
+              state.lastError = 'QR pausado por inatividade. Clique em Conectar ou use o Código de 8 dígitos.';
+              closeSocketQuietly();
+              return;
+            }
             state.status = 'qr';
             state.lastError = '';
             state.conflictCount = 0;
@@ -451,6 +667,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
             const prevStatus = state.status;
             state.status = 'ready';
             state.qrDataUrl = null;
+            state.qrCycleCount = 0;
             state.lastError = '';
             state.conflictCount = 0;
             state.retryCount = 0;
@@ -622,11 +839,50 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
 
   async function ensureStarted() {
     if (state.stopped || state.yielded) return;
+    if (state.status === 'qr_paused') {
+      state.qrCycleCount = 0;
+      state.status = 'idle';
+    }
     if (state.sock || state.reconnectTimer || state.starting) return;
     await start();
   }
 
+  async function requestPairingCode(phoneDigits) {
+    const clean = String(phoneDigits || '').replace(/\D/g, '');
+    if (clean.length < 10 || clean.length > 15) {
+      throw new Error('Informe o número completo com DDI + DDD (ex: 5511999999999).');
+    }
+    if (state.status === 'ready') {
+      throw new Error('Este chip já está conectado.');
+    }
+    const now = Date.now();
+    if (now - state.lastPairingReqAt < 55_000) {
+      const waitSec = Math.ceil((55_000 - (now - state.lastPairingReqAt)) / 1000);
+      throw new Error(`Aguarde ${waitSec}s antes de pedir outro código de pareamento.`);
+    }
+    state.qrCycleCount = 0;
+    if (!state.sock || state.status === 'qr_paused' || state.status === 'error') {
+      closeSocketQuietly();
+      state.status = 'starting';
+      await start();
+      await new Promise((r) => setTimeout(r, 1400));
+    }
+    if (!state.sock || typeof state.sock.requestPairingCode !== 'function') {
+      throw new Error('Socket WhatsApp indisponível para gerar código agora. Tente novamente.');
+    }
+    state.lastPairingReqAt = Date.now();
+    const rawCode = await state.sock.requestPairingCode(clean);
+    const codeStr = String(rawCode || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    const formatted = codeStr.length === 8 ? `${codeStr.slice(0, 4)}-${codeStr.slice(4)}` : codeStr;
+    return { ok: true, code: formatted, raw: codeStr, phone: clean };
+  }
+
   function getStatus() {
+    const now = Date.now();
+    if (!cachedProbeSnapshot || now - cachedProbeAt > 15_000) {
+      cachedProbeSnapshot = readJsonSafe(probeCacheFile);
+      cachedProbeAt = now;
+    }
     return {
       status: state.status,
       ready: state.status === 'ready',
@@ -637,7 +893,8 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
       lastError: state.lastError,
       retryCount: state.retryCount,
       lastDisconnectCode: state.lastDisconnectCode,
-      chipProbe: readJsonSafe(probeCacheFile),
+      deliveryStats: getDeliveryStats(),
+      chipProbe: cachedProbeSnapshot,
     };
   }
 
@@ -706,8 +963,17 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     if (!digits) throw new Error('telefone vazio');
 
     const remembered = phoneToJidMap.get(digits) || phoneToJidMap.get(`${digits}:alt`);
-    if (remembered && remembered.endsWith('@lid')) {
+    if (remembered && remembered.includes('@')) {
       return remembered;
+    }
+
+    // Persistent 7-day SQLite JID/LID cache: avoids hammering sock.onWhatsApp (usync ban trigger!)
+    if (typeof jidCacheGet === 'function') {
+      const persisted = jidCacheGet(digits);
+      if (persisted && persisted.includes('@')) {
+        phoneToJidMap.set(digits, persisted);
+        return persisted;
+      }
     }
 
     try {
@@ -719,11 +985,17 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
       }
       const checked = await sock.onWhatsApp(...lookup);
       const hit = Array.isArray(checked) ? checked.find((c) => c?.exists && c?.jid) : null;
-      if (hit?.jid) return hit.jid;
+      if (hit?.jid) {
+        phoneToJidMap.set(digits, hit.jid);
+        if (typeof jidCacheSet === 'function') jidCacheSet(digits, hit.jid);
+        return hit.jid;
+      }
     } catch {}
 
-    if (remembered && remembered.includes('@')) return remembered;
-    return `${digits}@s.whatsapp.net`;
+    const fallback = `${digits}@s.whatsapp.net`;
+    phoneToJidMap.set(digits, fallback);
+    if (typeof jidCacheSet === 'function') jidCacheSet(digits, fallback);
+    return fallback;
   }
 
   async function checkNumbersOnWhatsApp(phoneList = []) {
@@ -888,7 +1160,12 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
     return [blocks[0], blocks.slice(1, -1).join('\n\n'), blocks[blocks.length - 1]];
   }
 
-  async function sendContentInternal(phoneDigits, contentObj, { extraTextAfter = '', simulatePresence = '', presenceMs = 0, allowSelf = false, bubbles = null } = {}) {
+  async function sendContentInternal(phoneDigits, contentObj, opts = {}) {
+    const priority = Number(opts?.priority || 2);
+    return enqueueSend(priority, () => sendContentLocked(phoneDigits, contentObj, opts));
+  }
+
+  async function sendContentLocked(phoneDigits, contentObj, { extraTextAfter = '', simulatePresence = '', presenceMs = 0, allowSelf = false, bubbles = null } = {}) {
     await ensureStarted();
     if (state.status !== 'ready' || !state.sock) {
       return {
@@ -932,6 +1209,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
             await runHumanPresence(state.sock, jid, 'composing', chunkMs);
           }
           lastResult = await state.sock.sendMessage(jid, { text: chunk });
+          rememberSystemOutbound(lastResult, { conversation: chunk });
         }
         scheduleIdleOffline();
         return {
@@ -947,13 +1225,15 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
       }
 
       const result = await state.sock.sendMessage(jid, contentObj);
+      rememberSystemOutbound(result, contentObj);
       if (extraTextAfter && String(extraTextAfter).trim()) {
         const extraClean = String(extraTextAfter).trim();
         await new Promise((r) => setTimeout(r, 850 + Math.floor(Math.random() * 350)));
         if (Boolean(simulatePresence)) {
           await runHumanPresence(state.sock, jid, 'composing', computeHumanTypingMs(extraClean, 1400, 2800));
         }
-        await state.sock.sendMessage(jid, { text: extraClean }).catch(() => {});
+        const extraRes = await state.sock.sendMessage(jid, { text: extraClean }).catch(() => null);
+        if (extraRes) rememberSystemOutbound(extraRes, { conversation: extraClean });
       }
       scheduleIdleOffline();
       return {
@@ -1246,6 +1526,7 @@ export function createWhatsAppChannel({ authDir, ownerFile: customOwnerFile, pro
   return {
     start,
     ensureStarted,
+    requestPairingCode,
     getStatus,
     sendText,
     sendMedia,

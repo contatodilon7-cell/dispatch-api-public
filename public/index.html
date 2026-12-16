@@ -15,7 +15,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp?v=2" />
   <link rel="stylesheet" href="/styles.css?v=25" />
-  <link rel="stylesheet" href="/hybrid.css?v=75" />
+  <link rel="stylesheet" href="/hybrid.css?v=76" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -1859,6 +1859,15 @@
               </div>
 
               <div class="cooldown-strip" style="margin-top:0">
+                <label class="toggle-wrap" for="campQuietHours">
+                  <input id="campQuietHours" type="checkbox" />
+                  <span class="toggle-track" aria-hidden="true"><i></i></span>
+                  <span class="toggle-label">Horário comercial (Quiet Hours 08h–21h BRT)</span>
+                </label>
+                <span style="font-size:0.72rem;color:var(--ink-3)">pausa à noite e retoma às 08h</span>
+              </div>
+
+              <div class="cooldown-strip" style="margin-top:0">
                 <span style="font-size:0.75rem;color:var(--ink-2)">Agendar início (opcional)</span>
                 <div class="occ-label-actions">
                   <input id="campScheduleAt" class="mono schedule-dt-input" type="datetime-local" aria-label="Agendar data e hora de início da fila" />
@@ -2413,10 +2422,6 @@
 
         <!-- VIEW: AUTOMAÇÃO (CHATBOT IA + WEBHOOK UNIVERSAL) -->
         <div id="view-automacao" class="view" role="tabpanel" aria-labelledby="tab-automacao">
-          <div id="chatbotPlanGate" class="plan-gate-banner" style="display:none">
-            <span><strong>Chatbot automático 24h</strong> é liberado a partir do <strong>Plano Semanal</strong> (3 chips em rodízio + IA + Chatbot).</span>
-            <button class="btn btn-primary btn-sm" type="button" data-jump-tab="plano">Liberar no Semanal →</button>
-          </div>
           <div id="autoTopSectionHead" class="section-head">
             <div class="section-title-wrap">
               <h2 id="autoSectionTitle">Chatbot IA &amp; Automação</h2>
@@ -2429,6 +2434,10 @@
           </div>
 
           <div id="autoChatbotPane">
+            <div id="chatbotPlanGate" class="plan-gate-banner" style="display:none">
+              <span><strong>Chatbot automático 24h</strong> é liberado a partir do <strong>Plano Semanal</strong> (3 chips em rodízio + IA + Chatbot).</span>
+              <button class="btn btn-primary btn-sm" type="button" data-jump-tab="plano">Liberar no Semanal →</button>
+            </div>
             <div class="panel-box">
               <div class="panel-box-head">
                 <strong>Atendente IA Automático (lê texto e ouve áudio)</strong>
@@ -2735,6 +2744,10 @@
           </div>
 
           <div id="autoWebhookPane" style="display:none">
+            <div id="webhookPlanGate" class="plan-gate-banner" style="display:none">
+              <span><strong>Webhooks de checkout e recuperação automática</strong> (Kiwify, Hotmart, Kirvano, Cakto) são liberados a partir do <strong>Plano Mensal</strong>. O Auto-Opt-Out já funciona no seu plano atual.</span>
+              <button class="btn btn-primary btn-sm" type="button" data-jump-tab="plano">Liberar no Mensal →</button>
+            </div>
             <div class="section-head" style="margin-top:2px">
               <div class="section-title-wrap">
                 <h2>Webhook Universal</h2>
@@ -3003,8 +3016,9 @@
           </div>
 
           <div class="wa-card">
-            <div class="wa-line-row">
+            <div class="wa-line-row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
               <div id="waLine" class="inline-status warn">Verificando sessão...</div>
+              <span id="waDeliveryHealthPill" class="ai-pill" style="display:none"></span>
             </div>
 
             <div id="qrBox" class="qr-well">
@@ -3012,6 +3026,18 @@
               <div class="qr-frame">
                 <img id="qrImg" alt="Código QR para pareamento do WhatsApp" />
               </div>
+            </div>
+
+            <div id="waPairingBox" class="panel-box" style="display:none;margin:10px 0 10px 0;padding:10px 12px">
+              <div class="panel-box-head" style="margin-bottom:6px">
+                <strong style="font-size:0.78rem">Conectar por código (8 dígitos · sem câmera)</strong>
+                <span class="field-meta">Aparelhos conectados → Conectar com número</span>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <input id="waPairPhone" class="mono" type="tel" placeholder="5511999999999 (DDI + DDD + número)" autocomplete="off" style="flex:1;min-width:190px;height:32px;font-size:0.78rem" />
+                <button id="btnWaPairCode" class="btn btn-secondary btn-sm" type="button">Gerar código</button>
+              </div>
+              <div id="waPairCodeOut" class="inline-status" style="margin-top:6px;display:none"></div>
             </div>
 
             <div class="btn-row">
@@ -4608,8 +4634,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=70" defer></script>
-  <script src="/workspace.js?v=49" defer></script>
+  <script src="/app.js?v=71" defer></script>
+  <script src="/workspace.js?v=50" defer></script>
   <script src="/voice-studio.js?v=16" defer></script>
 </body>
 </html>

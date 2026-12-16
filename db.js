@@ -717,6 +717,14 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         CREATE INDEX IF NOT EXISTS idx_wh_ws_status_sched ON webhook_events(workspace_id, status, scheduled_for);
         CREATE INDEX IF NOT EXISTS idx_wh_ws_dedup ON webhook_events(workspace_id, source, order_ref, occasion, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_lists_ws ON contact_lists(workspace_id, updated_at DESC);
+        CREATE TABLE IF NOT EXISTS jid_cache (
+          channel_id TEXT NOT NULL,
+          phone TEXT NOT NULL,
+          jid TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (channel_id, phone)
+        );
+        CREATE INDEX IF NOT EXISTS idx_jid_cache_updated ON jid_cache(updated_at);
       `);
     } catch {}
 
@@ -3906,6 +3914,87 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return null;
   }
 
+  function revokeOtherUserSessions(userId, keepSessionHash = '') {
+    if (!userId) return 0;
+    const res = keepSessionHash
+      ? db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(userId, keepSessionHash)
+      : db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+    return Number(res?.changes || 0);
+  }
+
+  function getCachedJid(channelId, phone, maxAgeMs = 7 * 86400_000) {
+    const ch = String(channelId || '').trim();
+    const ph = String(phone || '').replace(/\D/g, '');
+    if (!ch || !ph) return '';
+    try {
+      const row = db.prepare('SELECT jid, updated_at FROM jid_cache WHERE channel_id = ? AND phone = ?').get(ch, ph);
+      if (!row || !row.jid) return '';
+      if (Date.now() - Number(row.updated_at || 0) > maxAgeMs) return '';
+      return String(row.jid);
+    } catch {
+      return '';
+    }
+  }
+
+  function setCachedJid(channelId, phone, jid) {
+    const ch = String(channelId || '').trim();
+    const ph = String(phone || '').replace(/\D/g, '');
+    const j = String(jid || '').trim();
+    if (!ch || !ph || !j || !j.includes('@')) return;
+    try {
+      db.prepare(`
+        INSERT INTO jid_cache (channel_id, phone, jid, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(channel_id, phone) DO UPDATE SET jid = excluded.jid, updated_at = excluded.updated_at
+      `).run(ch, ph, j, Date.now());
+    } catch {}
+  }
+
+  function getLastReplyChannelForPhone(workspaceId, phoneKeys = []) {
+    if (!workspaceId || !Array.isArray(phoneKeys) || !phoneKeys.length) return '';
+    try {
+      const placeholders = phoneKeys.map(() => '?').join(',');
+      const row = db.prepare(`
+        SELECT channel_id FROM incoming_replies
+        WHERE workspace_id = ? AND channel_id != '' AND phone IN (${placeholders})
+        ORDER BY id DESC LIMIT 1
+      `).get(workspaceId, ...phoneKeys);
+      return row?.channel_id ? String(row.channel_id) : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function getVoiceCloneQuotaState(workspaceId) {
+    const ws = getWorkspaceById(workspaceId);
+    const month = currentMonthKey();
+    const isAdmin = workspaceId === ADMIN_WORKSPACE_ID;
+    if (!ws || isAdmin) {
+      return { month, used: 0, limit: 0, remaining: 999999, unlimited: true, exceeded: false };
+    }
+    const rawPlan = String(ws.planName || '').toLowerCase();
+    const limit = (Number(ws.monthlySendLimit || 0) === 0 && ws.status === 'active')
+      ? 0
+      : (rawPlan.includes('pro') || Number(ws.maxChannels || 0) >= 999 || Number(ws.monthlySendLimit || 0) >= 2500)
+        ? 1500
+        : (rawPlan.includes('mensal') || Number(ws.monthlySendLimit || 0) >= 800)
+          ? 400
+          : 0;
+    const saved = kvGet(workspaceId, 'voice_clone_quota')?.value || {};
+    const used = saved.month === month ? Math.max(0, Number(saved.used || 0)) : 0;
+    const unlimited = limit === 0 && (Number(ws.monthlySendLimit || 0) === 0 && ws.status === 'active');
+    const remaining = unlimited ? 999999 : Math.max(0, limit - used);
+    return { month, used, limit, remaining, unlimited, exceeded: !unlimited && limit > 0 && used >= limit };
+  }
+
+  function incrementVoiceCloneUsage(workspaceId, delta = 1) {
+    if (!workspaceId || workspaceId === ADMIN_WORKSPACE_ID) return;
+    const month = currentMonthKey();
+    const saved = kvGet(workspaceId, 'voice_clone_quota')?.value || {};
+    const cur = saved.month === month ? Math.max(0, Number(saved.used || 0)) : 0;
+    kvSet(workspaceId, 'voice_clone_quota', { month, used: cur + Math.max(1, Number(delta) || 1) });
+  }
+
   function listTrackedLinks(workspaceId, limit = 60) {
     return db
       .prepare('SELECT * FROM tracked_links WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?')
@@ -5088,5 +5177,11 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     cleanupAbandonedPendingWorkspaces,
     listContactTranscriptData,
     hasRecentScheduledWebhookEvent,
+    revokeOtherUserSessions,
+    getCachedJid,
+    setCachedJid,
+    getLastReplyChannelForPhone,
+    getVoiceCloneQuotaState,
+    incrementVoiceCloneUsage,
   };
 }

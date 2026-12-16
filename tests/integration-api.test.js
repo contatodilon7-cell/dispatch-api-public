@@ -263,4 +263,36 @@ test('E2E HTTP: Auth, Plan Gates (Teste/Semanal/Mensal/Pro/Manual), 2FA, Webhook
   });
   assert.equal(pubReg.status, 201, `Public register failed: ${JSON.stringify(pubReg.data)}`);
   assert.equal(pubReg.data.workspace?.status || 'pending_payment', 'pending_payment');
+
+  // 11. v4.7.0: GET /v1/voices returns voiceQuota; pairing-code validates short phone; change-password revokes other sessions
+  const voicesRes = await httpJson('/v1/voices', { cookie: cliMensal.cookie });
+  assert.equal(voicesRes.status, 200);
+  assert.ok(voicesRes.data.voiceQuota && voicesRes.data.voiceQuota.limit === 400, `Expected Mensal voiceQuota=400, got ${JSON.stringify(voicesRes.data.voiceQuota)}`);
+
+  const pairBad = await httpJson(`/v1/whatsapp/channels/${proChs.data.channels[0].id}/pairing-code`, {
+    method: 'POST',
+    cookie: cliPro.cookie,
+    body: { phone: '123' },
+  });
+  assert.equal(pairBad.status, 400, 'Pairing code with invalid short phone must return 400');
+
+  // Login a second session for Mensal, then change password on session 1 -> session 2 must become 401
+  const mensalLogin2 = await httpJson('/v1/auth/login', {
+    method: 'POST',
+    body: { email: 'mensal@cli.local', password: 'ClientPass#123' },
+  });
+  const mensalCookie2 = extractSid(mensalLogin2.setCookie);
+  assert.ok(mensalCookie2);
+  const chgPass = await httpJson('/v1/auth/change-password', {
+    method: 'POST',
+    cookie: cliMensal.cookie,
+    body: { currentPassword: 'ClientPass#123', newPassword: 'NewClientPass#456' },
+  });
+  assert.equal(chgPass.status, 200, `change-password failed: ${JSON.stringify(chgPass.data)}`);
+  const meAfter1 = await httpJson('/v1/auth/me', { cookie: cliMensal.cookie });
+  assert.equal(meAfter1.data.authenticated, true, 'Current session must remain valid after change-password');
+  const meAfter2 = await httpJson('/v1/auth/me', { cookie: mensalCookie2 });
+  assert.equal(meAfter2.data.authenticated, false, 'Other session must be unauthenticated after change-password');
+  const voicesAfter2 = await httpJson('/v1/voices', { cookie: mensalCookie2 });
+  assert.equal(voicesAfter2.status, 401, 'Other session must receive 401 on protected routes after change-password');
 });

@@ -380,6 +380,8 @@
   }
 
   async function handleLoggedIn(meData) {
+    window.__dispatchActiveWsId = String(meData?.workspace?.id || '');
+    window.__dispatchIsImpersonating = Boolean(meData?.impersonating?.active);
     const plansReady = loadClientBillingCatalog();
     armPlansWatchdog();
     const isAdmin = meData.user?.role === 'admin';
@@ -2867,6 +2869,10 @@
     const voiceGate = $('voicePlanGate');
     if (voiceGate) {
       voiceGate.style.display = (tier.level === 1 || tier.level === 2) ? 'flex' : 'none';
+    }
+    const whGate = $('webhookPlanGate');
+    if (whGate) {
+      whGate.style.display = (tier.level === 1 || tier.level === 2) ? 'flex' : 'none';
     }
   }
 

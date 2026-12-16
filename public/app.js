@@ -969,21 +969,30 @@
     }
   });
 
+  function activeThemeStorageKey() {
+    const wsId = String(window.__dispatchActiveWsId || '').trim();
+    if (window.__dispatchIsImpersonating && wsId) return `${THEME_LS}:imp:${wsId}`;
+    return wsId && wsId !== 'ws_admin' ? `${THEME_LS}:${wsId}` : THEME_LS;
+  }
+
   async function loadServerThemeIfNeeded() {
     try {
       const r = await fetch('/v1/panel-config', { credentials: 'same-origin', cache: 'no-store' });
       if (!r.ok) return;
       const data = await r.json();
       if (data?.config) {
-        const localRaw = localStorage.getItem(THEME_LS);
+        const lsKey = activeThemeStorageKey();
+        const localRaw = localStorage.getItem(lsKey);
         let localTs = 0;
         if (localRaw) {
           try { localTs = Number(JSON.parse(localRaw)?.updatedAt || 0); } catch {}
         }
         const srvTs = Number(data.config.updatedAt || 0);
-        if (!localRaw || srvTs > localTs) {
+        if (window.__dispatchIsImpersonating || !localRaw || srvTs > localTs) {
           applyTheme(data.config, false);
-          try { localStorage.setItem(THEME_LS, JSON.stringify(themeCfg)); } catch {}
+          if (!window.__dispatchIsImpersonating) {
+            try { localStorage.setItem(lsKey, JSON.stringify(themeCfg)); } catch {}
+          }
         }
       }
     } catch {}
@@ -3629,6 +3638,7 @@
       if ($('cooldownToggle')?.checked) parts.push(`Anti-repetição ${getCooldownHours()}h`);
       if ($('campPreCheckWa')?.checked) parts.push('Validar WA');
       if ($('campMicroPause')?.checked) parts.push('Respiro anti-ban');
+      if ($('campQuietHours')?.checked) parts.push('Horário 08h–21h');
       if ($('campScheduleAt')?.value) parts.push('Agendado');
       $('filaAdvSummaryMeta').textContent = parts.join(' · ');
     }
@@ -3647,6 +3657,7 @@
   $('cooldownHours')?.addEventListener('input', updateQueuePreview);
   $('campPreCheckWa')?.addEventListener('change', updateQueuePreview);
   $('campMicroPause')?.addEventListener('change', updateQueuePreview);
+  $('campQuietHours')?.addEventListener('change', updateQueuePreview);
   $('campScheduleAt')?.addEventListener('change', updateQueuePreview);
   $('flowStepLista')?.addEventListener('click', () => {
     $('phones')?.focus();
@@ -3953,6 +3964,9 @@
       humanPresence: $('campHumanPresence') ? $('campHumanPresence').checked : true,
       splitBubbles: Boolean($('campSplitBubbles')?.checked),
       microPause: $('campMicroPause') ? $('campMicroPause').checked : true,
+      respectQuietHours: Boolean($('campQuietHours')?.checked),
+      quietStart: '08:00',
+      quietEnd: '21:00',
     };
   }
 
@@ -4566,20 +4580,45 @@
       }
       if (data.id && !selectedWaChannelId) selectedWaChannelId = data.id;
       window.__onWaStatusPayload?.(data);
+      const pairBox = $('waPairingBox');
+      const healthPill = $('waDeliveryHealthPill');
+      if (healthPill) {
+        const ds = data.deliveryStats;
+        const ackPct = ds?.deliveryRate ?? ds?.ackRatePct ?? null;
+        if (ds && ds.softBanSuspected) {
+          healthPill.className = 'ai-pill err';
+          healthPill.textContent = `Alerta Soft-Ban · ACK ${ackPct ?? 0}%`;
+          healthPill.style.display = 'inline-flex';
+        } else if (data.ready && ds && Number(ds.eligible || 0) >= 5 && ackPct !== null) {
+          healthPill.className = ackPct >= 85 ? 'ai-pill ok' : 'ai-pill warn';
+          healthPill.textContent = `Entrega ACK ${ackPct}%`;
+          healthPill.style.display = 'inline-flex';
+        } else {
+          healthPill.style.display = 'none';
+        }
+      }
       if (data.ready) {
         const num = cleanJid(data.me?.id);
         setStatus(waLine, `${data.label || 'Chip'} conectado` + (num ? ' — ' + num : ''), 'ok');
         qrBox.style.display = 'none';
+        if (pairBox) pairBox.style.display = 'none';
       } else if (data.qrDataUrl) {
-        setStatus(waLine, `${data.label || 'Chip'}: escaneie o QR Code abaixo`, 'warn');
+        setStatus(waLine, `${data.label || 'Chip'}: escaneie o QR Code abaixo ou use o código de 8 dígitos`, 'warn');
         qrImg.src = data.qrDataUrl;
         qrBox.style.display = 'block';
+        if (pairBox) pairBox.style.display = 'block';
+      } else if (data.status === 'qr_paused') {
+        setStatus(waLine, `${data.label || 'Chip'}: QR pausado por inatividade — clique em "Atualizar / Gerar QR" ou use o código`, 'warn');
+        qrBox.style.display = 'none';
+        if (pairBox) pairBox.style.display = 'block';
       } else if (data.status === 'reconnecting') {
         setStatus(waLine, `${data.label || 'Chip'}: ${data.lastError || 'reconectando automaticamente...'}`, 'warn');
         qrBox.style.display = 'none';
+        if (pairBox) pairBox.style.display = 'none';
       } else {
         setStatus(waLine, `${data.label || 'Chip'}: ${data.status || 'iniciando'}` + (data.lastError ? ' — ' + data.lastError : ''), 'warn');
         qrBox.style.display = 'none';
+        if (pairBox) pairBox.style.display = 'block';
       }
     } catch {
       setStatus(waLine, 'Falha de rede ao consultar o canal.', 'err');
@@ -5173,6 +5212,45 @@
   });
 
   $('btnWa').addEventListener('click', refreshWa);
+  $('btnWaPairCode')?.addEventListener('click', async () => {
+    const phoneInput = $('waPairPhone');
+    const outEl = $('waPairCodeOut');
+    const btn = $('btnWaPairCode');
+    const raw = String(phoneInput?.value || '').replace(/\D/g, '');
+    if (raw.length < 10) {
+      if (outEl) { outEl.style.display = 'block'; setStatus(outEl, 'Informe DDI + DDD + número (ex.: 5511999999999).', 'err'); }
+      return;
+    }
+    const chId = selectedWaChannelId || 'default';
+    if (btn) btn.disabled = true;
+    if (outEl) { outEl.style.display = 'block'; setStatus(outEl, 'Solicitando código de pareamento ao WhatsApp...', 'warn'); }
+    try {
+      const r = await fetch(`/v1/whatsapp/channels/${encodeURIComponent(chId)}/pairing-code`, {
+        method: 'POST',
+        headers: tokenHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({ phone: raw }),
+      });
+      const data = await r.json();
+      if (!r.ok || !data.code) {
+        if (outEl) setStatus(outEl, data.error || 'Não foi possível gerar o código agora.', 'err');
+        return;
+      }
+      const code = String(data.code).trim();
+      if (outEl) {
+        outEl.className = 'inline-status ok';
+        outEl.innerHTML = `Código gerado: <strong class="mono" style="font-size:1.05rem;letter-spacing:0.12em;cursor:pointer" id="waPairCodeCopy" title="Clique para copiar">${escapeHtml(code)}</strong> · digite no WhatsApp em até 60s`;
+        $('waPairCodeCopy')?.addEventListener('click', () => {
+          navigator.clipboard?.writeText(code).then(() => showToast('Código copiado!', 'ok')).catch(() => {});
+        });
+      }
+      showToast(`Código ${code} gerado! Digite no WhatsApp do celular.`, 'ok');
+    } catch {
+      if (outEl) setStatus(outEl, 'Falha de conexão ao solicitar código.', 'err');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
   $('btnRefresh').addEventListener('click', refreshCampaign);
   $('btnLogs').addEventListener('click', loadLogs);
 

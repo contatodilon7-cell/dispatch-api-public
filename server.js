@@ -383,12 +383,43 @@ const waManager = createWhatsAppManager({
   dataDir: DATA_DIR,
   store,
   onIncomingMessage: handleIncomingWhatsAppReply,
+  onHumanFromMe: ({ workspaceId, channel, phone, text, at }) => {
+    try {
+      if (chatbot && typeof chatbot.pauseContact === 'function' && phone) {
+        chatbot.pauseContact(workspaceId, phone, 45);
+      }
+      if (phone && text) {
+        store.appendSendLog(workspaceId, {
+          channelId: channel?.id || '',
+          at: at || new Date().toISOString(),
+          phone,
+          name: '',
+          occasion: 'humano_celular',
+          message: text.slice(0, 1200),
+          source: 'phone_human',
+          ok: true,
+          status: 200,
+          response: 'human_from_me_autopause_45m',
+          mode: 'chatbot_manual',
+          provider: 'whatsapp',
+        });
+      }
+    } catch {}
+  },
   onChannelAlert: (ev) => {
     if (!opsAlerts) return;
     const cfg = opsAlerts.getConfig();
     const ws = store.getWorkspaceById(ev.workspaceId);
     const wsLabel = ws ? ws.name : ev.workspaceId;
-    if ((ev.type === 'chip_disconnected' || ev.type === 'chip_logged_out') && cfg.onChipDisconnect) {
+    if (ev.type === 'soft_ban_suspected') {
+      opsAlerts.sendAlert({
+        title: 'ALERTA ANTI-BAN · Soft-Ban Silencioso Detectado',
+        body: `Conta: ${wsLabel}\nChip: ${ev.channelLabel}\n${ev.reason || 'Taxa de entrega ACK abaixo de 70%'}`,
+        throttleKey: `chip_softban:${ev.channelId}`,
+        cooldownMs: 30 * 60_000,
+        force: true,
+      }).catch(() => {});
+    } else if ((ev.type === 'chip_disconnected' || ev.type === 'chip_logged_out') && cfg.onChipDisconnect) {
       opsAlerts.sendAlert({
         title: ev.type === 'chip_logged_out' ? 'Chip desconectado (QR expirado)' : 'Chip WhatsApp caiu',
         body: `Conta: ${wsLabel}\nChip: ${ev.channelLabel}\nMotivo: ${ev.reason || 'conexão fechada'}`,
@@ -1323,6 +1354,17 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
       const voiceProfile = resolvedVoiceId.startsWith('clone:')
         ? store.getVoiceProfile(workspaceId, resolvedVoiceId, { includeBuffer: true })
         : null;
+      if (voiceProfile && workspaceId !== ADMIN_WORKSPACE_ID) {
+        const wsObj = store.getWorkspaceById(workspaceId);
+        const wsTier = resolvePlanTierLevel({ workspace: wsObj, user: { role: 'client' } });
+        if (wsTier < 3) {
+          throw new Error('Clonagem de Voz Neural disponível a partir do plano Mensal.');
+        }
+        const vq = store.getVoiceCloneQuotaState(workspaceId);
+        if (vq.exceeded) {
+          throw new Error(`Cota mensal de clonagem de voz atingida (${vq.used}/${vq.limit}). Faça upgrade ou aguarde a renovação.`);
+        }
+      }
       const synth = await synthesizeVoiceMessage({
         text,
         voiceId: resolvedVoiceId,
@@ -1340,6 +1382,9 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
         dataDir: DATA_DIR,
         publicBaseUrl: cachedPublicBaseUrl,
       });
+      if (synth.cloned && !synth.isFallback && !synth.cached) {
+        try { store.incrementVoiceCloneUsage(workspaceId, 1); } catch {}
+      }
       voiceMeta = {
         voiceId: synth.voiceId,
         voiceName: synth.voiceName,
@@ -1475,7 +1520,7 @@ function computeRotationBlockTarget(rot) {
   return Math.max(1, base + delta);
 }
 
-function selectCampaignChannelForTick(workspaceId, camp, runner, excludeIds = null) {
+function selectCampaignChannelForTick(workspaceId, camp, runner, excludeIds = null, targetPhone = '') {
   const rot = normalizeCampaignRotation(camp.ai?.rotation, camp.channelId);
   if (rot.mode === 'single') {
     const chId = camp.channelId && camp.channelId !== 'rotate' ? camp.channelId : '';
@@ -1496,6 +1541,16 @@ function selectCampaignChannelForTick(workspaceId, camp, runner, excludeIds = nu
   const pool = readyHealthy.length ? readyHealthy : healthy;
   if (!pool.length) {
     return { channelId: '', rot, picked: null, nextCh: null, poolCount: 0, pool: [], poolExhausted: true };
+  }
+  // Lead-Chip Affinity: if lead previously replied on a healthy chip in our selected pool, stick to that chip
+  if (targetPhone && typeof store.getLastReplyChannelForPhone === 'function') {
+    const affChId = store.getLastReplyChannelForPhone(workspaceId, phoneMatchKeys(targetPhone));
+    if (affChId) {
+      const affCh = pool.find((c) => c.id === affChId);
+      if (affCh) {
+        return { channelId: affCh.id, rot, picked: affCh, nextCh: null, poolCount: pool.length, pool, poolExhausted: false, affinityMatched: true };
+      }
+    }
   }
   if (!runner.rotState) {
     const persisted = store.kvGet(workspaceId, 'campaign_rot_state')?.value;
@@ -1713,6 +1768,24 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
     return;
   }
 
+  // Quiet Hours guard (anti-ban): auto-sleep outside configured BRT business window and auto-resume at opening
+  if (camp.ai?.respectQuietHours) {
+    const qStart = /^\d{2}:\d{2}$/.test(String(camp.ai?.quietStart || '')) ? camp.ai.quietStart : '08:00';
+    const qEnd = /^\d{2}:\d{2}$/.test(String(camp.ai?.quietEnd || '')) ? camp.ai.quietEnd : '21:00';
+    const nowDt = new Date();
+    const nextAllowedIso = computeScheduledTime({ delayMin: 0, windowStart: qStart, windowEnd: qEnd, now: nowDt, morningJitterMaxMin: 18 });
+    if (Date.parse(nextAllowedIso) - nowDt.getTime() > 90_000) {
+      store.updateCampaignRow(campaignId, {
+        status: 'scheduled',
+        scheduledStartAt: nextAllowedIso,
+        nextSendAt: nextAllowedIso,
+        lastError: `Quiet Hours ativo (${qStart}–${qEnd} BRT) — retomada automática agendada.`,
+      });
+      if (activeRunners.get(workspaceId) === runner) activeRunners.delete(workspaceId);
+      return;
+    }
+  }
+
   const item = store.getNextQueuedCampaignItem(campaignId);
   if (!item) {
     store.updateCampaignRow(campaignId, {
@@ -1793,7 +1866,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
   } else {
     const transportLow = String(cfg.transport || 'whatsapp').toLowerCase();
     const rotPick = (transportLow === 'whatsapp' || transportLow === 'baileys')
-      ? selectCampaignChannelForTick(workspaceId, camp, runner)
+      ? selectCampaignChannelForTick(workspaceId, camp, runner, null, phone)
       : { channelId: camp.channelId, rot: normalizeCampaignRotation(camp.ai?.rotation, camp.channelId), picked: null, nextCh: null, poolCount: 1 };
     const tickChannelId = rotPick.channelId || camp.channelId;
     runner.lastChannelId = tickChannelId;
@@ -2056,10 +2129,12 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
 
   const floorSec = Math.max(Number(cfg.minIntervalSec || 5), camp.intervalSec, thermometerFloor);
   const ceilSec = Math.max(floorSec, camp.intervalMaxSec || floorSec);
+  // Gaussian-like bell curve jitter (3-sample Irwin-Hall) for organic human pacing
+  const bell = (Math.random() + Math.random() + Math.random()) / 3;
   const chosenSec =
-    ceilSec > floorSec ? floorSec + Math.floor(Math.random() * (ceilSec - floorSec + 1)) : floorSec;
+    ceilSec > floorSec ? Math.round(floorSec + bell * (ceilSec - floorSec)) : floorSec;
   const breatherSec = (!skippedInvalidNumber && sentDelta > 0 && useMicroPause && nextSent > 0 && nextSent % batchEvery === 0)
-    ? (batchBaseSec + Math.floor(Math.random() * batchSpanSec))
+    ? (batchBaseSec + Math.round(((Math.random() + Math.random()) / 2) * batchSpanSec))
     : 0;
   const waitMs = skippedInvalidNumber ? 2500 : (chosenSec + breatherSec) * 1000;
   const nextSendAt = new Date(Date.now() + waitMs).toISOString();
@@ -3386,6 +3461,9 @@ app.post('/v1/auth/change-password', requireAuth, (req, res) => {
     return res.status(400).json({ ok: false, error: 'Senha atual incorreta.' });
   }
   store.updateUserPassword(user.id, newPassword);
+  if (typeof store.revokeOtherUserSessions === 'function') {
+    store.revokeOtherUserSessions(user.id, req.ctx.sessionHash || '');
+  }
   sec.recordEvent(req, {
     category: 'admin_action',
     severity: 'info',
@@ -3502,6 +3580,23 @@ app.post('/v1/whatsapp/channels/:id/connect', requireAuth, async (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+app.post('/v1/whatsapp/channels/:id/pairing-code', requireAuth, async (req, res) => {
+  try {
+    const ws = req.ctx.workspace;
+    const cfg = readConfig();
+    const rawPhone = String(req.body?.phone || '').trim();
+    const phone = normalizePhone(rawPhone, ws.phonePrefix || cfg.phoneCountryPrefix);
+    if (!phone || phone.length < 10) {
+      return res.status(400).json({ ok: false, error: 'Informe o número do WhatsApp com DDI + DDD (ex: 5511999999999).' });
+    }
+    const result = await waManager.requestPairingCode(ws.id, req.params.id, phone);
+    audit(req, 'CHANNEL_PAIRING_CODE', req.params.id, `Código de pareamento 8 dígitos gerado para ${phone}`);
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || 'Falha ao gerar código de pareamento.' });
   }
 });
 
@@ -4362,6 +4457,7 @@ app.get('/v1/voices', requireAuth, async (req, res) => {
     const isAdminOwner = req.ctx.user.role === 'admin' && !req.ctx.impersonating?.active;
     const profiles = store.listVoiceProfiles(wsId);
     const engine = await getWorkspaceVoiceEnginePublicStatus(wsId, { isAdminOwner });
+    const voiceQuota = store.getVoiceCloneQuotaState(wsId);
     return res.json({
       ok: true,
       profiles,
@@ -4370,6 +4466,7 @@ app.get('/v1/voices', requireAuth, async (req, res) => {
       styles: Object.values(VOICE_STYLES),
       micProfiles: Object.values(MIC_PROFILES),
       engine,
+      voiceQuota,
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err?.message || String(err) });
@@ -4572,6 +4669,17 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
         error: 'A síntese com Voz Clonada está disponível a partir do plano Mensal. Faça upgrade na aba Planos.',
       });
     }
+    if (voiceProfile && !isAdminOwner) {
+      const vq = store.getVoiceCloneQuotaState(ws.id);
+      if (vq.exceeded) {
+        return res.status(429).json({
+          ok: false,
+          quotaExceeded: true,
+          voiceQuota: vq,
+          error: `Cota mensal de clonagem de voz atingida (${vq.used}/${vq.limit}). Faça upgrade ou aguarde a renovação do ciclo.`,
+        });
+      }
+    }
     const synth = await synthesizeVoiceMessage({
       text: renderedText,
       voiceId,
@@ -4593,6 +4701,9 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
         : Boolean(engineConfig.fallbackToNeural),
       skipCache: Boolean(req.body?.skipCache),
     });
+    if (synth.cloned && !synth.isFallback && !synth.cached) {
+      try { store.incrementVoiceCloneUsage(ws.id, 1); } catch {}
+    }
 
     let savedMedia = null;
     if (req.body?.saveToMedia) {
@@ -4721,6 +4832,8 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
       extractedUrls: synth.extractedUrls || [],
       humanized: synth.humanized,
       cached: synth.cached,
+      splitCached: Boolean(synth.splitCached),
+      voiceQuota: store.getVoiceCloneQuotaState(ws.id),
       latencyMs: synth.latencyMs,
       media: savedMedia,
       delivery,
@@ -4815,6 +4928,26 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
       if (voiceId.startsWith('clone:') && !voiceProfile) {
         return res.status(404).json({ ok: false, error: 'Voz clonada selecionada não foi encontrada no cofre.' });
       }
+      const isAdminOwner = req.ctx.user?.role === 'admin' && !req.ctx.impersonating?.active;
+      if (voiceProfile && resolvePlanTierLevel(req.ctx) < 3) {
+        return res.status(403).json({
+          ok: false,
+          upgradeRequired: true,
+          minPlan: 'Mensal',
+          error: 'A síntese com Voz Clonada está disponível a partir do plano Mensal.',
+        });
+      }
+      if (voiceProfile && !isAdminOwner) {
+        const vq = store.getVoiceCloneQuotaState(ws.id);
+        if (vq.exceeded) {
+          return res.status(429).json({
+            ok: false,
+            quotaExceeded: true,
+            voiceQuota: vq,
+            error: `Cota mensal de clonagem de voz atingida (${vq.used}/${vq.limit}).`,
+          });
+        }
+      }
 
       const sampleRec = {
         name: String(req.body?.sampleName || 'Cliente').trim(),
@@ -4844,6 +4977,9 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
           ? Boolean(req.body.allowNeuralFallback)
           : Boolean(engineConfig.fallbackToNeural),
       });
+      if (synth.cloned && !synth.isFallback && !synth.cached) {
+        try { store.incrementVoiceCloneUsage(ws.id, 1); } catch {}
+      }
 
       let savedGeneratedMedia = null;
       if (req.body?.saveGeneratedToMedia) {
@@ -4872,8 +5008,8 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
         voiceName: synth.voiceName,
         cloned: synth.cloned,
         encryptedVault: true,
-        engine: synth.engine,
-        engineLabel: synth.engineLabel,
+        engine: isAdminOwner ? synth.engine : (synth.cloned ? 'neural_clone' : 'neural_preset'),
+        engineLabel: isAdminOwner ? synth.engineLabel : (synth.cloned ? (synth.isFallback ? 'Voz Neural (fallback)' : 'Voz Clonada Neural') : 'Voz Pronta Neural'),
         lang: synth.lang,
         spokenScript: synth.spokenScript,
         companionText: synth.companionText,
@@ -6045,6 +6181,9 @@ app.post('/v1/campaign/start', requireAuth, async (req, res) => {
     humanPresence: aiReq.humanPresence !== false,
     splitBubbles: Boolean(aiReq.splitBubbles),
     microPause: aiReq.microPause !== false,
+    respectQuietHours: Boolean(aiReq.respectQuietHours),
+    quietStart: /^\d{2}:\d{2}$/.test(String(aiReq.quietStart || '')) ? String(aiReq.quietStart) : '08:00',
+    quietEnd: /^\d{2}:\d{2}$/.test(String(aiReq.quietEnd || '')) ? String(aiReq.quietEnd) : '21:00',
     rotation,
   };
   const voiceOpts = normalizeVoiceDispatchOptions(req.body?.voice, getWorkspaceVoiceEngineConfig(ws.id));

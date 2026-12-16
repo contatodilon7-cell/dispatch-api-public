@@ -13,7 +13,7 @@ import { createFullVaultBackup, stageAndRestoreVault } from '../backup-vault.js'
 import { generateTotpSecret, generateTotpCode, verifyTotpCodeWithStep } from '../totp.js';
 import { detectAttackPayload } from '../security.js';
 import { verifyStripeWebhookSignature } from '../ops-billing.js';
-import { encryptVoiceBuffer, decryptVoiceBuffer } from '../voice-engine.js';
+import { encryptVoiceBuffer, decryptVoiceBuffer, splitGreetingAndBody } from '../voice-engine.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -244,4 +244,92 @@ test('Frontend Static Contracts: no esc() in app.js, single fmtBrl (Reais) in wo
 
   const stylesCss = fs.readFileSync(path.join(ROOT, 'public', 'styles.css'), 'utf8');
   assert.match(stylesCss, /\.toast\s*\{[^}]*z-index:\s*1600/);
+
+  // v4.7.0 HTML invariants: #chatbotPlanGate inside #autoChatbotPane, #webhookPlanGate inside #autoWebhookPane, Pairing Code & Quiet Hours present
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const idxAutoChat = indexHtml.indexOf('id="autoChatbotPane"');
+  const idxChatGate = indexHtml.indexOf('id="chatbotPlanGate"');
+  const idxAutoWh = indexHtml.indexOf('id="autoWebhookPane"');
+  const idxWhGate = indexHtml.indexOf('id="webhookPlanGate"');
+  assert.ok(idxAutoChat > 0 && idxChatGate > idxAutoChat && idxChatGate < idxAutoWh, '#chatbotPlanGate must sit inside #autoChatbotPane');
+  assert.ok(idxAutoWh > 0 && idxWhGate > idxAutoWh, '#webhookPlanGate must sit inside #autoWebhookPane');
+  assert.ok(indexHtml.includes('id="waPairingBox"') && indexHtml.includes('id="btnWaPairCode"'), 'Pairing Code UI must exist in Canal');
+  assert.ok(indexHtml.includes('id="campQuietHours"'), 'Quiet Hours toggle must exist in Fila');
+  assert.ok(appJs.includes('activeThemeStorageKey'), 'Theme localStorage must be scoped per workspace/impersonation');
+
+  // Deleted orphan background assets must stay gone
+  for (const orphan of ['bg-source.png', 'bg.jpg', 'bg-wide.jpg', 'bg-alt-purple.jpg']) {
+    assert.equal(fs.existsSync(path.join(ROOT, 'public', orphan)), false, `Orphan asset ${orphan} must remain deleted`);
+  }
+});
+
+test('v4.7.0 Core: JID/LID 7d cache, Lead-Chip affinity, Voice Clone Quota, Session Revocation & Split-Segment Caching', () => {
+  // Split-Segment Caching parser
+  const s1 = splitGreetingAndBody('Oi Maria, tudo bem? Passando pra avisar que o seu pedido já foi liberado com desconto especial hoje!');
+  assert.ok(s1, 'Personalized greeting + long body must split cleanly');
+  assert.equal(s1.greeting, 'Oi Maria,');
+  assert.match(s1.body, /^tudo bem\? Passando pra avisar/);
+
+  assert.equal(splitGreetingAndBody('Oi Maria, tudo bem?'), null, 'Short text must not split');
+  assert.equal(splitGreetingAndBody('Por R$ 10,00 você garante acesso completo hoje mesmo para toda a plataforma sem mensalidade!'), null, 'Decimal comma must never split currency');
+
+  // DB v4.7.0 features
+  const dir = makeTempDir('dsp-v47-');
+  const store = createDatabase({ dataDir: dir });
+  try {
+    // 1) JID/LID persistent cache
+    store.setCachedJid('ch_1', '5511999990000', '5511999990000@s.whatsapp.net');
+    assert.equal(store.getCachedJid('ch_1', '5511999990000'), '5511999990000@s.whatsapp.net');
+    assert.equal(store.getCachedJid('ch_2', '5511999990000'), '', 'JID cache must be scoped per channel');
+
+    // 2) Voice clone quota per plan (Mensal=400, Pro=1500, Admin=unlimited)
+    const adminQ = store.getVoiceCloneQuotaState(ADMIN_WORKSPACE_ID);
+    assert.equal(adminQ.unlimited, true);
+    assert.equal(adminQ.exceeded, false);
+
+    const reg = store.registerPublicAccount({
+      username: 'voz_quota_cli',
+      email: 'vozq@example.com',
+      phone: '11988887777',
+      password: 'Password#123',
+      planHint: 'mensal',
+    });
+    store.applyWorkspaceRenewal({
+      workspaceId: reg.workspace.id,
+      provider: 'pix',
+      externalEventId: 'ev_vq_1',
+      planName: 'Mensal',
+      planCycle: 'monthly',
+      daysAdded: 30,
+      monthlySendLimit: 800,
+      maxChannels: 5,
+      aiMonthlyQuota: 350,
+    });
+    const mQ0 = store.getVoiceCloneQuotaState(reg.workspace.id);
+    assert.equal(mQ0.limit, 400);
+    assert.equal(mQ0.used, 0);
+    store.incrementVoiceCloneUsage(reg.workspace.id, 400);
+    assert.equal(store.getVoiceCloneQuotaState(reg.workspace.id).exceeded, true);
+
+    // 3) Lead-Chip affinity lookup
+    store.insertIncomingReply(reg.workspace.id, {
+      channelId: 'ch_affinity_9',
+      phone: '5511977771234',
+      text: 'Oi, quero comprar',
+    });
+    assert.equal(store.getLastReplyChannelForPhone(reg.workspace.id, ['5511977771234']), 'ch_affinity_9');
+
+    // 4) revokeOtherUserSessions keeps current session and revokes siblings
+    const sessA = store.createSession(reg.user, { ip: '1.1.1.1', userAgent: 'A' });
+    const sessB = store.createSession(reg.user, { ip: '2.2.2.2', userAgent: 'B' });
+    assert.ok(store.getSessionContext(sessA.token));
+    assert.ok(store.getSessionContext(sessB.token));
+    const hashA = crypto.createHash('sha256').update(sessA.token).digest('hex');
+    store.revokeOtherUserSessions(reg.user.id, hashA);
+    assert.ok(store.getSessionContext(sessA.token), 'Current session must stay alive');
+    assert.equal(store.getSessionContext(sessB.token), null, 'Other sessions must be revoked');
+  } finally {
+    store.checkpointAndClose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

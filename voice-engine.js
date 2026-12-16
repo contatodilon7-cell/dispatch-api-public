@@ -459,6 +459,45 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
   }
 }
 
+// Split a personalized script into short greeting (e.g. "Oi João,") + reusable fixed body for -86% API cost caching
+export function splitGreetingAndBody(rawText) {
+  const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (clean.length < 56) return null;
+  // Match short opening greeting (3..48 chars) ending in punctuation + space, followed by a substantial fixed body (>= 32 chars)
+  const m = /^([^.!?\n,]{3,46}[,!?.])\s+(.{32,})$/.exec(clean);
+  if (!m) return null;
+  const greeting = m[1].trim();
+  const body = m[2].trim();
+  if (greeting.length < 4 || greeting.length > 48 || body.length < 32) return null;
+  // Avoid splitting mid-decimal/currency like "R$ 10,00 ..."
+  if (/\d,$/.test(greeting) || /R\$$/.test(greeting)) return null;
+  return { greeting, body };
+}
+
+// Splice two audio buffers (greeting + cached body) with 35ms triangular crossfade (zero clicks/pops)
+async function spliceAudioBuffersCrossfade(bufA, extA = '.wav', bufB, extB = '.wav') {
+  const ffOk = await hasFfmpeg();
+  if (!ffOk) return concatAudioBuffersWithPauses([bufA, bufB], 90);
+  const tmp = makeTempDir('dsp-xfade-');
+  try {
+    const fileA = path.join(tmp, `a${extA || '.wav'}`);
+    const fileB = path.join(tmp, `b${extB || '.wav'}`);
+    const outFile = path.join(tmp, 'spliced.wav');
+    fs.writeFileSync(fileA, bufA);
+    fs.writeFileSync(fileB, bufB);
+    const fc = '[0:a]aformat=sample_rates=24000:channel_layouts=mono,silenceremove=stop_periods=-1:stop_duration=0.06:stop_threshold=-46dB[a0];[1:a]aformat=sample_rates=24000:channel_layouts=mono,silenceremove=start_periods=1:start_duration=0.02:start_threshold=-46dB[a1];[a0][a1]acrossfade=d=0.035:c1=tri:c2=tri[out]';
+    try {
+      await runFfmpeg(['-y', '-i', fileA, '-i', fileB, '-filter_complex', fc, '-map', '[out]', '-c:a', 'pcm_s16le', outFile], 35000);
+      if (fs.existsSync(outFile) && fs.statSync(outFile).size > 256) {
+        return fs.readFileSync(outFile);
+      }
+    } catch {}
+    return concatAudioBuffersWithPauses([bufA, bufB], 90);
+  } finally {
+    cleanupTempDir(tmp);
+  }
+}
+
 // Concatenate multiple synthesized WAV chunks with natural human breath pauses between sentences
 async function concatAudioBuffersWithPauses(buffers = [], pauseMs = 150) {
   if (!buffers.length) throw new Error('Nenhum segmento de áudio gerado.');
@@ -1468,93 +1507,170 @@ export async function synthesizeVoiceMessage({
   let synth = null;
   const cloneErrors = [];
   let fallbackNote = '';
+  let splitCached = false;
 
   if (isCloned) {
     const refWavBuffer = decryptVoiceBuffer(voiceProfile.buffer, dataDir);
     const refHash = voiceProfile.audioHash || crypto.createHash('sha256').update(refWavBuffer).digest('hex').slice(0, 20);
+    const hfToken = String(engineConfig?.hfToken || '').trim();
 
-    // 1) Custom Self-Hosted / Free Google Colab T4 GPU first if configured
-    if ((mode === 'self_hosted' || (mode === 'auto_opensource' && engineConfig?.customUrl)) && engineConfig?.customUrl) {
-      try {
-        synth = await synthesizeWithSelfHosted({
-          customUrl: engineConfig.customUrl,
-          customApiKey: engineConfig.customApiKey,
-          customModel: engineConfig.customModel,
-          text: spokenScript,
+    const synthesizeClonedRaw = async (segmentText, errBucket) => {
+      let out = null;
+      // 1) Custom Self-Hosted / Free Google Colab T4 GPU first if configured
+      if ((mode === 'self_hosted' || (mode === 'auto_opensource' && engineConfig?.customUrl)) && engineConfig?.customUrl) {
+        try {
+          out = await synthesizeWithSelfHosted({
+            customUrl: engineConfig.customUrl,
+            customApiKey: engineConfig.customApiKey,
+            customModel: engineConfig.customModel,
+            text: segmentText,
+            langMeta,
+            refWavBuffer,
+            voiceName: voiceProfile.name,
+            exaggeration: effExag,
+          });
+        } catch (err) {
+          errBucket.push(`Self-hosted: ${err.message}`);
+        }
+      }
+
+      // 2) ElevenLabs if explicitly configured & selected
+      if (!out && mode === 'elevenlabs' && engineConfig?.elevenLabsKey && voiceProfile.externalVoiceId) {
+        try {
+          out = await synthesizeWithElevenLabs({
+            apiKey: engineConfig.elevenLabsKey,
+            externalVoiceId: voiceProfile.externalVoiceId,
+            text: segmentText,
+            styleMeta,
+          });
+        } catch (err) {
+          errBucket.push(`ElevenLabs: ${err.message}`);
+        }
+      }
+
+      // 3) Fish Audio S1 if explicitly configured or key available
+      if (!out && (mode === 'fish_audio' || (mode === 'auto_opensource' && engineConfig?.fishAudioKey)) && engineConfig?.fishAudioKey) {
+        try {
+          out = await synthesizeWithFishAudio({
+            apiKey: engineConfig.fishAudioKey,
+            text: segmentText,
+            refWavBuffer,
+            voiceName: voiceProfile.name,
+          });
+        } catch (err) {
+          errBucket.push(`Fish Audio: ${err.message}`);
+        }
+      }
+
+      // 4) Chatterbox Multilingual (direct Gradio upload = real clone timbre)
+      if (!out && mode !== 'edge_neural' && mode !== 'xtts_free' && (mode === 'auto_opensource' || mode === 'chatterbox_hf' || mode === 'self_hosted')) {
+        const cb = await synthesizeWithChatterbox({
+          text: segmentText,
           langMeta,
           refWavBuffer,
-          voiceName: voiceProfile.name,
-          exaggeration: effExag,
+          refHash,
+          exaggeration: Math.min(0.75, Math.max(0.25, effExag)),
+          temperature: Math.min(0.75, Number(styleMeta.temperature || 0.7)),
+          cfgWeight: Math.max(0.35, Number(styleMeta.cfgWeight || 0.5)),
+          hfToken,
         });
-      } catch (err) {
-        cloneErrors.push(`Self-hosted: ${err.message}`);
+        if (cb.ok) {
+          out = cb;
+        } else {
+          errBucket.push(`Chatterbox: ${cb.error}`);
+        }
       }
-    }
 
-    // 2) ElevenLabs if explicitly configured & selected
-    if (!synth && mode === 'elevenlabs' && engineConfig?.elevenLabsKey && voiceProfile.externalVoiceId) {
-      try {
-        synth = await synthesizeWithElevenLabs({
-          apiKey: engineConfig.elevenLabsKey,
-          externalVoiceId: voiceProfile.externalVoiceId,
-          text: spokenScript,
-          styleMeta,
-        });
-      } catch (err) {
-        cloneErrors.push(`ElevenLabs: ${err.message}`);
-      }
-    }
-
-    // 3) Fish Audio S1 if explicitly configured or key available
-    if (!synth && (mode === 'fish_audio' || (mode === 'auto_opensource' && engineConfig?.fishAudioKey)) && engineConfig?.fishAudioKey) {
-      try {
-        synth = await synthesizeWithFishAudio({
-          apiKey: engineConfig.fishAudioKey,
-          text: spokenScript,
+      // 5) Free Cross-Lingual Coqui XTTS-v2
+      if (!out && (mode === 'auto_opensource' || mode === 'xtts_free' || mode === 'chatterbox_hf')) {
+        const xtts = await synthesizeWithXttsSpaces({
+          text: segmentText,
+          langMeta,
           refWavBuffer,
-          voiceName: voiceProfile.name,
+          refHash,
+          publicBaseUrl,
+          speed: effSpeed,
         });
-      } catch (err) {
-        cloneErrors.push(`Fish Audio: ${err.message}`);
+        if (xtts.ok) {
+          out = xtts;
+        } else {
+          errBucket.push(`XTTS-v2: ${xtts.error}`);
+        }
+      }
+      return out;
+    };
+
+    // Split-Segment Caching (-86% API cost on personalized campaigns):
+    // Cache the fixed body once per voice+style+lang, synthesize only the short greeting ("Oi Maria,") and crossfade 35ms.
+    const splitParts = !skipCache ? splitGreetingAndBody(spokenScript) : null;
+    if (splitParts && await hasFfmpeg()) {
+      const bodyHash = crypto
+        .createHash('sha256')
+        .update(JSON.stringify({
+          v: 1,
+          kind: 'body_seg',
+          refFingerprint,
+          body: splitParts.body,
+          lang: langMeta.id,
+          style: styleMeta.id,
+          speed: effSpeed,
+          exag: effExag,
+          mode,
+        }))
+        .digest('hex')
+        .slice(0, 26);
+      const bodyMetaPath = path.join(cacheDir, `seg_${bodyHash}.json`);
+      const bodyBinPath = path.join(cacheDir, `seg_${bodyHash}.bin`);
+      let bodySynth = null;
+      if (fs.existsSync(bodyMetaPath) && fs.existsSync(bodyBinPath)) {
+        try {
+          const bMeta = JSON.parse(fs.readFileSync(bodyMetaPath, 'utf8'));
+          const bBuf = fs.readFileSync(bodyBinPath);
+          if (bBuf.length > 512) {
+            bodySynth = { buffer: bBuf, ext: bMeta.ext || '.wav', engine: bMeta.engine || 'split_cache', engineLabel: bMeta.engineLabel || 'Voz Clonada (Split Cache)' };
+            splitCached = true;
+          }
+        } catch {}
+      }
+      const greetErrors = [];
+      const greetSynth = await synthesizeClonedRaw(splitParts.greeting, greetErrors);
+      if (greetSynth && !bodySynth) {
+        bodySynth = await synthesizeClonedRaw(splitParts.body, cloneErrors);
+        if (bodySynth) {
+          try {
+            fs.mkdirSync(cacheDir, { recursive: true });
+            fs.writeFileSync(bodyBinPath, bodySynth.buffer);
+            fs.writeFileSync(bodyMetaPath, JSON.stringify({
+              ext: bodySynth.ext || '.wav',
+              engine: bodySynth.engine,
+              engineLabel: bodySynth.engineLabel,
+              savedAt: new Date().toISOString(),
+            }), 'utf8');
+            pruneCacheDir(cacheDir, 180);
+          } catch {}
+        }
+      }
+      if (greetSynth && bodySynth) {
+        const splicedWav = await spliceAudioBuffersCrossfade(
+          greetSynth.buffer,
+          greetSynth.ext || '.wav',
+          bodySynth.buffer,
+          bodySynth.ext || '.wav'
+        );
+        synth = {
+          ok: true,
+          buffer: splicedWav,
+          ext: '.wav',
+          engine: greetSynth.engine,
+          engineLabel: splitCached ? `${greetSynth.engineLabel} · Split-Cache` : greetSynth.engineLabel,
+        };
+      } else if (greetErrors.length) {
+        cloneErrors.push(...greetErrors);
       }
     }
 
-    // 4) Chatterbox Multilingual FIRST (direct Gradio upload = real clone timbre in PT/ES/EN/…)
-    //    Always try in auto / chatterbox modes — with or without HF token.
-    const hfToken = String(engineConfig?.hfToken || '').trim();
-    if (!synth && mode !== 'edge_neural' && mode !== 'xtts_free' && (mode === 'auto_opensource' || mode === 'chatterbox_hf' || mode === 'self_hosted')) {
-      const cb = await synthesizeWithChatterbox({
-        text: spokenScript,
-        langMeta,
-        refWavBuffer,
-        refHash,
-        exaggeration: Math.min(0.75, Math.max(0.25, effExag)),
-        temperature: Math.min(0.75, Number(styleMeta.temperature || 0.7)),
-        cfgWeight: Math.max(0.35, Number(styleMeta.cfgWeight || 0.5)),
-        hfToken,
-      });
-      if (cb.ok) {
-        synth = cb;
-      } else {
-        cloneErrors.push(`Chatterbox: ${cb.error}`);
-      }
-    }
-
-    // 5) Free Cross-Lingual Coqui XTTS-v2 (Gradio upload of OUR sample — never demo audio_1.wav)
-    if (!synth && (mode === 'auto_opensource' || mode === 'xtts_free' || mode === 'chatterbox_hf')) {
-      const xtts = await synthesizeWithXttsSpaces({
-        text: spokenScript,
-        langMeta,
-        refWavBuffer,
-        refHash,
-        publicBaseUrl,
-        speed: effSpeed,
-      });
-      if (xtts.ok) {
-        synth = xtts;
-      } else {
-        cloneErrors.push(`XTTS-v2: ${xtts.error}`);
-      }
+    if (!synth) {
+      synth = await synthesizeClonedRaw(spokenScript, cloneErrors);
     }
 
     fallbackNote = cloneErrors.join(' · ');
@@ -1629,6 +1745,7 @@ export async function synthesizeVoiceMessage({
     seconds: ptt.seconds,
     sizeBytes: ptt.buffer.length,
     humanized: ptt.humanized,
+    splitCached,
     waveformBase64: ptt.waveform ? Buffer.from(ptt.waveform).toString('base64') : '',
   };
 
@@ -2166,20 +2283,29 @@ export async function transcribeSpeechBuffer(inputBuffer, {
     throw new Error('Gravação muito curta ou vazia. Segure e fale por pelo menos 2 segundos.');
   }
 
-  const conditioned = await conditionAudioForStt(inputBuffer, inputExt);
+  let conditioned = null;
+  const ensureConditioned = async () => {
+    if (!conditioned) {
+      conditioned = await conditionAudioForStt(inputBuffer, inputExt);
+    }
+    return conditioned;
+  };
   const errors = [];
 
-  // 1) Fast direct API key provider if workspace configured Groq / OpenAI / Gemini
-  try {
-    const fastHit = await transcribeViaApiKeyProvider(conditioned.buffer, conditioned.mimetype, conditioned.ext, langHint, aiConfig);
-    if (fastHit?.text) {
-      return { ...fastHit, latencyMs: Date.now() - t0 };
+  // 1) Fast direct API key provider ONLY if workspace configured Groq / OpenAI / Gemini (avoids redundant 1st ffmpeg)
+  if (aiConfig?.apiKey) {
+    try {
+      const cond = await ensureConditioned();
+      const fastHit = await transcribeViaApiKeyProvider(cond.buffer, cond.mimetype, cond.ext, langHint, aiConfig);
+      if (fastHit?.text) {
+        return { ...fastHit, latencyMs: Date.now() - t0 };
+      }
+    } catch (err) {
+      errors.push(`API: ${err?.message || err}`);
     }
-  } catch (err) {
-    errors.push(`API: ${err?.message || err}`);
   }
 
-  // 2) 100% Free Local On-Server Whisper ONNX (zero key, zero ZeroGPU quota, runs inside VPS CPU)
+  // 2) 100% Free Local On-Server Whisper ONNX (single-ffmpeg decode, zero key, zero ZeroGPU quota)
   try {
     const localHit = await transcribeViaLocalWhisperOnnx(inputBuffer, inputExt, { langHint, phone, dataDir });
     if (localHit?.text) {
@@ -2189,12 +2315,13 @@ export async function transcribeSpeechBuffer(inputBuffer, {
     errors.push(`LocalWhisper: ${err?.message || err}`);
   }
 
-  // 3) Free ZeroGPU Whisper V3 Turbo redundant pool (when HF token is configured or non-datacenter IP)
+  // 3) Free ZeroGPU Whisper V3 Turbo redundant pool (only condition audio if LocalWhisper failed)
+  const condForSpaces = await ensureConditioned();
   const fastTimeoutMs = cleanBrowserHint ? 9500 : 24000;
   const primaryBatch = WHISPER_GRADIO_SPACES.slice(0, 2);
   try {
     const raced = await Promise.race([
-      Promise.any(primaryBatch.map((space) => transcribeViaGradioWhisper(space, conditioned.buffer, conditioned.mimetype, conditioned.ext, hfToken))),
+      Promise.any(primaryBatch.map((space) => transcribeViaGradioWhisper(space, condForSpaces.buffer, condForSpaces.mimetype, condForSpaces.ext, hfToken))),
       new Promise((_, rej) => setTimeout(() => rej(new Error('whisper_race_timeout')), fastTimeoutMs)),
     ]);
     if (raced?.text) {
@@ -2218,7 +2345,7 @@ export async function transcribeSpeechBuffer(inputBuffer, {
   // Fallback Whisper Spaces (#3 and #4) when no browser hint exists (e.g. uploaded audio file or Firefox)
   for (const space of WHISPER_GRADIO_SPACES.slice(2)) {
     try {
-      const hit = await transcribeViaGradioWhisper(space, conditioned.buffer, conditioned.mimetype, conditioned.ext, hfToken);
+      const hit = await transcribeViaGradioWhisper(space, condForSpaces.buffer, condForSpaces.mimetype, condForSpaces.ext, hfToken);
       if (hit?.text) {
         return { ...hit, latencyMs: Date.now() - t0 };
       }
