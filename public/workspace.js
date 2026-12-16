@@ -4758,7 +4758,7 @@
       const viewEl = $('view-automacao');
       if (!viewEl || !viewEl.classList.contains('active') || activeAutoPane !== 'livechat') return;
       loadChatbotConversations({ silent: true });
-    }, 5000);
+    }, 3000);
   }
 
   function stopLiveChatPolling() {
@@ -5404,7 +5404,7 @@
           const eta = qInfo.nextInSec > 0 ? (m > 0 ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`) : 'agora';
           metaNote.textContent = `Fila ${qInfo.waitingCount} · próx. ${eta}`;
         } else {
-          metaNote.textContent = 'Atualiza 5s';
+          metaNote.textContent = 'Atualiza 3s';
         }
       }
       renderLiveChat();
@@ -5518,7 +5518,8 @@
     const sel = $('liveChatVoiceSelect');
     const botSel = $('chatbotVoiceId');
     if (!sel && !botSel) return;
-    if (liveChatVoicesLoaded && !force && sel && sel.options.length > 0 && (!botSel || botSel.options.length > 1)) return;
+    if (liveChatVoicesLoaded && !force && Date.now() - (window.__lcVoicesTs || 0) < 12000 && sel && sel.options.length > 0) return;
+    window.__lcVoicesTs = Date.now();
     try {
       const { res, data } = await apiFetch('/v1/voices');
       if (!res.ok || !data.ok) return;

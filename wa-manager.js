@@ -228,10 +228,10 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onHum
           try {
             // Auto-pause chip for 30 min on suspected silent soft-ban (<70% DELIVERY_ACK)
             const pauseUntil = new Date(Date.now() + 30 * 60_000).toISOString();
-            store.updateChannelSettings?.(ch.workspaceId, ch.id, {});
-            if (store.recordChannelFailure) {
+            const reason = `Soft-ban suspeito: entrega ACK ${ds.deliveryRate}% (${ds.delivered}/${ds.eligible}) · pausa 30m (${pauseUntil})`;
+            if (store.recordChannelSendOutcome) {
               for (let i = 0; i < Math.max(3, Number(ch.circuitBreakerMax || 5)); i++) {
-                store.recordChannelFailure(ch.id, `Soft-ban suspeito: entrega ACK ${ds.deliveryRate}% (${ds.delivered}/${ds.eligible}) · pausa 30m (${pauseUntil})`);
+                store.recordChannelSendOutcome(ch.id, false, reason);
               }
             }
           } catch {}

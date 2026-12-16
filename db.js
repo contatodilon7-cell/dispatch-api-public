@@ -1944,7 +1944,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     // Match sends from last 24h converted by Brazil midnight approximation using UTC-3 offset
     const nowBrStart = new Date(`${todayPrefix}T00:00:00-03:00`).toISOString();
     return Number(
-      db.prepare('SELECT COUNT(*) AS n FROM send_logs WHERE channel_id = ? AND ok = 1 AND at >= ?')
+      db.prepare("SELECT COUNT(*) AS n FROM send_logs WHERE channel_id = ? AND ok = 1 AND source NOT IN ('wa_sync', 'phone_human') AND at >= ?")
         .get(channelId, nowBrStart)?.n || 0
     );
   }
@@ -1961,7 +1961,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         SUM(CASE WHEN ok = 0 AND mode != 'auto_skip' THEN 1 ELSE 0 END) AS failed7d,
         MIN(at) AS firstAt
       FROM send_logs
-      WHERE workspace_id = ? AND (channel_id = ? OR channel_id = '') AND at >= ?
+      WHERE workspace_id = ? AND (channel_id = ? OR channel_id = '') AND source NOT IN ('wa_sync', 'phone_human') AND at >= ?
     `).get(workspaceId, channelId, iso7d) || {};
 
     const s24 = db.prepare(`
@@ -1969,13 +1969,13 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS sent24h,
         SUM(CASE WHEN ok = 0 AND mode != 'auto_skip' THEN 1 ELSE 0 END) AS failed24h
       FROM send_logs
-      WHERE workspace_id = ? AND channel_id = ? AND at >= ?
+      WHERE workspace_id = ? AND channel_id = ? AND source NOT IN ('wa_sync', 'phone_human') AND at >= ?
     `).get(workspaceId, channelId, iso24h) || {};
 
     const s6 = db.prepare(`
       SELECT SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS sent6h
       FROM send_logs
-      WHERE workspace_id = ? AND channel_id = ? AND at >= ?
+      WHERE workspace_id = ? AND channel_id = ? AND source NOT IN ('wa_sync', 'phone_human') AND at >= ?
     `).get(workspaceId, channelId, iso6h) || {};
 
     const earliestRow = db.prepare(`
@@ -2172,7 +2172,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     if (!Number.isFinite(h) || h <= 0) return map;
     const cutoffIso = new Date(Date.now() - h * 3600_000).toISOString();
     const rows = db
-      .prepare('SELECT phone, at, occasion FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ? ORDER BY id DESC')
+      .prepare("SELECT phone, at, occasion FROM send_logs WHERE workspace_id = ? AND ok = 1 AND source NOT IN ('wa_sync', 'phone_human') AND at >= ? ORDER BY id DESC")
       .all(workspaceId, cutoffIso);
     for (const row of rows) {
       const ms = new Date(row.at).getTime();
@@ -3463,10 +3463,10 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const todayKey = todayKeyBr();
     const todayStartIso = new Date(`${todayKey}T00:00:00-03:00`).toISOString();
 
-    const todayOk = Number(db.prepare('SELECT COUNT(*) AS n FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ?').get(workspaceId, todayStartIso)?.n || 0);
-    const todayFail = Number(db.prepare('SELECT COUNT(*) AS n FROM send_logs WHERE workspace_id = ? AND ok = 0 AND at >= ?').get(workspaceId, todayStartIso)?.n || 0);
+    const todayOk = Number(db.prepare("SELECT COUNT(*) AS n FROM send_logs WHERE workspace_id = ? AND ok = 1 AND source NOT IN ('wa_sync', 'phone_human') AND at >= ?").get(workspaceId, todayStartIso)?.n || 0);
+    const todayFail = Number(db.prepare("SELECT COUNT(*) AS n FROM send_logs WHERE workspace_id = ? AND ok = 0 AND source NOT IN ('wa_sync', 'phone_human') AND at >= ?").get(workspaceId, todayStartIso)?.n || 0);
 
-    const periodLogs = db.prepare('SELECT at, ok, mode FROM send_logs WHERE workspace_id = ? AND at >= ?').all(workspaceId, sinceIso);
+    const periodLogs = db.prepare("SELECT at, ok, mode FROM send_logs WHERE workspace_id = ? AND source NOT IN ('wa_sync', 'phone_human') AND at >= ?").all(workspaceId, sinceIso);
     let periodOk = 0;
     let periodFail = 0;
 
@@ -4552,7 +4552,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     // Silence Sentinel calculation (detect possible disabled partner webhook)
     const silSince = new Date(Date.now() - cfg.alertSilenceHours * 3600_000).toISOString();
     const clicksInSil = Number(db.prepare('SELECT COALESCE(SUM(clicks), 0) AS n FROM tracked_links WHERE workspace_id = ? AND last_clicked_at >= ?').get(workspaceId, silSince)?.n || 0);
-    const sendsInSil = Number(db.prepare('SELECT COUNT(*) AS n FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ?').get(workspaceId, silSince)?.n || 0);
+    const sendsInSil = Number(db.prepare("SELECT COUNT(*) AS n FROM send_logs WHERE workspace_id = ? AND ok = 1 AND source NOT IN ('wa_sync', 'phone_human') AND at >= ?").get(workspaceId, silSince)?.n || 0);
     const paidInSil = Number(db.prepare("SELECT COUNT(*) AS n FROM financial_ledger WHERE workspace_id = ? AND status IN ('confirmed','settled') AND paid_at >= ?").get(workspaceId, silSince)?.n || 0);
     const silenceActive = cfg.enabled && paidInSil === 0 && (clicksInSil >= cfg.alertSilenceClicks || sendsInSil >= cfg.alertSilenceClicks * 2);
 

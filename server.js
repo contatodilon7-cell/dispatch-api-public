@@ -441,7 +441,7 @@ const waManager = createWhatsAppManager({
       const ws = store.getWorkspaceById(workspaceId);
       if (!ws || !Array.isArray(items) || !items.length) return;
       const existingIn = store.listIncomingReplies(ws.id, 300) || [];
-      const existingOut = store.listSendLogs(ws.id, 300) || [];
+      const existingOut = store.recentSendLogs(ws.id, 300) || [];
       const seen = new Set();
       for (const r of existingIn) {
         seen.add(`in:${String(r.phone || '').slice(-8)}:${String(r.createdAt || '').slice(0, 16)}:${String(r.text || '').slice(0, 40)}`);
@@ -4204,7 +4204,7 @@ app.post('/v1/chatbot/conversations/:phone/reply', requireAuth, async (req, res)
         channelId
       );
       loggedMediaKind = kind;
-      loggedText = text || `[${kind}]`;
+      loggedText = text || (kind === 'document' && filename ? `📄 ${filename}` : `[${kind}]`);
       if (result?.ok && (kind === 'image' || kind === 'audio')) {
         const ext = kind === 'image'
           ? (rawMime.includes('png') ? '.png' : rawMime.includes('webp') ? '.webp' : rawMime.includes('gif') ? '.gif' : '.jpg')
