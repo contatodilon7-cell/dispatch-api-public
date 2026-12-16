@@ -608,14 +608,20 @@ body.auth-locked .auth-overlay { display: flex; }
 .auth-art-slot {
   position: absolute;
   left: 39.5833%;
-  top: 63.5%;
+  top: 65.3186%;
   width: 20.8333%;
-  min-height: 21.4461%;
-  max-height: 34%;
+  height: 21.4461%;
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
+  overflow: visible;
   z-index: 3;
+}
+.auth-art-slot:has(.is-register-mode:not([style*="none"])) {
+  top: 63.5%;
+  height: auto;
+  min-height: 21.4461%;
+  max-height: 34%;
+  overflow-y: auto;
 }
 
 .hp-trap {
