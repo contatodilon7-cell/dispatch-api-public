@@ -366,6 +366,7 @@ export function createChatbotEngine({
     }).length;
 
     const hasRecentDispatch72h = allOutForContact.some((o) => {
+      if (o.source === 'wa_sync' || o.source === 'phone_human') return false;
       const ms = Date.parse(o.at || '');
       return Number.isFinite(ms) && Date.now() - ms < 72 * 3600_000;
     });

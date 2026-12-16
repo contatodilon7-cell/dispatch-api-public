@@ -3201,9 +3201,9 @@
           cachedPageBrief: cachedToSend,
         }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.ok) {
-        setCopyGenStatus(data.error || 'Falha ao gerar copy com IA.', 'err');
+        setCopyGenStatus(data.error || `Falha ao gerar copy com IA (HTTP ${r.status}).`, 'err');
         showToast(data.error || 'Falha ao gerar copy.', 'err');
         return;
       }
@@ -3494,9 +3494,9 @@
           cooldownHours: getCooldownHours(),
         }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.ok) {
-        setStatus($('trkPullStatus'), data.error || 'Falha ao puxar do Tracking.', 'err');
+        setStatus($('trkPullStatus'), data.error || `Falha ao puxar do Tracking (HTTP ${r.status}).`, 'err');
         if (r.status === 400) {
           $('trkCfgPanel').style.display = '';
           $('btnToggleTrkCfg').setAttribute('aria-expanded', 'true');
@@ -5044,7 +5044,7 @@
           channelId,
         }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       liveDirectPending = null;
       if (r.ok && data.ok) {
         const vNote = data.voice ? ` (PTT ${data.voice.voiceName} · ${data.voice.seconds}s)` : '';

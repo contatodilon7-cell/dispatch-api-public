@@ -3366,7 +3366,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
     const hasRecentDispatch72h = Boolean(
       db
-        .prepare(`SELECT 1 AS hit FROM send_logs WHERE workspace_id = ? AND ok = 1 AND at >= ? AND ${wherePhone} LIMIT 1`)
+        .prepare(`SELECT 1 AS hit FROM send_logs WHERE workspace_id = ? AND ok = 1 AND source NOT IN ('wa_sync', 'phone_human') AND at >= ? AND ${wherePhone} LIMIT 1`)
         .get(workspaceId, cutoff72h, ...params.slice(1))
     );
 

@@ -2119,7 +2119,7 @@ async function tickWorkspaceCampaign(workspaceId, campaignId) {
       lastError = result.ok ? '' : String(result.response || '');
       if (result.ok) {
         sentDelta = 1;
-        if (activePick.rot.mode !== 'single' && runner.rotState) {
+        if (activePick.rot.mode !== 'single' && runner.rotState && (!activePick.affinityMatched || activePick.channelId === runner.rotState.currentChannelId)) {
           runner.rotState.sentInBlock += 1;
           if (runner.rotState.lastLive) {
             runner.rotState.lastLive.sentInBlock = runner.rotState.sentInBlock;
@@ -5380,7 +5380,11 @@ app.post('/v1/whatsapp/logout', requireAuth, async (req, res) => {
 // ---- Logs ----
 app.get('/v1/logs', requireAuth, (req, res) => {
   const limit = Math.min(250, Math.max(10, Number(req.query.limit) || 80));
-  return res.json({ ok: true, items: store.recentSendLogs(req.ctx.workspace.id, limit) });
+  const items = store
+    .recentSendLogs(req.ctx.workspace.id, Math.min(500, limit * 2))
+    .filter((x) => x.source !== 'wa_sync' && x.source !== 'phone_human')
+    .slice(0, limit);
+  return res.json({ ok: true, items });
 });
 
 app.delete('/v1/logs', requireAuth, (req, res) => {
@@ -7649,7 +7653,8 @@ app.post('/v1/billing/pix/create', requireAuth, async (req, res) => {
       payerName = ws.name;
     }
 
-    if (item.kind === 'credits' && req.ctx.user?.role !== 'admin') {
+    const isAdminOwner = req.ctx.user?.role === 'admin' && !req.ctx.impersonating?.active;
+    if (item.kind === 'credits' && !isAdminOwner) {
       const planCheck = store.checkWorkspacePlanStatus(targetWs);
       if (!planCheck.active) {
         return res.status(400).json({
@@ -7658,7 +7663,7 @@ app.post('/v1/billing/pix/create', requireAuth, async (req, res) => {
         });
       }
     }
-    if (item.kind === 'plan' && req.ctx.user?.role !== 'admin' && !req.body?.confirmDowngrade) {
+    if (item.kind === 'plan' && !isAdminOwner && !req.body?.confirmDowngrade) {
       const planCheck = store.checkWorkspacePlanStatus(targetWs);
       const curTier = resolvePlanTierLevel({ workspace: targetWs, user: { role: 'client' } });
       if (planCheck.active && curTier > Number(item.tierLevel || 0)) {
@@ -7680,11 +7685,10 @@ app.post('/v1/billing/pix/create', requireAuth, async (req, res) => {
 
     const mpToken = String(cfg.mpAccessToken || process.env.MP_ACCESS_TOKEN || '').trim();
     if (!mpToken) {
-      const isAdminCaller = req.ctx.user?.role === 'admin' && !req.ctx.impersonating;
-      return res.status(isAdminCaller ? 400 : 503).json({
+      return res.status(isAdminOwner ? 400 : 503).json({
         ok: false,
         code: 'PIX_UNAVAILABLE',
-        error: isAdminCaller
+        error: isAdminOwner
           ? 'Access Token do Mercado Pago não configurado (cole em Contas → Cobrança Automática).'
           : 'Pagamento Pix automático temporariamente indisponível. Fale com o suporte para ativar seu plano agora.',
       });
@@ -7736,7 +7740,7 @@ app.post('/v1/billing/pix/create', requireAuth, async (req, res) => {
       item,
     });
   } catch (err) {
-    const isAdminCaller = req.ctx.user?.role === 'admin' && !req.ctx.impersonating;
+    const isAdminCaller = req.ctx.user?.role === 'admin' && !req.ctx.impersonating?.active;
     const rawMsg = String(err?.message || '');
     const safeMsg = !isAdminCaller && /contas|token|mercado pago|cobrança automática/i.test(rawMsg)
       ? 'Não foi possível gerar o Pix agora. Tente novamente em instantes ou chame o suporte.'
