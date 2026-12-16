@@ -898,6 +898,41 @@ function getWorkspaceAiPublicStatus(workspaceId) {
   };
 }
 
+function assertSafeExternalUrl(rawUrl, label = 'URL') {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  let u;
+  try {
+    u = new URL(s);
+  } catch {
+    throw new Error(`${label} inválida.`);
+  }
+  if (!['http:', 'https:'].includes(u.protocol)) {
+    throw new Error(`${label} deve usar http:// ou https://.`);
+  }
+  const host = String(u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    !host
+    || host === 'localhost'
+    || host === '0.0.0.0'
+    || host === '::1'
+    || host === '::'
+    || host.endsWith('.local')
+    || host.endsWith('.internal')
+    || host.endsWith('.localhost')
+    || /^127\./.test(host)
+    || /^10\./.test(host)
+    || /^192\.168\./.test(host)
+    || /^169\.254\./.test(host)
+    || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    || /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(host)
+    || /^(fc|fd|fe80)/i.test(host)
+  ) {
+    throw new Error(`${label} não pode apontar para endereço interno ou local.`);
+  }
+  return u.toString();
+}
+
 function saveWorkspaceAiConfig(workspaceId, { provider, apiKey, model, baseUrl }) {
   const prev = store.kvGet(workspaceId, 'ai_config')?.value || {};
   let prov = AI_PROVIDERS[provider] ? provider : (prev.provider || 'free_auto');
@@ -916,7 +951,8 @@ function saveWorkspaceAiConfig(workspaceId, { provider, apiKey, model, baseUrl }
   if (!meta.noKeyRequired && !cleanKey) {
     throw new Error('Informe a API Key do provedor (ou escolha "IA Grátis Dispatch" que funciona sem chave).');
   }
-  const cleanBase = prov === 'custom' ? String(baseUrl || prev.baseUrl || '').trim() : meta.baseUrl;
+  const rawBase = prov === 'custom' ? String(baseUrl || prev.baseUrl || '').trim() : meta.baseUrl;
+  const cleanBase = prov === 'custom' && rawBase ? assertSafeExternalUrl(rawBase, 'Endpoint URL da IA') : rawBase;
   if (prov === 'custom' && !cleanBase) {
     throw new Error('Para provedor Custom/Ollama, informe a URL do endpoint OpenAI-compatível.');
   }
@@ -980,22 +1016,43 @@ function getWorkspaceTrackingPublicStatus(workspaceId) {
 // ---- Voice Engine Config & Dynamic Audio Dispatch Helpers ----
 function getWorkspaceVoiceEngineConfig(workspaceId) {
   const saved = store.kvGet(workspaceId, 'voice_engine_config')?.value || {};
+  const isAdminWs = workspaceId === ADMIN_WORKSPACE_ID;
   return {
     ...DEFAULT_VOICE_ENGINE_CONFIG,
     ...saved,
-    hfToken: String(saved.hfToken || process.env.HF_TOKEN || '').trim(),
-    customUrl: String(saved.customUrl || process.env.VOICE_CUSTOM_URL || '').trim(),
-    customApiKey: String(saved.customApiKey || process.env.VOICE_CUSTOM_KEY || '').trim(),
-    elevenLabsKey: String(saved.elevenLabsKey || process.env.ELEVENLABS_API_KEY || '').trim(),
-    fishAudioKey: String(saved.fishAudioKey || process.env.FISH_AUDIO_API_KEY || '').trim(),
+    hfToken: String(saved.hfToken || (isAdminWs ? process.env.HF_TOKEN : '') || '').trim(),
+    customUrl: String(saved.customUrl || (isAdminWs ? process.env.VOICE_CUSTOM_URL : '') || '').trim(),
+    customApiKey: String(saved.customApiKey || (isAdminWs ? process.env.VOICE_CUSTOM_KEY : '') || '').trim(),
+    elevenLabsKey: String(saved.elevenLabsKey || (isAdminWs ? process.env.ELEVENLABS_API_KEY : '') || '').trim(),
+    fishAudioKey: String(saved.fishAudioKey || (isAdminWs ? process.env.FISH_AUDIO_API_KEY : '') || '').trim(),
     // Opt-in only: old installs had fallbackToNeural:true which silently swapped clones for stock Edge voices
     fallbackToNeural: saved.fallbackToNeural === true,
   };
 }
 
-async function getWorkspaceVoiceEnginePublicStatus(workspaceId) {
+async function getWorkspaceVoiceEnginePublicStatus(workspaceId, { isAdminOwner = false } = {}) {
   const cfg = getWorkspaceVoiceEngineConfig(workspaceId);
   const ffmpegOk = await hasFfmpeg();
+  if (!isAdminOwner) {
+    return {
+      engineMode: 'auto_opensource',
+      hfTokenHint: '',
+      hasHfToken: false,
+      customUrl: '',
+      customModel: '',
+      hasCustomKey: false,
+      hasElevenLabsKey: false,
+      elevenLabsKeyHint: '',
+      hasFishAudioKey: false,
+      fishAudioKeyHint: '',
+      defaultMicProfile: cfg.defaultMicProfile || 'celular_limpo',
+      defaultStyle: cfg.defaultStyle || 'natural',
+      defaultLang: cfg.defaultLang || 'auto',
+      defaultDeliveryMode: cfg.defaultDeliveryMode || 'audio_plus_links',
+      fallbackToNeural: cfg.fallbackToNeural === true,
+      ffmpegAvailable: ffmpegOk,
+    };
+  }
   return {
     engineMode: cfg.engineMode || 'auto_opensource',
     hfTokenHint: cfg.hfToken ? maskSecret(cfg.hfToken) : '',
@@ -1172,6 +1229,17 @@ function lockClientPanelTheme(cfg) {
     ...base,
     ...OFFICIAL_ART,
     bgSrc: bg,
+    title: 'DISPATCH',
+    tag: '',
+    motto: 'ORDEM E PROGRESSO',
+    logoPreset: 'anon-br',
+    customLogo: '',
+    logoFrame: 'tatico',
+    logoSize: 36,
+    symbolPack: 'anon-br',
+    fontPack: 'tatico',
+    mottoStyle: 'flag-tricolor',
+    flagBar: 'brasil',
     layout,
     consoleWidth,
     consoleAutoHover: base.consoleAutoHover === true,
@@ -1180,7 +1248,7 @@ function lockClientPanelTheme(cfg) {
     posY: clampNum(base.posY, 0, 100, 50),
     bright: clampNum(base.bright, 30, 125, 100),
     scrim: clampNum(base.scrim, 0, 85, 14),
-    stageOverlay: base.stageOverlay === 'limpo' ? 'limpo' : 'checker',
+    stageOverlay: 'checker',
     stealthMode: base.stealthMode === true,
   };
 }
@@ -3108,7 +3176,7 @@ app.get('/v1/panel-config', (req, res) => {
   if (!ctx) return res.json({ ok: true, config: null });
   const wsId = ctx.workspace.id;
   const ownsArt = ctx.user.role === 'admin' && !ctx.impersonating?.active;
-  const saved = store.kvGet(wsId, 'panel_theme') || (wsId !== ADMIN_WORKSPACE_ID ? store.kvGet(ADMIN_WORKSPACE_ID, 'panel_theme') : null);
+  const saved = store.kvGet(wsId, 'panel_theme');
   const rawCfg = saved?.value || null;
   const config = rawCfg && typeof rawCfg === 'object' && !Array.isArray(rawCfg)
     ? { ...rawCfg, bgSrc: normalizeDispatchArtUrl(rawCfg.bgSrc) }
@@ -3836,7 +3904,7 @@ app.get('/v1/replies', requireAuth, (req, res) => {
   return res.json({ ok: true, items: store.listIncomingReplies(req.ctx.workspace.id, limit) });
 });
 
-app.post('/v1/whatsapp/simulate-reply', requireAuth, async (req, res) => {
+app.post('/v1/whatsapp/simulate-reply', requireAuth, requireAdmin, async (req, res) => {
   try {
     const ws = req.ctx.workspace;
     const cfg = readConfig();
@@ -3970,8 +4038,9 @@ app.delete('/v1/media/:id', requireAuth, (req, res) => {
 app.get('/v1/voices', requireAuth, async (req, res) => {
   try {
     const wsId = req.ctx.workspace.id;
+    const isAdminOwner = req.ctx.user.role === 'admin' && !req.ctx.impersonating?.active;
     const profiles = store.listVoiceProfiles(wsId);
-    const engine = await getWorkspaceVoiceEnginePublicStatus(wsId);
+    const engine = await getWorkspaceVoiceEnginePublicStatus(wsId, { isAdminOwner });
     return res.json({
       ok: true,
       profiles,
@@ -4079,7 +4148,7 @@ app.get('/v1/voices/temp-ref/:token', (req, res) => {
   return res.send(buf);
 });
 
-app.get('/v1/voices/colab-notebook', requireAuth, (_req, res) => {
+app.get('/v1/voices/colab-notebook', requireAuth, requireAdmin, (_req, res) => {
   res.setHeader('Content-Type', 'application/x-ipynb+json; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="Dispatch-Chatterbox-GPU-Gratis.ipynb"');
   res.setHeader('Cache-Control', 'no-store');
@@ -4089,25 +4158,31 @@ app.get('/v1/voices/colab-notebook', requireAuth, (_req, res) => {
 app.post('/v1/voices/config', requireAuth, async (req, res) => {
   try {
     const wsId = req.ctx.workspace.id;
+    const isAdminOwner = req.ctx.user.role === 'admin' && !req.ctx.impersonating?.active;
     const prev = store.kvGet(wsId, 'voice_engine_config')?.value || {};
     const body = req.body || {};
     const allowedModes = ['auto_opensource', 'xtts_free', 'chatterbox_hf', 'edge_neural', 'self_hosted', 'fish_audio', 'elevenlabs'];
+    let nextCustomUrl = prev.customUrl || '';
+    if (isAdminOwner && body.customUrl !== undefined) {
+      const rawUrl = String(body.customUrl).trim().slice(0, 400);
+      nextCustomUrl = rawUrl ? assertSafeExternalUrl(rawUrl, 'Endpoint URL de voz') : '';
+    }
     const next = {
       ...DEFAULT_VOICE_ENGINE_CONFIG,
       ...prev,
-      engineMode: allowedModes.includes(String(body.engineMode)) ? String(body.engineMode) : (prev.engineMode || 'auto_opensource'),
-      hfToken: body.hfToken !== undefined
+      engineMode: isAdminOwner && allowedModes.includes(String(body.engineMode)) ? String(body.engineMode) : (prev.engineMode || 'auto_opensource'),
+      hfToken: isAdminOwner && body.hfToken !== undefined
         ? (String(body.hfToken).trim() || (body.clearHfToken ? '' : prev.hfToken || ''))
         : (prev.hfToken || ''),
-      customUrl: body.customUrl !== undefined ? String(body.customUrl).trim().slice(0, 400) : (prev.customUrl || ''),
-      customModel: body.customModel !== undefined ? String(body.customModel).trim().slice(0, 80) : (prev.customModel || 'chatterbox'),
-      customApiKey: body.customApiKey !== undefined
+      customUrl: nextCustomUrl,
+      customModel: isAdminOwner && body.customModel !== undefined ? String(body.customModel).trim().slice(0, 80) : (prev.customModel || 'chatterbox'),
+      customApiKey: isAdminOwner && body.customApiKey !== undefined
         ? (String(body.customApiKey).trim() || (body.clearCustomKey ? '' : prev.customApiKey || ''))
         : (prev.customApiKey || ''),
-      elevenLabsKey: body.elevenLabsKey !== undefined
+      elevenLabsKey: isAdminOwner && body.elevenLabsKey !== undefined
         ? (String(body.elevenLabsKey).trim() || (body.clearElevenKey ? '' : prev.elevenLabsKey || ''))
         : (prev.elevenLabsKey || ''),
-      fishAudioKey: body.fishAudioKey !== undefined
+      fishAudioKey: isAdminOwner && body.fishAudioKey !== undefined
         ? (String(body.fishAudioKey).trim() || (body.clearFishKey ? '' : prev.fishAudioKey || ''))
         : (prev.fishAudioKey || ''),
       defaultMicProfile: MIC_PROFILES[body.defaultMicProfile] ? body.defaultMicProfile : (prev.defaultMicProfile || 'whatsapp_real'),
@@ -4118,14 +4193,14 @@ app.post('/v1/voices/config', requireAuth, async (req, res) => {
         : (prev.defaultDeliveryMode || 'audio_plus_links'),
       fallbackToNeural: body.fallbackToNeural !== undefined ? Boolean(body.fallbackToNeural) : (prev.fallbackToNeural === true),
     };
-    if (body.clearHfToken) next.hfToken = '';
-    if (body.clearCustomKey) next.customApiKey = '';
-    if (body.clearElevenKey) next.elevenLabsKey = '';
-    if (body.clearFishKey) next.fishAudioKey = '';
+    if (isAdminOwner && body.clearHfToken) next.hfToken = '';
+    if (isAdminOwner && body.clearCustomKey) next.customApiKey = '';
+    if (isAdminOwner && body.clearElevenKey) next.elevenLabsKey = '';
+    if (isAdminOwner && body.clearFishKey) next.fishAudioKey = '';
 
     store.kvSet(wsId, 'voice_engine_config', next);
-    audit(req, 'VOICE_ENGINE_CONFIG', next.engineMode, `mic=${next.defaultMicProfile}, lang=${next.defaultLang}`);
-    return res.json({ ok: true, engine: await getWorkspaceVoiceEnginePublicStatus(wsId) });
+    audit(req, 'VOICE_ENGINE_CONFIG', isAdminOwner ? next.engineMode : 'voice_prefs', `mic=${next.defaultMicProfile}, lang=${next.defaultLang}`);
+    return res.json({ ok: true, engine: await getWorkspaceVoiceEnginePublicStatus(wsId, { isAdminOwner }) });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err?.message || String(err) });
   }
@@ -4510,10 +4585,23 @@ app.post('/v1/logs/clear', requireAuth, (req, res) => {
 
 // ---- Dual AI Config (Workspace) ----
 app.get('/v1/ai/config', requireAuth, (req, res) => {
-  return res.json({ ok: true, ...getWorkspaceAiPublicStatus(req.ctx.workspace.id) });
+  const isAdminOwner = req.ctx.user.role === 'admin' && !req.ctx.impersonating?.active;
+  const status = getWorkspaceAiPublicStatus(req.ctx.workspace.id);
+  if (!isAdminOwner) {
+    return res.json({
+      ok: true,
+      configured: status.configured,
+      source: status.source === 'panel' ? 'platform' : status.source,
+      usesQuota: status.usesQuota,
+      quotaExceeded: status.quotaExceeded,
+      quota: status.quota,
+      platformAiAvailable: status.platformAiAvailable,
+    });
+  }
+  return res.json({ ok: true, ...status });
 });
 
-app.post('/v1/ai/config', requireAuth, (req, res) => {
+app.post('/v1/ai/config', requireAuth, requireAdmin, (req, res) => {
   try {
     const status = saveWorkspaceAiConfig(req.ctx.workspace.id, {
       provider: req.body?.provider,
@@ -4527,12 +4615,12 @@ app.post('/v1/ai/config', requireAuth, (req, res) => {
   }
 });
 
-app.delete('/v1/ai/config', requireAuth, (req, res) => {
+app.delete('/v1/ai/config', requireAuth, requireAdmin, (req, res) => {
   store.kvDelete(req.ctx.workspace.id, 'ai_config');
   return res.json({ ok: true, ...getWorkspaceAiPublicStatus(req.ctx.workspace.id) });
 });
 
-app.post('/v1/ai/test', requireAuth, async (req, res) => {
+app.post('/v1/ai/test', requireAuth, requireAdmin, async (req, res) => {
   try {
     let aiCfg = resolveWorkspaceAi(req.ctx.workspace.id);
     const reqProv = AI_PROVIDERS[req.body?.provider] ? req.body.provider : null;
@@ -4767,16 +4855,17 @@ app.post('/v1/templates', requireAuth, (req, res) => {
 });
 
 // ---- Tracking Bridge (Noctra / Compatible Pull) ----
-app.get('/v1/tracking/config', requireAuth, (req, res) => {
+app.get('/v1/tracking/config', requireAuth, requireAdmin, (req, res) => {
   return res.json({ ok: true, ...getWorkspaceTrackingPublicStatus(req.ctx.workspace.id) });
 });
 
-app.post('/v1/tracking/config', requireAuth, (req, res) => {
+app.post('/v1/tracking/config', requireAuth, requireAdmin, (req, res) => {
   try {
     const wsId = req.ctx.workspace.id;
     const prev = store.kvGet(wsId, 'tracking_config')?.value || {};
     const url = cleanBaseUrl(req.body?.baseUrl || prev.baseUrl || '');
     if (!url) throw new Error('Informe uma URL válida do painel de tracking (https://...).');
+    assertSafeExternalUrl(url, 'URL do tracking');
     const tok = req.body?.token !== undefined && String(req.body.token).trim()
       ? String(req.body.token).trim()
       : String(prev.token || (wsId === ADMIN_WORKSPACE_ID ? process.env.TRACKING_SYNC_TOKEN || '' : '')).trim();
@@ -4788,7 +4877,7 @@ app.post('/v1/tracking/config', requireAuth, (req, res) => {
   }
 });
 
-app.delete('/v1/tracking/config', requireAuth, (req, res) => {
+app.delete('/v1/tracking/config', requireAuth, requireAdmin, (req, res) => {
   store.kvDelete(req.ctx.workspace.id, 'tracking_config');
   return res.json({ ok: true, ...getWorkspaceTrackingPublicStatus(req.ctx.workspace.id) });
 });
@@ -4835,7 +4924,7 @@ async function fetchTrackingEndpoint(workspaceId, queryObj) {
   }
 }
 
-app.get('/v1/tracking/offers', requireAuth, async (req, res) => {
+app.get('/v1/tracking/offers', requireAuth, requireAdmin, async (req, res) => {
   try {
     const data = await fetchTrackingEndpoint(req.ctx.workspace.id, { metaOnly: '1' });
     return res.json({ ok: true, offers: data.offers || [], generatedAt: data.generatedAt || '' });
@@ -4844,7 +4933,7 @@ app.get('/v1/tracking/offers', requireAuth, async (req, res) => {
   }
 });
 
-app.post('/v1/tracking/pull', requireAuth, async (req, res) => {
+app.post('/v1/tracking/pull', requireAuth, requireAdmin, async (req, res) => {
   try {
     const wsId = req.ctx.workspace.id;
     const days = req.body?.days !== undefined ? Number(req.body.days) : 7;
@@ -5218,7 +5307,7 @@ app.get('/v1/webhooks/events', requireAuth, (req, res) => {
   });
 });
 
-app.post('/v1/webhooks/simulate', requireAuth, (req, res) => {
+app.post('/v1/webhooks/simulate', requireAuth, requireAdmin, (req, res) => {
   const ws = store.getWorkspaceById(req.ctx.workspace.id);
   const preset = String(req.body?.preset || 'kiwify_pix');
   const simPhone = String(req.body?.phone || '5511999991111');
@@ -6139,10 +6228,25 @@ app.get('/v1/overview', requireAuth, (req, res) => {
 });
 
 app.get('/v1/audit', requireAuth, (req, res) => {
-  const isAdmin = req.ctx.user.role === 'admin' && !req.ctx.impersonating?.active;
-  const wsFilter = isAdmin ? String(req.query.workspaceId || '').trim() : req.ctx.workspace.id;
+  const isAdminOwner = req.ctx.user.role === 'admin' && !req.ctx.impersonating?.active;
+  const wsFilter = isAdminOwner ? String(req.query.workspaceId || '').trim() : req.ctx.workspace.id;
   const limit = Math.min(200, Math.max(10, Number(req.query.limit) || 80));
-  return res.json({ ok: true, items: store.listAuditLogs({ workspaceId: wsFilter, limit }) });
+  const rawItems = store.listAuditLogs({ workspaceId: wsFilter, limit });
+  if (isAdminOwner) {
+    return res.json({ ok: true, items: rawItems });
+  }
+  const hiddenActionRx = /^(ADMIN_|IMPERSONATE_|BILLING_CONFIG_|SECURITY_|DB_BACKUP_|CLOUD_BACKUP_)/i;
+  const items = rawItems
+    .filter((it) => String(it.actorRole || '').toLowerCase() !== 'admin' && !hiddenActionRx.test(String(it.action || '')))
+    .map((it) => ({
+      id: it.id,
+      action: it.action,
+      target: it.target,
+      detail: it.detail,
+      actorEmail: it.actorEmail,
+      at: it.at,
+    }));
+  return res.json({ ok: true, items });
 });
 
 // ---- Admin Endpoints (Client Accounts & Platform Master AI) ----

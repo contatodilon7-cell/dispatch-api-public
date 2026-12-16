@@ -349,9 +349,12 @@
     }
     const label = sessionBrandLabel(meData);
     window.__dispatchSessionTag = label;
-    if (!el || !label) return;
-    el.textContent = label;
-    el.style.display = '';
+    if (el && label) {
+      el.textContent = label;
+      el.style.display = '';
+    }
+    if ($('stageSigilTag')) $('stageSigilTag').textContent = label || 'DISPATCH';
+    if ($('stageRibbonTag')) $('stageRibbonTag').textContent = label || 'DISPATCH';
   }
 
   function openPlansAndPackages() {
@@ -449,7 +452,6 @@
     ]).catch(() => {});
 
     maybeOpenClaimLogin(meData);
-    if (!isAdminOwner) openPlansAndPackages();
 
     if (secPollTimer) clearInterval(secPollTimer);
     if (isAdmin) {

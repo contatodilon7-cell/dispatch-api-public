@@ -182,6 +182,9 @@
   }
 
   function activeCloneMotorLabel() {
+    if (!document.body.classList.contains('is-theme-owner')) {
+      return 'Motor Neural de Clonagem';
+    }
     const e = voiceState.engine || {};
     if (e.customUrl && (e.engineMode === 'self_hosted' || e.engineMode === 'auto_opensource')) {
       return 'Colab GPU / Servidor Próprio';
@@ -535,10 +538,13 @@
       $('vsVoiceSelect')?.focus();
       return null;
     }
+    const isOwner = document.body.classList.contains('is-theme-owner');
     setSt(
       $('vsSynthStatus'),
       isClone
-        ? 'Clonando SUA voz real (Chatterbox Multilingual / XTTS-v2 · 5–25s). Não usa voz do catálogo...'
+        ? (isOwner
+          ? 'Clonando SUA voz real (Chatterbox Multilingual / XTTS-v2 · 5–25s). Não usa voz do catálogo...'
+          : 'Gerando áudio na SUA voz clonada (5–25s)...')
         : statusMsg,
       'warn',
     );
@@ -969,13 +975,13 @@
     }
     const del = e.target.closest('[data-vs-del]');
     if (del) {
-      if (!confirm('Excluir permanentemente esta voz clonada criptografada da VPS?')) return;
+      if (!confirm('Excluir permanentemente esta voz clonada?')) return;
       const { res, data } = await apiFetch(`/v1/voices/${encodeURIComponent(del.dataset.vsDel)}`, { method: 'DELETE' });
       if (res.ok && data.ok) {
         voiceState.profiles = data.profiles || [];
         populateAllVoiceSelects();
         renderClonedProfilesList();
-        toast('Voz removida da VPS.', 'ok');
+        toast('Voz removida.', 'ok');
       }
     }
   });
@@ -1068,7 +1074,7 @@
       if ($('vsCfgElevenKey')) $('vsCfgElevenKey').value = '';
       applyEngineConfigToForm();
       populateAllVoiceSelects();
-      setSt($('vsEngineCfgStatus'), 'Configuração open-source salva na VPS.', 'ok');
+      setSt($('vsEngineCfgStatus'), 'Configuração do motor salva.', 'ok');
       toast('Motor de voz atualizado.', 'ok');
     } else {
       setSt($('vsEngineCfgStatus'), data.error || 'Falha ao salvar.', 'err');

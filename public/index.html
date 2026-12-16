@@ -15,7 +15,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp?v=2" />
   <link rel="stylesheet" href="/styles.css?v=24" />
-  <link rel="stylesheet" href="/hybrid.css?v=71" />
+  <link rel="stylesheet" href="/hybrid.css?v=72" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
@@ -34,7 +34,7 @@
       <div class="brand-titles">
         <div class="brand-main-row">
           <h1 class="brand-name" id="brandTitleEl">DISPATCH</h1>
-          <span class="brand-badge" id="brandTagEl">(J) · YUBA</span>
+          <span class="brand-badge" id="brandTagEl" style="display:none"></span>
         </div>
         <div class="brand-motto" id="brandMottoEl" aria-label="Ordem e Progresso"></div>
       </div>
@@ -64,7 +64,7 @@
       </div>
 
       <button id="btnAccountMenu" class="user-chip-btn" type="button" style="display:none" title="Minha conta e senha">
-        <span id="userRoleTag" class="user-role-tag">ADMIN</span>
+        <span id="userRoleTag" class="user-role-tag is-client">CONTA</span>
         <span id="userChipName" class="user-chip-name">Conta</span>
       </button>
 
@@ -384,14 +384,14 @@
       <div class="stage-visual-area">
         <div class="stage-canvas">
           <img id="stageImg" class="stage-img" alt="Arte oficial do painel Dispatch Ordem e Progresso" />
-          <script src="/boot-art.js?v=7"></script>
+          <script src="/boot-art.js?v=8"></script>
           <div class="stage-scrim"></div>
           <div class="stage-empty-badge" id="stageEmptyTitle">DISPATCH</div>
 
           <div class="stage-sigil" aria-hidden="true">
             <div id="stageSigilLogo" class="stage-sigil-logo"></div>
             <div class="stage-sigil-copy">
-              <span id="stageSigilTag" class="stage-sigil-tag">(J) · YUBA</span>
+              <span id="stageSigilTag" class="stage-sigil-tag">DISPATCH</span>
               <span id="stageSigilMotto" class="stage-sigil-motto"></span>
             </div>
           </div>
@@ -473,7 +473,7 @@
           <div class="stage-ribbon-left">
             <span id="stageRibbonMotto" class="stage-ribbon-motto"></span>
           </div>
-          <span id="stageRibbonTag" class="stage-ribbon-tag">(J) · YUBA</span>
+          <span id="stageRibbonTag" class="stage-ribbon-tag">DISPATCH</span>
         </div>
 
         <div class="telemetry-dock" aria-label="Indicadores em tempo real">
@@ -1594,8 +1594,8 @@
                 <span class="toggle-label">Reescrever com IA</span>
               </label>
               <div class="hybrid-ai-right">
-                <span id="aiStatusBadge" class="ai-pill ok">IA grátis ativa</span>
-                <button id="btnToggleAiConfig" class="link-btn" type="button" aria-expanded="false" aria-controls="aiConfigPanel">Configurar IA</button>
+                <span id="aiStatusBadge" class="ai-pill ok">IA ativa</span>
+                <button id="btnToggleAiConfig" class="link-btn theme-owner-only" type="button" aria-expanded="false" aria-controls="aiConfigPanel">Configurar IA</button>
               </div>
             </div>
 
@@ -1627,7 +1627,7 @@
               <p class="helper">Preserva valores, datas e links do texto-base. Se a IA falhar ou atingir cota, envia o texto com variáveis + spintax.</p>
             </div>
 
-            <div id="aiConfigPanel" class="ai-config-panel" style="display:none">
+            <div id="aiConfigPanel" class="ai-config-panel theme-owner-only" style="display:none">
               <div class="ai-config-head">
                 <span>Motor de IA (já vem com IA Grátis Embutida · chave própria é opcional)</span>
                 <span id="aiConfigSource" class="field-meta">IA grátis embutida</span>
@@ -1893,7 +1893,7 @@
           <div class="sub-tabs sec-sub-tabs" role="tablist" aria-label="Módulos do estúdio de voz">
             <button class="sub-tab-btn" type="button" role="tab" data-vs-sub="synth" aria-selected="true">Gerar &amp; Testar</button>
             <button class="sub-tab-btn" type="button" role="tab" data-vs-sub="voices" aria-selected="false">Clonar &amp; Vozes (<span id="vsClonedCount">0</span>)</button>
-            <button class="sub-tab-btn" type="button" role="tab" data-vs-sub="engine" aria-selected="false">Configurações</button>
+            <button class="sub-tab-btn theme-owner-only" type="button" role="tab" data-vs-sub="engine" aria-selected="false">Configurações</button>
           </div>
 
           <!-- VOICE SUB 1: SYNTHESIZE & TEST -->
@@ -2185,7 +2185,7 @@
           </div>
 
           <!-- VOICE SUB 3: OPEN-SOURCE ENGINE SETTINGS -->
-          <div id="vsPaneEngine" style="display:none">
+          <div id="vsPaneEngine" class="theme-owner-only" style="display:none">
             <div class="panel-box">
               <div class="panel-box-head">
                 <strong>Configurações do Motor de Voz (Grátis por padrão)</strong>
@@ -2294,7 +2294,7 @@
             <div class="section-title-wrap">
               <h2>Bases &amp; Blacklist</h2>
             </div>
-            <span class="section-meta" id="basesSummaryMeta">DB salvo na VPS</span>
+            <span class="section-meta" id="basesSummaryMeta">Salvo na nuvem</span>
           </div>
 
           <div class="sub-tabs" role="tablist">
@@ -2330,7 +2330,7 @@
                 <textarea id="baseCsvInput" class="mono" style="min-height:84px" placeholder="5511999991111;Dr. Marcos;prospeccao;Clínica Centro"></textarea>
               </div>
               <div class="btn-row">
-                <button id="btnSaveBase" class="btn btn-primary btn-sm" type="button">Salvar base no DB</button>
+                <button id="btnSaveBase" class="btn btn-primary btn-sm" type="button">Salvar base</button>
                 <span id="baseSaveStatus" class="inline-status"></span>
               </div>
             </div>
@@ -2858,7 +2858,7 @@
             </div>
           </div>
 
-          <div class="panel-box">
+          <div class="panel-box theme-owner-only">
             <div class="panel-box-head"><strong>Simular evento (teste / demonstração ao vivo)</strong></div>
             <div class="wh-sim-row">
               <select id="whSimPreset">
@@ -2936,7 +2936,7 @@
               <span class="sec-ico" data-sym="canal" aria-hidden="true"></span>
               <h2>Canais WhatsApp</h2>
             </div>
-            <span class="section-meta" id="waTransportLabel">Baileys QR</span>
+            <span class="section-meta" id="waTransportLabel">Conexão QR</span>
           </div>
 
           <div class="panel-box" style="margin-bottom:12px">
@@ -4001,7 +4001,7 @@
         </div>
       </div>
 
-      <div class="drawer-group stealth-hide-section">
+      <div class="drawer-group theme-owner-only stealth-hide-section">
         <h3 class="drawer-group-title">Logo, símbolos e identidade BR</h3>
 
         <span class="drawer-sub-label" style="margin-top:0">Emblema / Logo (Anônimo &amp; Brasil)</span>
@@ -4105,7 +4105,7 @@
         <h3 class="drawer-group-title">Ajuste da arte</h3>
         <div class="art-live-frame" aria-hidden="true">
           <img id="artLivePreview" class="art-live-img" alt="" />
-          <script src="/boot-art.js?v=7"></script>
+          <script src="/boot-art.js?v=8"></script>
           <div class="art-live-scrim"></div>
           <div class="art-live-glass"><span>Vidro do console</span></div>
         </div>
@@ -4244,7 +4244,7 @@
           </button>
           <button class="swatch-btn" type="button" data-theme-opt="ouro-yuba" aria-pressed="false">
             <span class="swatch-dot" style="background:linear-gradient(135deg,#F5C814 60%,#111 60%)"></span>
-            Ouro Yuba
+            Ouro Tático
           </button>
           <button class="swatch-btn" type="button" data-theme-opt="nocturne" aria-pressed="false">
             <span class="swatch-dot" style="background:linear-gradient(135deg,#18C964 55%,#062614 55%)"></span>
@@ -4282,7 +4282,7 @@
 
     <div class="drawer-foot">
       <button id="btnResetTheme" class="btn btn-secondary" type="button">Restaurar padrão</button>
-      <button id="btnSaveServerTheme" class="btn btn-primary" type="button">Salvar na VPS</button>
+      <button id="btnSaveServerTheme" class="btn btn-primary" type="button">Salvar preferências</button>
     </div>
   </aside>
 
@@ -4552,8 +4552,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=66" defer></script>
-  <script src="/workspace.js?v=45" defer></script>
-  <script src="/voice-studio.js?v=14" defer></script>
+  <script src="/app.js?v=67" defer></script>
+  <script src="/workspace.js?v=46" defer></script>
+  <script src="/voice-studio.js?v=15" defer></script>
 </body>
 </html>

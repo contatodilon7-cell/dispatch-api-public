@@ -1107,6 +1107,7 @@ html[data-font="brutal"] .tab-btn {
     padding: 0 7px;
   }
 }
+html[data-layout="wide"] #view-acerto.is-admin-hidden,
 html[data-layout="wide"] #view-contas.is-admin-hidden,
 html[data-layout="wide"] #view-seguranca.is-admin-hidden { display: none !important; }
 

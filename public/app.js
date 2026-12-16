@@ -651,6 +651,17 @@
       ...stored,
       ...OFFICIAL_ART,
       bgSrc: clientBg,
+      title: 'DISPATCH',
+      tag: '',
+      motto: 'ORDEM E PROGRESSO',
+      logoPreset: 'anon-br',
+      customLogo: '',
+      logoFrame: 'tatico',
+      logoSize: 36,
+      symbolPack: 'anon-br',
+      fontPack: 'tatico',
+      mottoStyle: 'flag-tricolor',
+      flagBar: 'brasil',
       layout,
       consoleWidth,
       consoleAutoHover: stored.consoleAutoHover === true,
@@ -659,7 +670,7 @@
       posY: clampNum(stored.posY, 0, 100, 50),
       bright: clampNum(stored.bright, 30, 125, 100),
       scrim: clampNum(stored.scrim, 0, 85, 14),
-      stageOverlay: stored.stageOverlay === 'limpo' ? 'limpo' : 'checker',
+      stageOverlay: 'checker',
       stealthMode: Boolean(stored.stealthMode),
     };
   }
@@ -805,11 +816,11 @@
     $('stageEmptyTitle').textContent = t;
     if ($('authCardTitle')) $('authCardTitle').textContent = t;
     const sessionTag = String(window.__dispatchSessionTag || '').trim();
-    const shownTag = isStealth ? 'CRM' : (sessionTag || tag);
+    const shownTag = isStealth ? 'CRM' : (sessionTag || (themeOwner ? tag : ''));
     $('brandTagEl').textContent = shownTag;
     $('brandTagEl').style.display = shownTag ? '' : 'none';
-    $('stageSigilTag').textContent = tag || t;
-    $('stageRibbonTag').textContent = tag || t;
+    $('stageSigilTag').textContent = shownTag || t;
+    $('stageRibbonTag').textContent = shownTag || t;
 
     const mottoEl = $('brandMottoEl');
     if (motto && !isStealth) {
@@ -979,6 +990,9 @@
     if (name === 'pacotes') {
       name = 'plano';
       targetSub = 'pacotes';
+    }
+    if (['acerto', 'contas', 'seguranca'].includes(name) && $('tab-' + name)?.classList.contains('is-hidden')) {
+      name = 'disparo';
     }
     if (document.body.classList.contains('account-locked') && name !== 'plano') {
       showToast('Escolha um plano ou um pacote de créditos para liberar esta aba.', 'warn');
@@ -1617,8 +1631,8 @@
   });
 
   $('btnSaveServerTheme').addEventListener('click', async () => {
-    if (!getKey()) {
-      showToast('Insira a API Key para salvar na VPS.', 'err');
+    if (!sessionAuthed && !getKey()) {
+      showToast('Faça login para salvar suas preferências.', 'err');
       keyGate.classList.add('open');
       quickToken.focus();
       return;
@@ -1637,9 +1651,9 @@
       });
       const data = await r.json();
       if (r.ok && data.ok) {
-        showToast('Personalização salva na VPS (sincronizada em todos os aparelhos).', 'ok');
+        showToast('Preferências salvas na sua conta (sincronizadas em todos os aparelhos).', 'ok');
       } else {
-        showToast(data.error || 'Falha ao salvar na VPS.', 'err');
+        showToast(data.error || 'Falha ao salvar preferências.', 'err');
       }
     } catch {
       showToast('Sem conexão com o servidor.', 'err');
@@ -3302,7 +3316,7 @@
   }
 
   async function loadTrackingOffers() {
-    if (!getKey() || !trackingState.configured) return;
+    if (!themeOwner || !getKey() || !trackingState.configured) return;
     try {
       const r = await fetch('/v1/tracking/offers', { headers: tokenHeaders() });
       const data = await r.json();
@@ -3311,7 +3325,7 @@
   }
 
   async function loadTrackingConfig() {
-    if (!getKey()) return;
+    if (!themeOwner || !getKey()) return;
     try {
       const r = await fetch('/v1/tracking/config', { headers: tokenHeaders() });
       const data = await r.json();
@@ -3956,17 +3970,17 @@
       if (aiState.quotaExceeded) {
         badge.className = 'ai-pill warn';
         badge.textContent = `cota esgotada (${q.used || 0}/${q.quota || 0})`;
-      } else if (aiState.configured && aiState.source === 'free_builtin') {
-        badge.className = 'ai-pill ok';
-        badge.textContent = 'IA grátis ativa';
       } else if (aiState.configured && aiState.source === 'included') {
         badge.className = 'ai-pill ok';
         badge.textContent = q.unlimited
           ? `IA inclusa · ilimitada`
           : `IA inclusa · ${q.used || 0}/${q.quota || 0}`;
+      } else if (aiState.configured && (!themeOwner || aiState.source === 'platform' || aiState.source === 'free_builtin')) {
+        badge.className = 'ai-pill ok';
+        badge.textContent = themeOwner && aiState.source === 'free_builtin' ? 'IA grátis ativa' : 'IA ativa';
       } else if (aiState.configured) {
         badge.className = 'ai-pill ok';
-        badge.textContent = `IA própria · ${aiState.provider}`;
+        badge.textContent = aiState.provider ? `IA própria · ${aiState.provider}` : 'IA ativa';
       } else {
         badge.className = 'ai-pill warn';
         badge.textContent = 'desativada';
@@ -4016,7 +4030,7 @@
     $('aiOptionsBox').style.display = on ? '' : 'none';
     markPreviewStaleIfNeeded();
     if (on && !aiState.configured) {
-      showToast('IA ativada. Configure uma chave em "Configurar IA" (sem chave, usa o texto-base).', '');
+      showToast(themeOwner ? 'IA ativada. Configure uma chave em "Configurar IA" (sem chave, usa o texto-base).' : 'IA indisponível no plano atual (será usado o texto-base).', '');
     }
   });
   $('aiTone')?.addEventListener('change', markPreviewStaleIfNeeded);
