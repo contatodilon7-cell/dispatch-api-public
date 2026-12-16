@@ -1336,6 +1336,9 @@
                 <button id="btnPickBaseQuick" class="link-btn is-accent" type="button" title="Puxar contatos de uma base salva">
                   Bases salvas
                 </button>
+                <button id="btnToggleUrlPull" class="link-btn is-accent" type="button" aria-expanded="false" aria-controls="urlPullBox" title="Puxar lista direto do Google Sheets, link CSV ou API JSON de tracking">
+                  URL / Sheets
+                </button>
                 <label class="link-btn file-link-btn" title="Importar lista .csv ou .txt">
                   <input id="csvFileUpload" type="file" accept=".csv,.txt,text/csv,text/plain" />
                   Subir .CSV/.TXT
@@ -1347,6 +1350,33 @@
               </div>
             </div>
             <p class="helper">Aceita colunas <code class="inline-code">nome;numero;email;documento;valor_simulado;etapa;link</code> ou <code class="inline-code">número;nome;ocasião;obs</code>.</p>
+
+            <div id="urlPullBox" class="tracking-pull-box" style="display:none">
+              <div class="tracking-pull-head">
+                <div class="tracking-pull-title">
+                  <strong>Puxar Lista · Google Sheets / CSV / API JSON</strong>
+                  <span class="ai-pill">Qualquer plataforma</span>
+                </div>
+                <div class="tracking-pull-actions">
+                  <button id="btnCloseUrlPull" class="link-btn" type="button" title="Fechar"><span class="x-mark" aria-hidden="true"></span></button>
+                </div>
+              </div>
+              <div class="tracking-pull-body">
+                <div class="field" style="margin-bottom:8px">
+                  <label for="urlPullInput">Link do Google Sheets, arquivo CSV ou Endpoint JSON (CRM / Tracking / n8n)</label>
+                  <input id="urlPullInput" class="mono" type="url" placeholder="https://docs.google.com/spreadsheets/d/... ou https://sua-api.com/leads" />
+                </div>
+                <div class="field" style="margin-bottom:8px">
+                  <label for="urlPullToken">Token / Bearer (opcional — só se sua API pedir autenticação)</label>
+                  <input id="urlPullToken" class="mono" type="password" placeholder="Deixe vazio para Google Sheets público ou CSV aberto" autocomplete="off" />
+                </div>
+                <div class="trk-controls-row">
+                  <button id="btnRunUrlPull" class="btn btn-primary btn-sm" type="button">Puxar lista agora</button>
+                  <span id="urlPullStatus" class="inline-status"></span>
+                </div>
+                <p class="helper" style="margin-top:6px;margin-bottom:0">No <strong>Google Sheets</strong>: clique em <em>Compartilhar → Qualquer pessoa com o link (Leitor)</em> e cole o link aqui — o Dispatch converte pra CSV sozinho.</p>
+              </div>
+            </div>
 
             <div id="trackingPullBox" class="tracking-pull-box" style="display:none">
               <div class="tracking-pull-head">
@@ -2825,7 +2855,7 @@
 
           <div id="autoWebhookPane" style="display:none">
             <div id="webhookPlanGate" class="plan-gate-banner" style="display:none">
-              <span><strong>Webhooks de checkout e recuperação automática</strong> (Kiwify, Hotmart, Kirvano, Cakto) são liberados a partir do <strong>Plano Mensal</strong>. O Auto-Opt-Out já funciona no seu plano atual.</span>
+              <span><strong>Webhooks universais e tracking (UTMify, Kiwify, Hotmart, Kirvano, Cakto, Cartpanda, PerfectPay, Shopify, Asaas, Mercado Pago ou qualquer gateway)</strong> são liberados a partir do <strong>Plano Mensal</strong>. O Auto-Opt-Out já funciona no seu plano atual.</span>
               <button class="btn btn-primary btn-sm" type="button" data-jump-tab="plano">Liberar no Mensal →</button>
             </div>
             <div class="section-head" style="margin-top:2px">
@@ -2997,21 +3027,108 @@
               </div>
             </div>
 
+            <details class="cadence-box" style="margin-top:8px;margin-bottom:10px">
+              <summary style="cursor:pointer;font-weight:600;font-size:0.84rem;padding:4px 0">Tracking &amp; Postback de Saída (UTMify · n8n · RedTrack · CRM)</summary>
+              <div style="margin-top:10px">
+                <p class="helper" style="margin-top:0">Envia vendas recuperadas, Pix pendentes, reembolsos e disparos de volta para a <strong>UTMify</strong> (com UTMs/src/sck preservados) ou para qualquer <strong>Postback S2S</strong>.</p>
+                <div class="panel-box-head" style="margin-bottom:6px">
+                  <label class="toggle-wrap" for="whUtmifyToggle">
+                    <input id="whUtmifyToggle" type="checkbox" />
+                    <span class="toggle-track" aria-hidden="true"><i></i></span>
+                    <span class="toggle-label">Enviar conversões para UTMify (API S2S)</span>
+                  </label>
+                  <span id="whUtmifyTokenHint" class="field-meta">sem token</span>
+                </div>
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:8px">
+                    <label for="whUtmifyToken">Token da API UTMify (x-api-token)</label>
+                    <input id="whUtmifyToken" class="mono" type="password" placeholder="UTMify → Integrações → Webhooks → Credenciais de API" autocomplete="off" />
+                  </div>
+                  <div class="field" style="margin-bottom:8px">
+                    <label for="whUtmifyPlatform">Nome da plataforma na UTMify</label>
+                    <input id="whUtmifyPlatform" class="mono" type="text" value="Dispatch" placeholder="Dispatch" />
+                  </div>
+                </div>
+
+                <div class="panel-box-head" style="margin-top:8px;margin-bottom:6px">
+                  <label class="toggle-wrap" for="whPostbackToggle">
+                    <input id="whPostbackToggle" type="checkbox" />
+                    <span class="toggle-track" aria-hidden="true"><i></i></span>
+                    <span class="toggle-label">Webhook / Postback de Saída (n8n, Make, RedTrack, Tracking próprio)</span>
+                  </label>
+                </div>
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:8px">
+                    <label for="whPostbackUrl">URL de destino (POST JSON)</label>
+                    <input id="whPostbackUrl" class="mono" type="url" placeholder="https://seu-tracking-ou-n8n.com/webhook" />
+                  </div>
+                  <div class="field" style="margin-bottom:8px">
+                    <label for="whPostbackSecret">Segredo / Bearer Token (opcional)</label>
+                    <input id="whPostbackSecret" class="mono" type="password" placeholder="Enviado em X-Dispatch-Secret e Authorization" autocomplete="off" />
+                  </div>
+                </div>
+
+                <div class="trk-controls-row" style="margin-bottom:8px">
+                  <label class="trk-check"><input id="whOutPaid" type="checkbox" checked /><span>Ao aprovar venda</span></label>
+                  <label class="trk-check"><input id="whOutPending" type="checkbox" /><span>Ao gerar Pix/Boleto</span></label>
+                  <label class="trk-check"><input id="whOutRefund" type="checkbox" checked /><span>Ao estornar/reembolsar</span></label>
+                  <label class="trk-check"><input id="whOutRecovery" type="checkbox" checked /><span>Ao disparar recuperação (Postback)</span></label>
+                </div>
+                <div class="btn-row">
+                  <button id="btnTestTrackingOut" class="btn btn-secondary btn-sm" type="button">Testar envio UTMify / Postback</button>
+                  <span id="whOutStatus" class="inline-status"></span>
+                </div>
+              </div>
+            </details>
+
+            <details class="cadence-box" style="margin-top:8px;margin-bottom:10px">
+              <summary style="cursor:pointer;font-weight:600;font-size:0.84rem;padding:4px 0">Mapeamento Avançado &amp; Testador de JSON (Qualquer Gateway / ERP)</summary>
+              <div style="margin-top:10px">
+                <p class="helper" style="margin-top:0">O Dispatch já detecta 25+ gateways e faz leitura inteligente em qualquer JSON. Use os caminhos abaixo <strong>somente</strong> se o seu sistema usar nomes de campos fora do padrão (ex.: <code class="inline-code">dados.cliente.zap</code>).</p>
+                <div class="grid-3">
+                  <div class="field" style="margin-bottom:6px"><label for="whMapPhone">Caminho do Telefone</label><input id="whMapPhone" class="mono" type="text" placeholder="ex.: data.buyer.phone" /></div>
+                  <div class="field" style="margin-bottom:6px"><label for="whMapName">Caminho do Nome</label><input id="whMapName" class="mono" type="text" placeholder="ex.: data.buyer.name" /></div>
+                  <div class="field" style="margin-bottom:6px"><label for="whMapEvent">Caminho do Evento/Status</label><input id="whMapEvent" class="mono" type="text" placeholder="ex.: event" /></div>
+                  <div class="field" style="margin-bottom:6px"><label for="whMapAmount">Caminho do Valor</label><input id="whMapAmount" class="mono" type="text" placeholder="ex.: data.total" /></div>
+                  <div class="field" style="margin-bottom:6px"><label for="whMapProduct">Caminho do Produto</label><input id="whMapProduct" class="mono" type="text" placeholder="ex.: data.product.title" /></div>
+                  <div class="field" style="margin-bottom:6px"><label for="whMapLink">Caminho do Link Checkout</label><input id="whMapLink" class="mono" type="text" placeholder="ex.: data.checkout_url" /></div>
+                </div>
+                <div class="grid-2">
+                  <div class="field" style="margin-bottom:8px"><label for="whMapPix">Caminho do Código Pix/Boleto</label><input id="whMapPix" class="mono" type="text" placeholder="Automático para qualquer código Pix 000201..." /></div>
+                  <div class="field" style="margin-bottom:8px;display:flex;align-items:flex-end;padding-bottom:6px">
+                    <label class="trk-check"><input id="whMapCents" type="checkbox" /><span>Valor vem em centavos (ex.: 19700 = R$ 197,00)</span></label>
+                  </div>
+                </div>
+                <div class="field" style="margin-top:6px;margin-bottom:6px">
+                  <label for="whTestJsonInput">Testador ao vivo — cole um JSON de exemplo do seu gateway/tracking</label>
+                  <textarea id="whTestJsonInput" class="mono" rows="3" placeholder='{"event":"pix_created","customer":{"name":"Ana","whatsapp":"11999998888"},"total":197.00,"trackingParameters":{"utm_source":"FB"}}'></textarea>
+                </div>
+                <div class="btn-row">
+                  <button id="btnTestWhJson" class="btn btn-secondary btn-sm" type="button">Testar leitura do JSON</button>
+                  <span id="whTestJsonResult" class="inline-status"></span>
+                </div>
+              </div>
+            </details>
+
             <div class="btn-row">
               <button id="btnSaveWhCfg" class="btn btn-primary btn-sm" type="button">Salvar regras</button>
               <span id="whCfgStatus" class="inline-status"></span>
             </div>
           </div>
 
-          <div class="panel-box theme-owner-only">
-            <div class="panel-box-head"><strong>Simular evento (teste / demonstração ao vivo)</strong></div>
+          <div class="panel-box">
+            <div class="panel-box-head"><strong>Simular evento (teste rápido no painel)</strong></div>
             <div class="wh-sim-row">
               <select id="whSimPreset">
                 <option value="kiwify_pix">Kiwify · Pix Pendente</option>
+                <option value="utmify_pix">UTMify · Pix Pendente (com UTMs)</option>
+                <option value="cartpanda_cart">Cartpanda · Carrinho Abandonado</option>
+                <option value="perfectpay_pix">PerfectPay · Pix Pendente</option>
+                <option value="asaas_pix">Asaas · Cobrança Pix Criada</option>
                 <option value="shopify_cart">Shopify · Carrinho Abandonado</option>
                 <option value="hotmart_expired">Hotmart · Pagamento Expirado</option>
-                <option value="kiwify_paid">Kiwify · Pago (cancela pendente + credita 50/50)</option>
-                <option value="kiwify_refund">Kiwify · Estorno / Reembolso (desconta do caixa)</option>
+                <option value="kiwify_paid">Kiwify · Pago (cancela pendente + dispara UTMify/50-50)</option>
+                <option value="kiwify_refund">Kiwify · Estorno / Reembolso (cancela + notifica)</option>
               </select>
               <input id="whSimPhone" class="mono" type="tel" value="5511999991111" placeholder="Telefone teste" />
               <button id="btnSimWebhook" class="btn btn-secondary btn-sm" type="button">Testar agora</button>
@@ -4713,8 +4830,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=75" defer></script>
-  <script src="/workspace.js?v=53" defer></script>
+  <script src="/app.js?v=76" defer></script>
+  <script src="/workspace.js?v=54" defer></script>
   <script src="/voice-studio.js?v=20" defer></script>
 </body>
 </html>

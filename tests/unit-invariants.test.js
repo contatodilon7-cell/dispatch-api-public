@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { createDatabase, ADMIN_WORKSPACE_ID } from '../db.js';
-import { parseUniversalWebhook, computeScheduledTime } from '../webhooks.js';
+import { parseUniversalWebhook, computeScheduledTime, buildUtmifyOrderPayload } from '../webhooks.js';
 import { createFullVaultBackup, stageAndRestoreVault } from '../backup-vault.js';
 import { generateTotpSecret, generateTotpCode, verifyTotpCodeWithStep } from '../totp.js';
 import { detectAttackPayload } from '../security.js';
@@ -351,4 +351,119 @@ test('v4.7.0 Core: JID/LID 7d cache, Lead-Chip affinity, Voice Clone Quota, Sess
     store.checkpointAndClose();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Universal Gateways + UTMify + Smart Deep JSON Auto-Extractor + FieldMap', () => {
+  // 1) UTMify native parser + trackingParameters preservation
+  const utm = parseUniversalWebhook({
+    body: {
+      orderId: 'UTM-555',
+      platform: 'Kiwify',
+      paymentMethod: 'pix',
+      status: 'waiting_payment',
+      customer: { name: 'Rafael Lima', email: 'rafa@test.com', phone: '5511999990101' },
+      products: [{ id: 'p1', name: 'Protocolo Pro', priceInCents: 29700 }],
+      trackingParameters: { utm_source: 'FB', utm_campaign: 'cbo_01', src: 'ad99' },
+      commission: { totalPriceInCents: 29700 },
+    },
+  });
+  assert.equal(utm.ok, true);
+  assert.equal(utm.source, 'utmify');
+  assert.equal(utm.occasion, 'pendente');
+  assert.match(utm.amount, /297,00/);
+  assert.equal(utm.tracking.utm_source, 'FB');
+  assert.equal(utm.vars.src, 'ad99');
+
+  // 2) UTMify S2S Order Payload builder
+  const outUtm = buildUtmifyOrderPayload({
+    orderId: 'ORD-77',
+    status: 'paid',
+    amount: 'R$ 1.297,50',
+    customer: { name: 'Ana', phone: '5511988887777' },
+    tracking: { utm_source: 'IG', utm_campaign: 'ret' },
+    isTest: true,
+  });
+  assert.equal(outUtm.orderId, 'ORD-77');
+  assert.equal(outUtm.status, 'paid');
+  assert.equal(outUtm.commission.totalPriceInCents, 129750);
+  assert.equal(outUtm.trackingParameters.utm_source, 'IG');
+  assert.equal(outUtm.isTest, true);
+
+  // 3) PerfectPay (phone_area_code + phone_number)
+  const pp = parseUniversalWebhook({
+    body: {
+      code: 'PP-10',
+      sale_status_enum: 1,
+      sale_status_detail: 'pending',
+      sale_amount: 147,
+      customer: { full_name: 'Marcos', phone_area_code: '21', phone_number: '999887766' },
+      product: { name: 'Desafio' },
+    },
+  });
+  assert.equal(pp.source, 'perfectpay');
+  assert.equal(pp.phone, '21999887766');
+  assert.equal(pp.occasion, 'pendente');
+
+  // 4) Ticto ({ddi, ddd, number} + cents)
+  const tc = parseUniversalWebhook({
+    body: {
+      status: 'authorized',
+      order: { hash: 'TIC-1', paid_amount: 39700 },
+      item: { product_name: 'Mentoria' },
+      customer: { name: 'Carla', phone: { ddi: '55', ddd: '31', number: '988776655' } },
+    },
+  });
+  assert.equal(tc.source, 'ticto');
+  assert.equal(tc.phone, '5531988776655');
+  assert.equal(tc.occasion, 'pos_venda');
+  assert.match(tc.amount, /397,00/);
+
+  // 5) Pagar.me v5 (nested phones.mobile_phone + cents)
+  const pm = parseUniversalWebhook({
+    body: {
+      type: 'order.paid',
+      data: {
+        id: 'or_99',
+        amount: 9990,
+        charges: [{ status: 'paid', payment_method: 'pix', last_transaction: { qr_code: '00020126580014BR.GOV.BCB.PIX0136chave-teste-pagarme-123456' } }],
+        items: [{ description: 'Combo VIP' }],
+        customer: { name: 'Bruno', phones: { mobile_phone: { country_code: '55', area_code: '11', number: '977776666' } } },
+      },
+    },
+  });
+  assert.equal(pm.source, 'pagarme');
+  assert.equal(pm.phone, '5511977776666');
+  assert.equal(pm.occasion, 'pos_venda');
+  assert.match(pm.amount, /99,90/);
+
+  // 6) Unknown exotic gateway — Smart Deep Auto-Extractor finds nested phone, EMV Pix 000201..., and UTMs
+  const exotic = parseUniversalWebhook({
+    body: {
+      envelope: {
+        meta: { event: 'pix_waiting', utm_source: 'tiktok' },
+        payload: {
+          comprador: { nome_completo: 'Beatriz Alves', zap_cliente: '+55 (41) 99911-2233' },
+          cobranca: { total_cents: 19900, campo_estranho_emv: '00020126580014BR.GOV.BCB.PIX0136exotic-gateway-pix-0000123456' },
+        },
+      },
+    },
+  });
+  assert.equal(exotic.ok, true);
+  assert.equal(exotic.phone, '5541999112233');
+  assert.equal(exotic.name, 'Beatriz Alves');
+  assert.equal(exotic.occasion, 'pendente');
+  assert.match(exotic.amount, /199,00/);
+  assert.ok(exotic.pixCode.startsWith('00020126'), 'Must auto-detect EMV Pix string anywhere in JSON');
+  assert.equal(exotic.tracking.utm_source, 'tiktok');
+
+  // 7) Custom fieldMap override
+  const mapped = parseUniversalWebhook({
+    body: { x1: '5511955554444', x2: 'Diego', x3: 5000, x4: 'abandoned' },
+    fieldMap: { phonePath: 'x1', namePath: 'x2', amountPath: 'x3', amountInCents: true, eventPath: 'x4' },
+  });
+  assert.equal(mapped.ok, true);
+  assert.equal(mapped.phone, '5511955554444');
+  assert.equal(mapped.name, 'Diego');
+  assert.match(mapped.amount, /50,00/);
+  assert.equal(mapped.occasion, 'simulou');
 });

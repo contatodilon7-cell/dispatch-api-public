@@ -1,6 +1,7 @@
 // language: Node 22+ ESM | dispatch-api v3.1 — Split 50/50 Financial Ledger, Noctra Auto-Reconciler, Tracked Links (/r/), Payment Claim Trap, Media/PTT, Cadences, 2FA, Interactive Decoys & SaaS Admin
 import express from 'express';
 import crypto from 'crypto';
+import dns from 'dns/promises';
 import fs from 'fs';
 import path from 'path';
 import qrcode from 'qrcode';
@@ -43,7 +44,9 @@ import { createChatbotEngine } from './chatbot-engine.js';
 import {
   WEBHOOK_PLATFORMS,
   buildSimulatedWebhookPayload,
+  buildUtmifyOrderPayload,
   computeScheduledTime,
+  parseMoneyToCents,
   parseUniversalWebhook,
 } from './webhooks.js';
 import {
@@ -1286,6 +1289,267 @@ function normalizeVoiceDispatchOptions(raw, engineCfg = DEFAULT_VOICE_ENGINE_CON
   };
 }
 
+function isPrivateIpAddress(ip) {
+  const s = String(ip || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!s) return true;
+  if (s === '::1' || s === '::' || s.startsWith('::ffff:127.') || s.startsWith('::ffff:10.') || s.startsWith('::ffff:192.168.') || s.startsWith('::ffff:169.254.')) return true;
+  if (/^::ffff:172\.(1[6-9]|2\d|3[0-1])\./.test(s)) return true;
+  if (/^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(s)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(s)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(s)) return true;
+  if (/^(fc[0-9a-f]{2}:|fd[0-9a-f]{2}:|fe80:)/i.test(s)) return true;
+  return false;
+}
+
+async function assertSafeExternalUrlWithDns(rawUrl, label = 'URL') {
+  const clean = assertSafeExternalUrl(rawUrl, label);
+  if (!clean) return '';
+  try {
+    const u = new URL(clean);
+    const host = String(u.hostname || '').replace(/^\[|\]$/g, '');
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) {
+      if (isPrivateIpAddress(host)) throw new Error(`${label} bloqueada (IP privado).`);
+      return clean;
+    }
+    const resolved = await dns.lookup(host, { all: true }).catch(() => []);
+    for (const r of resolved) {
+      if (isPrivateIpAddress(r.address)) {
+        throw new Error(`${label} bloqueada (resolve para IP interno/privado).`);
+      }
+    }
+  } catch (err) {
+    if (String(err?.message || '').includes('bloqueada')) throw err;
+  }
+  return clean;
+}
+
+function getWorkspaceFieldMap(workspaceId) {
+  const saved = store.kvGet(workspaceId, 'webhook_field_map')?.value;
+  if (!saved || typeof saved !== 'object') {
+    return { phonePath: '', namePath: '', emailPath: '', eventPath: '', amountPath: '', amountInCents: false, productPath: '', linkPath: '', pixPath: '' };
+  }
+  return {
+    phonePath: String(saved.phonePath || '').trim().slice(0, 120),
+    namePath: String(saved.namePath || '').trim().slice(0, 120),
+    emailPath: String(saved.emailPath || '').trim().slice(0, 120),
+    eventPath: String(saved.eventPath || '').trim().slice(0, 120),
+    amountPath: String(saved.amountPath || '').trim().slice(0, 120),
+    amountInCents: Boolean(saved.amountInCents),
+    productPath: String(saved.productPath || '').trim().slice(0, 120),
+    linkPath: String(saved.linkPath || '').trim().slice(0, 120),
+    pixPath: String(saved.pixPath || '').trim().slice(0, 120),
+  };
+}
+
+function saveWorkspaceFieldMap(workspaceId, incoming) {
+  const clean = {
+    phonePath: String(incoming?.phonePath || '').trim().slice(0, 120),
+    namePath: String(incoming?.namePath || '').trim().slice(0, 120),
+    emailPath: String(incoming?.emailPath || '').trim().slice(0, 120),
+    eventPath: String(incoming?.eventPath || '').trim().slice(0, 120),
+    amountPath: String(incoming?.amountPath || '').trim().slice(0, 120),
+    amountInCents: Boolean(incoming?.amountInCents),
+    productPath: String(incoming?.productPath || '').trim().slice(0, 120),
+    linkPath: String(incoming?.linkPath || '').trim().slice(0, 120),
+    pixPath: String(incoming?.pixPath || '').trim().slice(0, 120),
+  };
+  store.kvSet(workspaceId, 'webhook_field_map', clean);
+  return clean;
+}
+
+function getWorkspaceTrackingOutbound(workspaceId) {
+  const saved = store.kvGet(workspaceId, 'tracking_outbound')?.value || {};
+  return {
+    utmifyEnabled: Boolean(saved.utmifyEnabled),
+    utmifyToken: String(saved.utmifyToken || '').trim(),
+    utmifyPlatform: String(saved.utmifyPlatform || 'Dispatch').trim().slice(0, 60) || 'Dispatch',
+    postbackEnabled: Boolean(saved.postbackEnabled),
+    postbackUrl: String(saved.postbackUrl || '').trim(),
+    postbackSecret: String(saved.postbackSecret || '').trim(),
+    sendOnPaid: saved.sendOnPaid !== false,
+    sendOnPending: Boolean(saved.sendOnPending),
+    sendOnRefund: saved.sendOnRefund !== false,
+    sendOnRecoverySent: saved.sendOnRecoverySent !== false,
+  };
+}
+
+function getWorkspaceTrackingOutboundPublic(workspaceId) {
+  const cfg = getWorkspaceTrackingOutbound(workspaceId);
+  const stats = store.kvGet(workspaceId, 'tracking_outbound_stats')?.value || {};
+  return {
+    utmifyEnabled: cfg.utmifyEnabled,
+    utmifyTokenSet: Boolean(cfg.utmifyToken),
+    utmifyTokenMasked: cfg.utmifyToken ? maskSecret(cfg.utmifyToken) : '',
+    utmifyPlatform: cfg.utmifyPlatform,
+    postbackEnabled: cfg.postbackEnabled,
+    postbackUrl: cfg.postbackUrl,
+    postbackSecretSet: Boolean(cfg.postbackSecret),
+    sendOnPaid: cfg.sendOnPaid,
+    sendOnPending: cfg.sendOnPending,
+    sendOnRefund: cfg.sendOnRefund,
+    sendOnRecoverySent: cfg.sendOnRecoverySent,
+    stats: {
+      sentCount: Number(stats.sentCount || 0),
+      lastAt: stats.lastAt || '',
+      lastTarget: stats.lastTarget || '',
+      lastOk: stats.lastOk ?? null,
+      lastStatus: stats.lastStatus || 0,
+      lastError: stats.lastError || '',
+    },
+  };
+}
+
+function saveWorkspaceTrackingOutbound(workspaceId, incoming) {
+  const prev = getWorkspaceTrackingOutbound(workspaceId);
+  const postbackUrlRaw = incoming?.postbackUrl !== undefined ? String(incoming.postbackUrl || '').trim() : prev.postbackUrl;
+  const cleanPostbackUrl = postbackUrlRaw ? assertSafeExternalUrl(postbackUrlRaw, 'URL de Postback/Tracking') : '';
+  const next = {
+    utmifyEnabled: incoming?.utmifyEnabled !== undefined ? Boolean(incoming.utmifyEnabled) : prev.utmifyEnabled,
+    utmifyToken: incoming?.clearUtmifyToken
+      ? ''
+      : (incoming?.utmifyToken && String(incoming.utmifyToken).trim() ? String(incoming.utmifyToken).trim() : prev.utmifyToken),
+    utmifyPlatform: incoming?.utmifyPlatform !== undefined
+      ? (String(incoming.utmifyPlatform || '').trim().slice(0, 60) || 'Dispatch')
+      : prev.utmifyPlatform,
+    postbackEnabled: incoming?.postbackEnabled !== undefined ? Boolean(incoming.postbackEnabled) : prev.postbackEnabled,
+    postbackUrl: cleanPostbackUrl,
+    postbackSecret: incoming?.clearPostbackSecret
+      ? ''
+      : (incoming?.postbackSecret && String(incoming.postbackSecret).trim() ? String(incoming.postbackSecret).trim() : prev.postbackSecret),
+    sendOnPaid: incoming?.sendOnPaid !== undefined ? Boolean(incoming.sendOnPaid) : prev.sendOnPaid,
+    sendOnPending: incoming?.sendOnPending !== undefined ? Boolean(incoming.sendOnPending) : prev.sendOnPending,
+    sendOnRefund: incoming?.sendOnRefund !== undefined ? Boolean(incoming.sendOnRefund) : prev.sendOnRefund,
+    sendOnRecoverySent: incoming?.sendOnRecoverySent !== undefined ? Boolean(incoming.sendOnRecoverySent) : prev.sendOnRecoverySent,
+  };
+  store.kvSet(workspaceId, 'tracking_outbound', next);
+  return getWorkspaceTrackingOutboundPublic(workspaceId);
+}
+
+async function fireWorkspaceTrackingOutbound(workspaceId, eventData = {}, { forceTest = false } = {}) {
+  const cfg = getWorkspaceTrackingOutbound(workspaceId);
+  const results = [];
+  const kind = String(eventData.kind || '').toLowerCase(); // paid | pending | refund | recovery_sent | test
+
+  const recordStat = (target, ok, status, error = '') => {
+    try {
+      const prev = store.kvGet(workspaceId, 'tracking_outbound_stats')?.value || {};
+      store.kvSet(workspaceId, 'tracking_outbound_stats', {
+        sentCount: Number(prev.sentCount || 0) + (ok ? 1 : 0),
+        lastAt: new Date().toISOString(),
+        lastTarget: target,
+        lastOk: Boolean(ok),
+        lastStatus: Number(status || 0),
+        lastError: String(error || '').slice(0, 260),
+      });
+    } catch {}
+  };
+
+  // 1. UTMify S2S Order API
+  const shouldUtmify = cfg.utmifyEnabled && cfg.utmifyToken && (
+    forceTest
+    || (kind === 'paid' && cfg.sendOnPaid)
+    || (kind === 'pending' && cfg.sendOnPending)
+    || (kind === 'refund' && cfg.sendOnRefund)
+  );
+  if (shouldUtmify) {
+    const utmStatus = kind === 'refund' ? 'refunded' : kind === 'pending' ? 'waiting_payment' : 'paid';
+    const orderPayload = buildUtmifyOrderPayload({
+      orderId: eventData.orderRef || `dsp_${Date.now()}`,
+      platform: cfg.utmifyPlatform || 'Dispatch',
+      paymentMethod: eventData.paymentMethod || 'pix',
+      status: utmStatus,
+      customer: {
+        name: eventData.name || 'Cliente',
+        email: eventData.email || '',
+        phone: eventData.phone || '',
+        document: eventData.document || '',
+      },
+      productName: eventData.product || 'Oferta WhatsApp',
+      amount: eventData.amountCents !== undefined ? eventData.amountCents : parseMoneyToCents(eventData.amount || 0),
+      currency: eventData.currency || 'BRL',
+      tracking: eventData.tracking || {},
+      isTest: forceTest,
+    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch('https://api.utmify.com.br/api-credentials/orders', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-token': cfg.utmifyToken,
+        },
+        body: JSON.stringify(orderPayload),
+      });
+      const txt = await res.text().catch(() => '');
+      recordStat('utmify', res.ok, res.status, res.ok ? '' : txt.slice(0, 200));
+      results.push({ target: 'utmify', ok: res.ok, status: res.status, response: txt.slice(0, 300) });
+    } catch (err) {
+      const msg = err?.name === 'AbortError' ? 'Timeout 10s' : (err?.message || String(err));
+      recordStat('utmify', false, 0, msg);
+      results.push({ target: 'utmify', ok: false, status: 0, error: msg });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // 2. Generic S2S Postback Webhook (n8n, Make, RedTrack, CRM, custom tracking)
+  const shouldPostback = cfg.postbackEnabled && cfg.postbackUrl && (
+    forceTest
+    || (kind === 'paid' && cfg.sendOnPaid)
+    || (kind === 'pending' && cfg.sendOnPending)
+    || (kind === 'refund' && cfg.sendOnRefund)
+    || (kind === 'recovery_sent' && cfg.sendOnRecoverySent)
+  );
+  if (shouldPostback) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const safeUrl = await assertSafeExternalUrlWithDns(cfg.postbackUrl, 'URL de Postback');
+      const headers = { 'Content-Type': 'application/json', 'User-Agent': 'Dispatch-Tracking-Postback/1.0' };
+      if (cfg.postbackSecret) {
+        headers['X-Dispatch-Secret'] = cfg.postbackSecret;
+        headers.Authorization = `Bearer ${cfg.postbackSecret}`;
+      }
+      const bodyObj = {
+        event: forceTest ? 'dispatch.test' : `dispatch.${kind || 'event'}`,
+        isTest: Boolean(forceTest),
+        timestamp: new Date().toISOString(),
+        source: eventData.source || 'dispatch',
+        occasion: eventData.occasion || kind,
+        phone: eventData.phone || '',
+        name: eventData.name || '',
+        email: eventData.email || '',
+        product: eventData.product || '',
+        orderRef: eventData.orderRef || '',
+        amount: eventData.amount || '',
+        amountCents: eventData.amountCents !== undefined ? eventData.amountCents : parseMoneyToCents(eventData.amount || 0),
+        currency: eventData.currency || 'BRL',
+        attributedRevenue: Number(eventData.attributedRevenue || 0),
+        tracking: eventData.tracking || {},
+      };
+      const res = await fetch(safeUrl, {
+        method: 'POST',
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify(bodyObj),
+      });
+      const txt = await res.text().catch(() => '');
+      recordStat('postback', res.ok, res.status, res.ok ? '' : txt.slice(0, 200));
+      results.push({ target: 'postback', ok: res.ok, status: res.status, response: txt.slice(0, 300) });
+    } catch (err) {
+      const msg = err?.name === 'AbortError' ? 'Timeout 10s' : (err?.message || String(err));
+      recordStat('postback', false, 0, msg);
+      results.push({ target: 'postback', ok: false, status: 0, error: msg });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return results;
+}
+
 function getWorkspaceWebhookVoice(workspaceId) {
   const saved = store.kvGet(workspaceId, 'webhook_voice')?.value;
   const eng = getWorkspaceVoiceEngineConfig(workspaceId);
@@ -2500,6 +2764,18 @@ async function processDueWebhookEvents() {
           mode: ev.stepTotal > 1 ? `cadencia_${ev.stepIndex}/${ev.stepTotal}` : 'webhook',
           provider: result.provider,
           mediaKind: result.mediaKind || '',
+        });
+        void fireWorkspaceTrackingOutbound(ws.id, {
+          kind: 'recovery_sent',
+          source: ev.source,
+          occasion: ev.occasion,
+          phone: ev.phone,
+          name: ev.name,
+          email: ev.email,
+          product: ev.vars?.produto || ev.vars?.oferta || '',
+          orderRef: ev.orderRef,
+          amount: ev.amount,
+          tracking: ev.vars || {},
         });
       } else {
         const nextAttempts = ev.attempts + 1;
@@ -5951,6 +6227,8 @@ function buildWebhookConfigPayload(req, ws) {
     autoOptoutKeywords: ws.autoOptoutKeywords,
     cadence: getWorkspaceCadence(ws.id),
     voice: getWorkspaceWebhookVoice(ws.id),
+    fieldMap: getWorkspaceFieldMap(ws.id),
+    trackingOutbound: getWorkspaceTrackingOutboundPublic(ws.id),
     platforms: WEBHOOK_PLATFORMS,
   };
 }
@@ -5981,6 +6259,12 @@ app.post('/v1/webhooks/config', requireAuth, (req, res) => {
     if (tier >= 3 && body?.voice && typeof body.voice === 'object') {
       saveWorkspaceWebhookVoice(req.ctx.workspace.id, body.voice);
     }
+    if (tier >= 3 && body?.fieldMap && typeof body.fieldMap === 'object') {
+      saveWorkspaceFieldMap(req.ctx.workspace.id, body.fieldMap);
+    }
+    if (tier >= 3 && body?.trackingOutbound && typeof body.trackingOutbound === 'object') {
+      saveWorkspaceTrackingOutbound(req.ctx.workspace.id, body.trackingOutbound);
+    }
     audit(req, 'WEBHOOK_CONFIG_SAVED', ws.name, `auto=${ws.webhookAutoEnabled}, stopOnReply=${ws.webhookStopOnReply}, optOut=${ws.autoOptoutEnabled}`);
     return res.json({ ok: true, ...buildWebhookConfigPayload(req, ws) });
   } catch (err) {
@@ -5997,12 +6281,14 @@ app.post('/v1/webhooks/rotate-token', requireAuth, (req, res) => {
 
 function ingestWebhookPayload(ws, { body, headers, querySource }) {
   const cfg = readConfig();
+  const fieldMap = getWorkspaceFieldMap(ws.id);
   const parsed = parseUniversalWebhook({
     body,
     headers,
     querySource,
     normalizePhoneFn: normalizePhone,
     prefix: ws.phonePrefix || cfg.phoneCountryPrefix,
+    fieldMap,
   });
 
   if (!parsed.ok) {
@@ -6038,6 +6324,20 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
       raw: body,
       status: 'refunded',
       scheduledFor: '',
+    });
+    void fireWorkspaceTrackingOutbound(ws.id, {
+      kind: 'refund',
+      source: parsed.source,
+      occasion: 'reembolso',
+      phone: parsed.phone,
+      name: parsed.name,
+      email: parsed.email,
+      product: parsed.product,
+      orderRef: parsed.orderRef,
+      amount: parsed.amount,
+      currency: parsed.currency,
+      paymentMethod: parsed.paymentMethod,
+      tracking: parsed.tracking,
     });
     return {
       ok: true,
@@ -6077,6 +6377,36 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
         attributedRevenue = grossVal;
       }
     }
+    void fireWorkspaceTrackingOutbound(ws.id, {
+      kind: 'paid',
+      source: parsed.source,
+      occasion: 'pos_venda',
+      phone: parsed.phone,
+      name: parsed.name,
+      email: parsed.email,
+      product: parsed.product,
+      orderRef: parsed.orderRef,
+      amount: parsed.amount,
+      currency: parsed.currency,
+      paymentMethod: parsed.paymentMethod,
+      attributedRevenue,
+      tracking: parsed.tracking,
+    });
+  } else if (parsed.occasion === 'pendente') {
+    void fireWorkspaceTrackingOutbound(ws.id, {
+      kind: 'pending',
+      source: parsed.source,
+      occasion: parsed.occasion,
+      phone: parsed.phone,
+      name: parsed.name,
+      email: parsed.email,
+      product: parsed.product,
+      orderRef: parsed.orderRef,
+      amount: parsed.amount,
+      currency: parsed.currency,
+      paymentMethod: parsed.paymentMethod,
+      tracking: parsed.tracking,
+    });
   }
 
   const wsTier = ws.id === ADMIN_WORKSPACE_ID ? 5 : resolvePlanTierLevel({ workspace: ws, user: { role: 'client' } });
@@ -6202,14 +6532,16 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
   };
 }
 
-// Public Universal Webhook Receiver (authenticated by secret webhookToken)
-app.post('/v1/webhooks/in/:webhookToken', (req, res) => {
+// Public Universal Webhook Receiver (POST JSON / form-urlencoded AND GET postback query params)
+function handlePublicWebhookIn(req, res) {
   const ws = store.getWorkspaceByWebhookToken(req.params.webhookToken);
   if (!ws || ws.status !== 'active') {
     return res.status(404).json({ ok: false, error: 'Webhook inválido ou conta pausada.' });
   }
+  const hasBody = req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0;
+  const payload = hasBody ? req.body : (req.query || {});
   const result = ingestWebhookPayload(ws, {
-    body: req.body,
+    body: payload,
     headers: req.headers,
     querySource: req.query.source || '',
   });
@@ -6224,7 +6556,9 @@ app.post('/v1/webhooks/in/:webhookToken', (req, res) => {
     refunded: Boolean(result.refunded),
     canceledPreviousRecoveries: result.canceledPreviousRecoveries,
   } : { ok: false, error: result.error });
-});
+}
+app.post('/v1/webhooks/in/:webhookToken', handlePublicWebhookIn);
+app.get('/v1/webhooks/in/:webhookToken', handlePublicWebhookIn);
 
 app.get('/v1/webhooks/events', requireAuth, (req, res) => {
   const wsId = req.ctx.workspace.id;
@@ -6238,7 +6572,11 @@ app.get('/v1/webhooks/events', requireAuth, (req, res) => {
   });
 });
 
-app.post('/v1/webhooks/simulate', requireAuth, requireAdmin, (req, res) => {
+app.post('/v1/webhooks/simulate', requireAuth, (req, res) => {
+  const tier = resolvePlanTierLevel(req.ctx);
+  if (tier < 3) {
+    return res.status(403).json({ ok: false, upgradeRequired: true, error: 'Simulador de Webhook disponível a partir do Plano Mensal.' });
+  }
   const ws = store.getWorkspaceById(req.ctx.workspace.id);
   const preset = String(req.body?.preset || 'kiwify_pix');
   const simPhone = String(req.body?.phone || '5511999991111');
@@ -6249,6 +6587,222 @@ app.post('/v1/webhooks/simulate', requireAuth, requireAdmin, (req, res) => {
     querySource: sim.source,
   });
   return res.status(result.statusCode).json(result);
+});
+
+// Dry-run or live test of ANY gateway/tracking JSON payload (so clients can verify any platform in 1 second)
+app.post('/v1/webhooks/test-payload', requireAuth, (req, res) => {
+  try {
+    const ws = store.getWorkspaceById(req.ctx.workspace.id);
+    const cfg = readConfig();
+    let sample = req.body?.payload;
+    if (typeof sample === 'string') {
+      sample = JSON.parse(sample);
+    }
+    if (!sample || typeof sample !== 'object') {
+      return res.status(400).json({ ok: false, error: 'Cole um JSON válido de exemplo do seu gateway ou tracking.' });
+    }
+    const overrideMap = req.body?.fieldMap && typeof req.body.fieldMap === 'object'
+      ? req.body.fieldMap
+      : getWorkspaceFieldMap(ws.id);
+    const parsed = parseUniversalWebhook({
+      body: sample,
+      headers: {},
+      querySource: req.body?.source || '',
+      normalizePhoneFn: normalizePhone,
+      prefix: ws.phonePrefix || cfg.phoneCountryPrefix,
+      fieldMap: overrideMap,
+    });
+    return res.json({
+      ok: true,
+      recognized: parsed.ok,
+      parsed: {
+        source: parsed.source,
+        eventType: parsed.eventType,
+        occasion: parsed.occasion,
+        phone: parsed.phone,
+        name: parsed.name,
+        email: parsed.email,
+        product: parsed.product,
+        amount: parsed.amount,
+        currency: parsed.currency,
+        orderRef: parsed.orderRef,
+        checkoutUrl: parsed.checkoutUrl,
+        pixCode: parsed.pixCode ? `${parsed.pixCode.slice(0, 36)}...` : '',
+        paymentMethod: parsed.paymentMethod,
+        tracking: parsed.tracking,
+      },
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: `JSON inválido: ${err.message || String(err)}` });
+  }
+});
+
+// Test UTMify S2S / Custom Tracking Postback delivery
+app.post('/v1/webhooks/tracking-outbound/test', requireAuth, async (req, res) => {
+  try {
+    const tier = resolvePlanTierLevel(req.ctx);
+    if (tier < 3) {
+      return res.status(403).json({ ok: false, error: 'Tracking de saída disponível a partir do Plano Mensal.' });
+    }
+    const wsId = req.ctx.workspace.id;
+    const cfg = getWorkspaceTrackingOutbound(wsId);
+    if ((!cfg.utmifyEnabled || !cfg.utmifyToken) && (!cfg.postbackEnabled || !cfg.postbackUrl)) {
+      return res.status(400).json({ ok: false, error: 'Ative e salve primeiro o Token da UTMify ou a URL de Postback.' });
+    }
+    const results = await fireWorkspaceTrackingOutbound(wsId, {
+      kind: 'test',
+      source: 'dispatch_test',
+      occasion: 'pos_venda',
+      phone: '5511999991111',
+      name: 'Teste Dispatch',
+      email: 'teste@dispatchbrazil.sbs',
+      product: 'Teste Integração',
+      orderRef: `TEST-${Date.now()}`,
+      amount: 'R$ 197,00',
+      currency: 'BRL',
+      paymentMethod: 'pix',
+      tracking: { utm_source: 'dispatch', utm_campaign: 'teste_conexao', src: 'dispatch' },
+    }, { forceTest: true });
+    return res.json({
+      ok: results.some((r) => r.ok),
+      results,
+      trackingOutbound: getWorkspaceTrackingOutboundPublic(wsId),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err.message || String(err) });
+  }
+});
+
+// Universal Client Lead Pull from ANY CSV URL, Google Sheets CSV, or JSON API/Tracking endpoint
+function normalizePullUrl(rawUrl) {
+  let u = String(rawUrl || '').trim();
+  // Auto-convert Google Sheets share/edit/pubhtml links into direct CSV export
+  const gsMatch = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/i.exec(u);
+  if (gsMatch && !/output=csv|format=csv/i.test(u)) {
+    const gidMatch = /[?#&]gid=(\d+)/i.exec(u);
+    const gidParam = gidMatch ? `&gid=${gidMatch[1]}` : '';
+    u = `https://docs.google.com/spreadsheets/d/${gsMatch[1]}/export?format=csv${gidParam}`;
+  }
+  return u;
+}
+
+app.post('/v1/leads/pull-url', requireAuth, async (req, res) => {
+  try {
+    const ws = req.ctx.workspace;
+    const cfg = readConfig();
+    const rawUrl = normalizePullUrl(req.body?.url || '');
+    if (!rawUrl) {
+      return res.status(400).json({ ok: false, error: 'Informe a URL da planilha (Google Sheets/CSV) ou API JSON.' });
+    }
+    const safeUrl = await assertSafeExternalUrlWithDns(rawUrl, 'URL da lista');
+    const bearer = String(req.body?.bearerToken || '').trim();
+    const headerName = String(req.body?.headerName || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+    const headerValue = String(req.body?.headerValue || '').trim();
+
+    const headers = { Accept: 'application/json, text/csv, text/plain, */*', 'User-Agent': 'Dispatch-ListPull/1.0' };
+    if (bearer) headers.Authorization = bearer.startsWith('Bearer ') ? bearer : `Bearer ${bearer}`;
+    if (headerName && headerValue && !/^host|cookie|content-length$/i.test(headerName)) {
+      headers[headerName] = headerValue;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    let text = '';
+    let contentType = '';
+    try {
+      const resp = await fetch(safeUrl, { method: 'GET', signal: controller.signal, headers, redirect: 'follow' });
+      if (resp.url && resp.url !== safeUrl) {
+        await assertSafeExternalUrlWithDns(resp.url, 'Redirecionamento da URL');
+      }
+      if (!resp.ok) {
+        return res.status(502).json({ ok: false, error: `A URL respondeu HTTP ${resp.status}. Verifique se a planilha está pública ou se o token está correto.` });
+      }
+      contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length > 2 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Arquivo/resposta maior que 2 MB. Filtre a lista antes de puxar.' });
+      }
+      text = buf.toString('utf8').replace(/^\uFEFF/, '').trim();
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!text) {
+      return res.status(400).json({ ok: false, error: 'A URL retornou conteúdo vazio.' });
+    }
+    if (/^<!doctype html|^<html/i.test(text)) {
+      return res.status(400).json({ ok: false, error: 'A URL retornou uma página HTML (ex.: tela de login). No Google Sheets, use "Arquivo → Compartilhar → Publicar na Web → CSV" ou deixe "Qualquer pessoa com o link pode ver".' });
+    }
+
+    const blSet = store.buildBlacklistSet(ws.id, phoneMatchKeys);
+    const prefix = ws.phonePrefix || cfg.phoneCountryPrefix;
+    const fieldMap = getWorkspaceFieldMap(ws.id);
+    let extractedLeads = [];
+    let detectedFormat = 'csv';
+
+    if (contentType.includes('json') || text.startsWith('{') || text.startsWith('[')) {
+      detectedFormat = 'json';
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return res.status(400).json({ ok: false, error: 'A resposta parecia JSON mas não é um JSON válido.' });
+      }
+      const arr = Array.isArray(json)
+        ? json
+        : (json.leads || json.data || json.items || json.orders || json.records || json.results || json.rows || (typeof json === 'object' ? [json] : []));
+      if (!Array.isArray(arr) || !arr.length) {
+        return res.status(400).json({ ok: false, error: 'Nenhum lead encontrado no JSON retornado.' });
+      }
+      for (const item of arr.slice(0, 2000)) {
+        if (!item || typeof item !== 'object') continue;
+        const parsed = parseUniversalWebhook({
+          body: item,
+          normalizePhoneFn: normalizePhone,
+          prefix,
+          fieldMap,
+        });
+        if (!parsed.ok || !parsed.phone) continue;
+        if (isInSet(blSet, parsed.phone)) continue;
+        extractedLeads.push({
+          phone: parsed.phone,
+          name: parsed.name || '',
+          occasion: parsed.occasion || 'geral',
+          vars: parsed.vars || {},
+        });
+      }
+    } else {
+      const parsedCsv = parseRecipientList(text, {
+        normalizePhoneFn: normalizePhone,
+        prefix,
+        transport: 'whatsapp',
+      });
+      for (const item of parsedCsv.slice(0, 2000)) {
+        if (!item.phone || isInSet(blSet, item.phone)) continue;
+        extractedLeads.push({
+          phone: item.phone,
+          name: item.name || '',
+          occasion: item.occasion || 'geral',
+          vars: item.vars || {},
+        });
+      }
+    }
+
+    if (!extractedLeads.length) {
+      return res.status(400).json({ ok: false, error: 'Nenhum telefone válido encontrado nessa URL (ou todos estão na blacklist).' });
+    }
+
+    return res.json({
+      ok: true,
+      format: detectedFormat,
+      count: extractedLeads.length,
+      csvText: leadsToCsv(extractedLeads),
+      preview: extractedLeads.slice(0, 5).map((l) => ({ phone: l.phone, name: l.name, occasion: l.occasion })),
+    });
+  } catch (err) {
+    const msg = err?.name === 'AbortError' ? 'Tempo limite (15s) ao consultar a URL.' : (err?.message || String(err));
+    return res.status(400).json({ ok: false, error: msg });
+  }
 });
 
 app.post('/v1/webhooks/events/:id/cancel', requireAuth, (req, res) => {

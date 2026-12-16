@@ -23,13 +23,21 @@
   let splitCache = null;
 
   const PLATFORM_GUIDES = {
-    kiwify: 'Na <strong>Kiwify</strong>: Apps / Webhooks / Criar Webhook / cole a URL acima e marque <code>pix_created</code>, <code>billet_created</code>, <code>cart_abandoned</code>, <code>order_approved</code> e <code>order_rejected</code>.',
-    hotmart: 'Na <strong>Hotmart</strong>: Ferramentas / Webhook (API e Notificações) / cole a URL acima e selecione Abandono de carrinho, Boleto/Pix gerado, Compra aprovada e Expirada.',
-    kirvano: 'Na <strong>Kirvano</strong>: Integrações / Webhooks / Nova URL / cole acima e ative <code>ABANDONED_CART</code>, <code>PIX_GENERATED</code>, <code>SALE_APPROVED</code> e <code>SALE_EXPIRED</code>.',
-    shopify: 'Na <strong>Shopify</strong>: Configurações / Notificações / Webhooks / adicione <code>checkouts/create</code> e <code>orders/paid</code> apontando para a URL acima.',
-    yampi: 'Na <strong>Yampi</strong>: Configurações / Webhooks / adicione a URL acima para <code>cart.reminder</code>, <code>order.created</code>, <code>order.paid</code> e <code>transaction.payment.refused</code>.',
+    kiwify: 'Na <strong>Kiwify</strong>: Apps → Webhooks → Criar Webhook → cole a URL acima e marque <code>pix_created</code>, <code>billet_created</code>, <code>cart_abandoned</code>, <code>order_approved</code>, <code>order_rejected</code> e <code>order_refunded</code>.',
+    hotmart: 'Na <strong>Hotmart</strong>: Ferramentas → Webhook (API e Notificações) → cole a URL acima e marque Abandono de carrinho, Boleto/Pix gerado, Compra aprovada, Expirada e Reembolsada.',
+    kirvano: 'Na <strong>Kirvano</strong>: Integrações → Webhooks → Nova URL → cole acima e ative <code>ABANDONED_CART</code>, <code>PIX_GENERATED</code>, <code>SALE_APPROVED</code>, <code>SALE_EXPIRED</code> e <code>SALE_REFUNDED</code>.',
+    cakto: 'Na <strong>Cakto</strong>: Integrações → Webhooks → Adicionar Webhook → cole a URL acima e ative <code>pix_gerado</code>, <code>checkout_abandonment</code>, <code>purchase_approved</code> e <code>refund</code>.',
+    cartpanda: 'Na <strong>Cartpanda</strong>: Configurações → Webhooks → Novo Webhook → cole a URL acima para <code>abandoned_cart</code>, <code>order.created</code>, <code>order.paid</code> e <code>order.refunded</code>.',
+    perfectpay: 'Na <strong>PerfectPay</strong>: Ferramentas → Postback / Webhook → cole a URL acima para vendas pendentes, aprovadas, canceladas e reembolsadas.',
+    vega: 'Na <strong>Vega Checkout</strong>: Integrações → Webhooks → adicione a URL acima (detecta Pix, cartão, boleto, aprovado e estorno automaticamente).',
+    appmax: 'Na <strong>Appmax</strong>: Integrações → Webhooks → cole a URL acima e marque <code>OrderPixCreated</code>, <code>OrderAbandoned</code>, <code>OrderPaid</code> e <code>OrderRefunded</code>.',
+    ticto: 'Na <strong>Ticto</strong>: Integrações → Webhooks → Nova URL → cole acima (lê DDI+DDD+número, valor em centavos e Pix automaticamente).',
+    eduzz: 'Na <strong>Eduzz / Braip / Greenn / Monetizze / Pepper / Payt / Lastlink</strong>: basta colar a URL acima no campo de Webhook/Postback da plataforma — o Dispatch reconhece todas nativamente.',
+    shopify: 'Na <strong>Shopify / WooCommerce / Nuvemshop / Yampi</strong>: em Configurações → Webhooks, cole a URL acima para carrinho abandonado, pedido criado e pedido pago.',
+    asaas: 'No <strong>Asaas / Pagar.me / Mercado Pago / Stripe / PodPay / PushinPay</strong>: cole a URL acima em Webhooks de pagamento (Pix criado, pago, vencido e estornado).',
+    utmify: 'Na <strong>UTMify</strong>: <strong>1)</strong> Para enviar vendas recuperadas do Dispatch → UTMify, abra <em>Tracking &amp; Postback de Saída</em> abaixo e cole o seu Token de API da UTMify (<code>Integrações → Webhooks → Credenciais de API</code>). <strong>2)</strong> Para receber eventos da UTMify ou de qualquer gateway com UTMs, cole a URL acima no seu checkout/n8n.',
     noctra: 'No <strong>Noctra / Tracking</strong>: envie POST JSON com <code>phone</code>, <code>name</code>, <code>ocasiao</code> (<code>simulou</code>, <code>pendente</code>, <code>expirou</code>, <code>pos_venda</code>), <code>valor_simulado</code> e <code>valor_pedido</code>.',
-    generic: '<strong>n8n / Make / API própria</strong>: POST JSON para a URL acima com <code>{"phone":"5511999991111","name":"João","ocasiao":"pendente","valor":"R$ 197","link":"https://..."}</code> (qualquer campo extra vira variável).',
+    generic: '<strong>Qualquer Gateway / Tracking / n8n / Make / Zapier / Formulário</strong>: envie <code>POST</code> (JSON ou Form) ou <code>GET</code> com query params para a URL acima. O leitor inteligente encontra sozinho telefone, nome, valor, link, código Pix (<code>000201...</code>) e UTMs — ou ajuste os caminhos em <em>Mapeamento Avançado</em> abaixo.',
   };
 
   let authExpireCheckPromise = null;
@@ -1914,10 +1922,18 @@
       { id: 'kiwify', label: 'Kiwify' },
       { id: 'hotmart', label: 'Hotmart' },
       { id: 'kirvano', label: 'Kirvano' },
-      { id: 'shopify', label: 'Shopify' },
-      { id: 'yampi', label: 'Yampi' },
+      { id: 'cakto', label: 'Cakto' },
+      { id: 'cartpanda', label: 'Cartpanda' },
+      { id: 'perfectpay', label: 'PerfectPay' },
+      { id: 'vega', label: 'Vega' },
+      { id: 'appmax', label: 'Appmax' },
+      { id: 'ticto', label: 'Ticto' },
+      { id: 'eduzz', label: 'Eduzz / Braip / +5' },
+      { id: 'shopify', label: 'Shopify / Yampi / Woo' },
+      { id: 'asaas', label: 'Asaas / Pagar.me / Pix' },
+      { id: 'utmify', label: 'UTMify' },
       ...(isAdminOwner ? [{ id: 'noctra', label: 'Noctra' }] : []),
-      { id: 'generic', label: 'n8n / API' },
+      { id: 'generic', label: 'Qualquer Gateway / n8n' },
     ];
     if (!isAdminOwner && activePlatformGuide === 'noctra') activePlatformGuide = '';
     bar.innerHTML = platforms.map((p) =>
@@ -1967,10 +1983,43 @@
     if ($('whModeSummary')) {
       const cadTag = cad.enabled ? ` · Cadência ${(cad.steps || []).filter((x) => x.enabled).length}x` : '';
       const voiceTag = data.voice?.enabled ? ' · Áudio PTT' : '';
+      const utmTag = data.trackingOutbound?.utmifyEnabled ? ' · UTMify' : '';
       $('whModeSummary').textContent = data.webhookAutoEnabled
-        ? `Automático (${data.webhookDelayMin}min · ${data.webhookWindowStart}–${data.webhookWindowEnd}${cadTag}${voiceTag})`
-        : 'Bandeja manual';
+        ? `Automático (${data.webhookDelayMin}min · ${data.webhookWindowStart}–${data.webhookWindowEnd}${cadTag}${voiceTag}${utmTag})`
+        : `Bandeja manual${utmTag}`;
     }
+
+    // Tracking Outbound (UTMify + Custom Postback)
+    const trk = data.trackingOutbound || {};
+    if ($('whUtmifyToggle')) $('whUtmifyToggle').checked = Boolean(trk.utmifyEnabled);
+    if ($('whUtmifyToken')) $('whUtmifyToken').value = '';
+    if ($('whUtmifyTokenHint')) {
+      $('whUtmifyTokenHint').textContent = trk.utmifyTokenSet ? `salvo (${trk.utmifyTokenMasked || '****'})` : 'sem token';
+    }
+    if ($('whUtmifyPlatform')) $('whUtmifyPlatform').value = trk.utmifyPlatform || 'Dispatch';
+    if ($('whPostbackToggle')) $('whPostbackToggle').checked = Boolean(trk.postbackEnabled);
+    if ($('whPostbackUrl')) $('whPostbackUrl').value = trk.postbackUrl || '';
+    if ($('whPostbackSecret')) $('whPostbackSecret').value = '';
+    if ($('whOutPaid')) $('whOutPaid').checked = trk.sendOnPaid !== false;
+    if ($('whOutPending')) $('whOutPending').checked = Boolean(trk.sendOnPending);
+    if ($('whOutRefund')) $('whOutRefund').checked = trk.sendOnRefund !== false;
+    if ($('whOutRecovery')) $('whOutRecovery').checked = trk.sendOnRecoverySent !== false;
+    if ($('whOutStatus') && trk.stats?.lastAt) {
+      const stTxt = `${trk.stats.lastTarget || 'tracking'}: ${trk.stats.lastOk ? `OK (${trk.stats.lastStatus})` : `Erro (${trk.stats.lastError || trk.stats.lastStatus})`} · ${trk.stats.sentCount || 0} enviados`;
+      setSt($('whOutStatus'), stTxt, trk.stats.lastOk ? 'ok' : 'err');
+    }
+
+    // Advanced FieldMap
+    const fm = data.fieldMap || {};
+    if ($('whMapPhone')) $('whMapPhone').value = fm.phonePath || '';
+    if ($('whMapName')) $('whMapName').value = fm.namePath || '';
+    if ($('whMapEvent')) $('whMapEvent').value = fm.eventPath || '';
+    if ($('whMapAmount')) $('whMapAmount').value = fm.amountPath || '';
+    if ($('whMapProduct')) $('whMapProduct').value = fm.productPath || '';
+    if ($('whMapLink')) $('whMapLink').value = fm.linkPath || '';
+    if ($('whMapPix')) $('whMapPix').value = fm.pixPath || '';
+    if ($('whMapCents')) $('whMapCents').checked = Boolean(fm.amountInCents);
+
     window.DispatchVoice?.applyWebhookVoiceConfig?.(data.voice);
     if ($('tabAutoDot')) $('tabAutoDot').classList.toggle('show', !!data.webhookAutoEnabled);
     renderPlatformGuides();
@@ -2008,6 +2057,28 @@
         mediaId: $(`cadMedia${i}`)?.value || '',
       })),
     };
+    const trackingOutbound = {
+      utmifyEnabled: Boolean($('whUtmifyToggle')?.checked),
+      utmifyToken: ($('whUtmifyToken')?.value || '').trim(),
+      utmifyPlatform: ($('whUtmifyPlatform')?.value || 'Dispatch').trim(),
+      postbackEnabled: Boolean($('whPostbackToggle')?.checked),
+      postbackUrl: ($('whPostbackUrl')?.value || '').trim(),
+      postbackSecret: ($('whPostbackSecret')?.value || '').trim(),
+      sendOnPaid: Boolean($('whOutPaid')?.checked),
+      sendOnPending: Boolean($('whOutPending')?.checked),
+      sendOnRefund: Boolean($('whOutRefund')?.checked),
+      sendOnRecoverySent: Boolean($('whOutRecovery')?.checked),
+    };
+    const fieldMap = {
+      phonePath: ($('whMapPhone')?.value || '').trim(),
+      namePath: ($('whMapName')?.value || '').trim(),
+      eventPath: ($('whMapEvent')?.value || '').trim(),
+      amountPath: ($('whMapAmount')?.value || '').trim(),
+      productPath: ($('whMapProduct')?.value || '').trim(),
+      linkPath: ($('whMapLink')?.value || '').trim(),
+      pixPath: ($('whMapPix')?.value || '').trim(),
+      amountInCents: Boolean($('whMapCents')?.checked),
+    };
     const { res, data } = await apiFetch('/v1/webhooks/config', {
       method: 'POST',
       body: JSON.stringify({
@@ -2022,6 +2093,8 @@
         autoOptoutKeywords: ($('whOptoutKeywords')?.value || '').trim(),
         cadence,
         voice: window.DispatchVoice?.getWebhookVoiceOptions?.() || { enabled: false },
+        trackingOutbound,
+        fieldMap,
       }),
     });
     if (res.ok && data.ok) {
@@ -2085,6 +2158,57 @@
       `;
     }).join('');
   }
+
+  $('btnTestTrackingOut')?.addEventListener('click', async () => {
+    setSt($('whOutStatus'), 'Enviando teste (isTest: true)...', 'warn');
+    const { res, data } = await apiFetch('/v1/webhooks/tracking-outbound/test', { method: 'POST', body: '{}' });
+    if (res.ok && data.ok) {
+      const summary = (data.results || []).map((r) => `${r.target}: ${r.ok ? `OK (${r.status})` : `ERRO (${r.error || r.status})`}`).join(' · ');
+      setSt($('whOutStatus'), summary || 'Teste enviado com sucesso!', 'ok');
+      toast('Teste de Tracking enviado!', 'ok');
+    } else {
+      const summary = (data.results || []).map((r) => `${r.target}: ${r.error || `HTTP ${r.status}`}`).join(' · ');
+      setSt($('whOutStatus'), data.error || summary || 'Falha no teste.', 'err');
+    }
+  });
+
+  $('btnTestWhJson')?.addEventListener('click', async () => {
+    const raw = ($('whTestJsonInput')?.value || '').trim();
+    if (!raw) {
+      setSt($('whTestJsonResult'), 'Cole um JSON de exemplo acima primeiro.', 'err');
+      return;
+    }
+    setSt($('whTestJsonResult'), 'Analisando JSON...', 'warn');
+    const fieldMap = {
+      phonePath: ($('whMapPhone')?.value || '').trim(),
+      namePath: ($('whMapName')?.value || '').trim(),
+      eventPath: ($('whMapEvent')?.value || '').trim(),
+      amountPath: ($('whMapAmount')?.value || '').trim(),
+      productPath: ($('whMapProduct')?.value || '').trim(),
+      linkPath: ($('whMapLink')?.value || '').trim(),
+      pixPath: ($('whMapPix')?.value || '').trim(),
+      amountInCents: Boolean($('whMapCents')?.checked),
+    };
+    const { res, data } = await apiFetch('/v1/webhooks/test-payload', {
+      method: 'POST',
+      body: JSON.stringify({ payload: raw, fieldMap }),
+    });
+    if (!res.ok || !data.ok) {
+      setSt($('whTestJsonResult'), data.error || 'Erro ao analisar JSON.', 'err');
+      return;
+    }
+    const p = data.parsed || {};
+    if (!data.recognized) {
+      setSt($('whTestJsonResult'), `Telefone não encontrado (fonte=${p.source}). Preencha "Caminho do Telefone" acima.`, 'err');
+      return;
+    }
+    const utms = Object.entries(p.tracking || {}).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(', ');
+    setSt(
+      $('whTestJsonResult'),
+      `OK [${p.source}] tel=+${p.phone} · nome=${p.name || '—'} · ocasião=${p.occasion} · valor=${p.amount || '—'}${p.pixCode ? ' · Pix OK' : ''}${utms ? ` · UTMs(${utms})` : ''}`,
+      'ok'
+    );
+  });
 
   $('btnSimWebhook')?.addEventListener('click', async () => {
     const preset = $('whSimPreset')?.value || 'kiwify_pix';

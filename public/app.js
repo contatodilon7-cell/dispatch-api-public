@@ -3381,6 +3381,58 @@
     $('btnToggleTracking')?.setAttribute('aria-expanded', 'false');
   });
 
+  // ---- Universal Client Lead Pull (Google Sheets CSV / Any CSV / Any JSON API) ----
+  $('btnToggleUrlPull')?.addEventListener('click', () => {
+    const box = $('urlPullBox');
+    if (!box) return;
+    const open = box.style.display === 'none';
+    box.style.display = open ? '' : 'none';
+    $('btnToggleUrlPull')?.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const savedUrl = localStorage.getItem('dispatch_last_pull_url') || '';
+      if ($('urlPullInput') && !$('urlPullInput').value && savedUrl) $('urlPullInput').value = savedUrl;
+    }
+  });
+
+  $('btnCloseUrlPull')?.addEventListener('click', () => {
+    if ($('urlPullBox')) $('urlPullBox').style.display = 'none';
+    $('btnToggleUrlPull')?.setAttribute('aria-expanded', 'false');
+  });
+
+  $('btnRunUrlPull')?.addEventListener('click', async () => {
+    const url = ($('urlPullInput')?.value || '').trim();
+    const bearerToken = ($('urlPullToken')?.value || '').trim();
+    if (!url) {
+      setStatus($('urlPullStatus'), 'Cole o link da planilha (Google Sheets/CSV) ou API JSON.', 'err');
+      return;
+    }
+    const btn = $('btnRunUrlPull');
+    btn.disabled = true;
+    setStatus($('urlPullStatus'), 'Puxando leads da URL...', '');
+    try {
+      const res = await fetch('/v1/leads/pull-url', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', ...(getKey() ? { 'x-api-key': getKey() } : {}) },
+        body: JSON.stringify({ url, bearerToken }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setStatus($('urlPullStatus'), data.error || `Erro HTTP ${res.status}`, 'err');
+        return;
+      }
+      try { localStorage.setItem('dispatch_last_pull_url', url); } catch {}
+      if (data.csvText) {
+        window.DispatchCore?.loadCsvIntoQueue?.(data.csvText, `URL (${String(data.format || 'csv').toUpperCase()})`);
+      }
+      setStatus($('urlPullStatus'), `${data.count} leads carregados (${String(data.format || 'csv').toUpperCase()}) direto na fila!`, 'ok');
+    } catch (err) {
+      setStatus($('urlPullStatus'), err?.message || 'Falha de rede ao puxar lista.', 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   $('btnToggleTrkCfg')?.addEventListener('click', () => {
     const panel = $('trkCfgPanel');
     const open = panel.style.display === 'none';

@@ -231,7 +231,7 @@ export function detectAttackPayload(req, { inspectBody = true } = {}) {
     let serialized = '';
     try {
       const safeClone = { ...req.body };
-      for (const secKey of ['password', 'currentPassword', 'newPassword', 'apiKey', 'customApiKey', 'fishAudioKey', 'stripeSecretKey', 'mpAccessToken', 'telegramBotToken', 'webhookSecret']) {
+      for (const secKey of ['password', 'currentPassword', 'newPassword', 'apiKey', 'customApiKey', 'fishAudioKey', 'stripeSecretKey', 'mpAccessToken', 'telegramBotToken', 'webhookSecret', 'utmifyToken', 'postbackSecret', 'bearerToken']) {
         if (secKey in safeClone) safeClone[secKey] = safeClone[secKey] ? '[REDACTED]' : '';
       }
       for (const binKey of ['dataBase64', 'audioBase64', 'mediaBase64', 'archiveBase64', 'wavBase64']) {
