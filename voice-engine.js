@@ -737,11 +737,15 @@ export function humanizeScriptForSpeech(text, langId = 'pt-BR') {
       [/\bpara a\b/gi, 'pra'],
       [/\bpara os\b/gi, 'pros'],
       [/\bpara as\b/gi, 'pras'],
+      [/\bpara você\b/gi, 'pra você'],
       [/\bestou\b/gi, 'tô'],
       [/\bestava\b/gi, 'tava'],
       [/\bestá\b/gi, 'tá'],
+      [/\bnão é\b/gi, 'né'],
     ];
     for (const [rx, rep] of ptMap) s = s.replace(rx, rep);
+    // Insert subtle human breath commas on long unpunctuated Brazilian clauses (>90 chars)
+    s = s.replace(/([^,.!?…]{42,})\s+(porque|mas|então|porém|só que|e aí)\b/gi, '$1, $2');
   }
   // Soften harsh written punctuation into organic human breath pauses
   s = s
