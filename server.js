@@ -2345,6 +2345,22 @@ async function processDueWebhookEvents() {
     const dueCamps = store.getDueScheduledCampaigns(nowIso);
     for (const c of dueCamps) {
       if (activeRunners.has(c.workspaceId)) continue;
+      const campWs = store.getWorkspaceById(c.workspaceId);
+      if (!campWs) {
+        store.updateCampaignRow(c.id, { status: 'paused', nextSendAt: '', lastError: 'Conta removida.' });
+        continue;
+      }
+      if (campWs.id !== ADMIN_WORKSPACE_ID) {
+        const campPlan = store.checkWorkspacePlanStatus(campWs);
+        if (!campPlan.active) {
+          store.updateCampaignRow(c.id, {
+            status: 'paused',
+            nextSendAt: '',
+            lastError: campPlan.reason || 'Plano inativo/vencido — campanha agendada pausada automaticamente.',
+          });
+          continue;
+        }
+      }
       store.updateCampaignRow(c.id, { status: 'running', nextSendAt: '' });
       launchWorkspaceCampaignRunner(c.workspaceId, c.id, 0);
     }
@@ -3120,7 +3136,9 @@ app.post('/v1/auth/login', (req, res) => {
         error: 'Digite o código de 6 dígitos do autenticador (ou código de recuperação).',
       });
     }
-    const validTotp = verifyTotpCode(user.totp_secret, totpCode) || store.consumeUserBackupCode(user.id, totpCode);
+    const lastStep = Number(store.kvGet(ws.id, `totp_last_step:${user.id}`)?.value?.step ?? -1);
+    const totpRes = verifyTotpCodeWithStep(user.totp_secret, totpCode, { lastUsedStep: lastStep });
+    const validTotp = totpRes.valid || store.consumeUserBackupCode(user.id, totpCode);
     if (!validTotp) {
       const fail = sec.recordAuthFailure(req, {
         ruleId: 'TOTP_FAIL',
@@ -3130,8 +3148,11 @@ app.post('/v1/auth/login', (req, res) => {
       return res.status(fail.banned ? 429 : 401).json({
         ok: false,
         requires2fa: true,
-        error: fail.banned ? 'IP bloqueado por tentativas inválidas de 2FA.' : 'Código do autenticador inválido ou expirado.',
+        error: fail.banned ? 'IP bloqueado por tentativas inválidas de 2FA.' : 'Código do autenticador inválido, expirado ou já utilizado.',
       });
+    }
+    if (totpRes.valid) {
+      store.kvSet(ws.id, `totp_last_step:${user.id}`, { step: totpRes.step });
     }
   }
 
@@ -3242,10 +3263,19 @@ app.post('/v1/auth/login-key', (req, res) => {
         error: 'Digite o código de 6 dígitos do autenticador para concluir o acesso.',
       });
     }
-    const validTotp = verifyTotpCode(owner.totp_secret, totpCode) || store.consumeUserBackupCode(owner.id, totpCode);
+    const lastStep = Number(store.kvGet(ctx.workspace.id, `totp_last_step:${owner.id}`)?.value?.step ?? -1);
+    const totpRes = verifyTotpCodeWithStep(owner.totp_secret, totpCode, { lastUsedStep: lastStep });
+    const validTotp = totpRes.valid || store.consumeUserBackupCode(owner.id, totpCode);
     if (!validTotp) {
-      sec.recordAuthFailure(req, { ruleId: 'TOTP_FAIL', userEmail: owner.email, payloadSnippet: 'Código 2FA inválido no login por API Key' });
-      return res.status(401).json({ ok: false, requires2fa: true, error: 'Código do autenticador inválido.' });
+      const fail = sec.recordAuthFailure(req, { ruleId: 'TOTP_FAIL', userEmail: owner.email, payloadSnippet: 'Código 2FA inválido no login por API Key' });
+      return res.status(fail.banned ? 429 : 401).json({
+        ok: false,
+        requires2fa: true,
+        error: fail.banned ? 'IP bloqueado por tentativas inválidas de 2FA.' : 'Código do autenticador inválido, expirado ou já utilizado.',
+      });
+    }
+    if (totpRes.valid) {
+      store.kvSet(ctx.workspace.id, `totp_last_step:${owner.id}`, { step: totpRes.step });
     }
   }
 
@@ -3358,7 +3388,7 @@ app.post('/v1/auth/register', (req, res) => {
         userAgent: ua,
         deviceLabel: parseDeviceLabel(ua),
         uaFamily: extractUaFamily(ua),
-        authType: 'password',
+        authMethod: 'password',
       });
       setSessionCookie(req, res, sess.token);
       return res.status(201).json({

@@ -690,7 +690,9 @@ export function parseRecipientList(input, { normalizePhoneFn, prefix = '55', tra
   const results = [];
   for (let i = startIdx; i < lines.length; i++) {
     const line = lines[i];
-    const delim = headers ? (detectDelimiter(line) || firstDelim) : detectDelimiter(line);
+    const delim = headers && firstDelim && line.includes(firstDelim)
+      ? firstDelim
+      : (detectDelimiter(line) || firstDelim);
 
     if (!delim) {
       const rawPhone = line.trim();

@@ -979,7 +979,7 @@
     try {
       const r = await fetch('/v1/panel-config', { credentials: 'same-origin', cache: 'no-store' });
       if (!r.ok) return;
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (data?.config) {
         const lsKey = activeThemeStorageKey();
         const localRaw = localStorage.getItem(lsKey);
@@ -1675,7 +1675,7 @@
         cache: 'no-store',
         body: JSON.stringify({ config: themeCfg }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {
         showToast('Preferências salvas na sua conta (sincronizadas em todos os aparelhos).', 'ok');
       } else {
@@ -1886,7 +1886,7 @@
     if (!getKey()) return;
     try {
       const r = await fetch('/v1/media', { headers: tokenHeaders(), credentials: 'same-origin' });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {
         mediaLibrary = data.items || [];
         populateAllMediaSelects();
@@ -1978,7 +1978,7 @@
         credentials: 'same-origin',
         body: JSON.stringify({ kind, filename, mimetype, dataBase64, ptt, voiceLabel }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.ok || !data.media) {
         setStatus(stEl, data.error || 'Falha ao subir arquivo.', 'err');
         return null;
@@ -2293,7 +2293,7 @@
             voiceId: vid,
           }),
         });
-        const data = await r.json();
+        const data = await r.json().catch(() => ({}));
         if (r.ok && data.ok && data.generatedVoice) {
           state.generatedVoice = data.generatedVoice;
           state.lastSynthesizedKey = cacheKey;
@@ -2404,7 +2404,7 @@
             synthesizePreview: false,
           }),
         });
-        const data = await r.json();
+        const data = await r.json().catch(() => ({}));
         if (!r.ok || !data.ok) {
           setStatus(stEl, data.error || 'Não foi possível capturar a fala.', 'err');
           return;
@@ -2640,7 +2640,7 @@
         credentials: 'same-origin',
         body: JSON.stringify({ phones, channelId: channelId === 'rotate' ? '' : channelId }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.ok) {
         setStatus(campStatus, data.error || 'Falha ao validar números.', 'err');
         return;
@@ -2998,7 +2998,7 @@
     if (!getKey()) return;
     try {
       const r = await fetch('/v1/templates', { headers: tokenHeaders() });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.ok || !data.templates) return;
       const incomingClean = {};
       for (const [k, v] of Object.entries(data.templates)) {
@@ -3029,7 +3029,7 @@
         headers: tokenHeaders(),
         body: JSON.stringify({ templates: collectAllOccasionTemplatesRaw() }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {
         occTemplates = { ...DEFAULT_OCC_TEMPLATES, ...(data.templates || {}) };
         occRoutingMode = 'multi';
@@ -3345,7 +3345,7 @@
     if (!themeOwner || !getKey() || !trackingState.configured) return;
     try {
       const r = await fetch('/v1/tracking/offers', { headers: tokenHeaders() });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) populateTrackingOffers(data.offers || []);
     } catch {}
   }
@@ -3354,7 +3354,7 @@
     if (!themeOwner || !getKey()) return;
     try {
       const r = await fetch('/v1/tracking/config', { headers: tokenHeaders() });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.ok) return;
       trackingState = { ...trackingState, ...data };
       renderTrackingStatusUI();
@@ -3412,7 +3412,7 @@
           token: $('trkToken').value.trim(),
         }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {
         trackingState = { ...trackingState, ...data };
         $('trkToken').value = '';
@@ -3441,7 +3441,7 @@
     setStatus($('trkCfgStatus'), 'Testando conexão com Tracking...', 'warn');
     try {
       const r = await fetch('/v1/tracking/offers', { headers: tokenHeaders() });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {
         populateTrackingOffers(data.offers || []);
         setStatus($('trkCfgStatus'), `Conectado — ${(data.offers || []).length} oferta(s) encontradas.`, 'ok');
@@ -3459,7 +3459,7 @@
     if (!getKey()) return;
     try {
       const r = await fetch('/v1/tracking/config', { method: 'DELETE', headers: tokenHeaders() });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {
         trackingState = { ...trackingState, ...data };
         renderTrackingStatusUI();
@@ -4035,7 +4035,7 @@
     if (!getKey()) return;
     try {
       const r = await fetch('/v1/ai/config', { headers: tokenHeaders() });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.ok) return;
       aiState = { ...aiState, ...data };
       if ($('aiProvider')) $('aiProvider').value = aiState.provider || 'free_auto';
@@ -4104,7 +4104,7 @@
           apiKey: $('aiApiKey').value.trim(),
         }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {
         aiState = { ...aiState, ...data };
         $('aiApiKey').value = '';
@@ -4143,7 +4143,7 @@
           ...getAiOptions(),
         }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {
         setStatus($('aiCfgStatus'), `OK (${data.latencyMs}ms · ${data.model}): "${data.sample}"`, 'ok');
       } else {
@@ -4160,7 +4160,7 @@
     if (!getKey()) return;
     try {
       const r = await fetch('/v1/ai/config', { method: 'DELETE', headers: tokenHeaders() });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {
         aiState = { ...aiState, ...data };
         renderAiStatusUI();
@@ -4405,7 +4405,7 @@
               limit: 1,
             }),
           });
-          const data = await r.json();
+          const data = await r.json().catch(() => ({}));
           if (r.ok && data.ok && data.items?.[0]) {
             previewState.items[i] = {
               ...data.items[0],
@@ -4455,7 +4455,7 @@
         headers: tokenHeaders(),
         body: JSON.stringify({ phones, message, mediaId: campMediaId || undefined, occasionTemplates, cooldownHours, ai: aiOpts }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.ok) {
         setStatus(campStatus, data.error || 'Falha ao gerar prévia.', 'err');
         return;
@@ -4496,7 +4496,7 @@
     if (!getKey()) return null;
     try {
       const r = await fetch('/health', { credentials: 'same-origin', cache: 'no-store' });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.authenticated) {
         return data;
       }
@@ -4570,7 +4570,7 @@
     try {
       const qs = selectedWaChannelId ? `?channelId=${encodeURIComponent(selectedWaChannelId)}` : '';
       const r = await fetch('/v1/whatsapp/status' + qs, { headers: tokenHeaders(), credentials: 'same-origin', cache: 'no-store' });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.status === 401) {
         window.__onAuthExpired?.();
         return;
@@ -4877,7 +4877,7 @@
     if (!getKey()) return;
     try {
       const r = await fetch('/v1/logs', { headers: tokenHeaders() });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok) return;
       allLogs = data.items || [];
       renderLogs();
@@ -4979,7 +4979,7 @@
     if (!getKey()) return null;
     try {
       const r = await fetch('/v1/campaign', { headers: tokenHeaders() });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok) return null;
       renderCampaign(data);
       if (data.running) startCampaignPoll();
@@ -5118,7 +5118,7 @@
         credentials: 'same-origin',
         body: JSON.stringify(payload),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok) {
         setStatus(campStatus, data.error || 'Não foi possível iniciar a fila.', 'err');
         return;
@@ -5146,7 +5146,7 @@
   $('btnPause')?.addEventListener('click', async () => {
     try {
       const r = await fetch('/v1/campaign/pause', { method: 'POST', headers: tokenHeaders(), credentials: 'same-origin' });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       renderCampaign(data);
       showToast('Fila pausada. Você pode retomar do ponto exato.', 'ok');
     } catch {
@@ -5157,7 +5157,7 @@
   $('btnResume')?.addEventListener('click', async () => {
     try {
       const r = await fetch('/v1/campaign/resume', { method: 'POST', headers: tokenHeaders(), credentials: 'same-origin' });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok) {
         setStatus(campStatus, data.error || 'Não foi possível retomar.', 'err');
         return;
@@ -5174,7 +5174,7 @@
   $('btnStop').addEventListener('click', async () => {
     try {
       const r = await fetch('/v1/campaign/stop', { method: 'POST', headers: tokenHeaders(), credentials: 'same-origin' });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       renderCampaign(data);
       showToast('Fila interrompida.');
       await loadLogs();
@@ -5233,7 +5233,7 @@
         credentials: 'same-origin',
         body: JSON.stringify({ phone: raw }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.code) {
         if (outEl) setStatus(outEl, data.error || 'Não foi possível gerar o código agora.', 'err');
         return;
@@ -6553,7 +6553,7 @@
           channelId,
         }),
       });
-      const data = await r.json();
+      const data = await r.json().catch(() => ({}));
       if (r.ok && data.ok) {
         const okTxt = `Teste entregue em ${data.phone}${data.voice ? ` (PTT ${data.voice.seconds}s)` : ''} — confira no WhatsApp!`;
         if (stEl) setStatus(stEl, okTxt, 'ok');
