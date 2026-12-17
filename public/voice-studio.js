@@ -86,10 +86,17 @@
     const malePresets = (voiceState.presets || []).filter((v) => v.gender === 'male');
     const femalePresets = (voiceState.presets || []).filter((v) => v.gender === 'female');
 
+    const ownProfs = profs.filter((p) => !p.shared);
+    const sharedProfs = profs.filter((p) => p.shared);
     const groups = [];
-    if (profs.length) {
-      groups.push(`<optgroup label="Minhas Vozes Clonadas">${profs.map((p) =>
+    if (ownProfs.length) {
+      groups.push(`<optgroup label="Minhas Vozes Clonadas">${ownProfs.map((p) =>
         `<option value="${esc(p.voiceId)}"${p.voiceId === selectedId ? ' selected' : ''}>[MINHA VOZ] ${esc(p.name)} · ${genderLabel(p.gender)} (${esc(p.baseLang)})</option>`
+      ).join('')}</optgroup>`);
+    }
+    if (sharedProfs.length) {
+      groups.push(`<optgroup label="Vozes Reais BR (Clonadas · Catálogo)">${sharedProfs.map((p) =>
+        `<option value="${esc(p.voiceId)}"${p.voiceId === selectedId ? ' selected' : ''}>[VOZ REAL] ${esc(p.name)} · ${genderLabel(p.gender)} (${esc(p.baseLang)})</option>`
       ).join('')}</optgroup>`);
     }
     if (genderFilter !== 'cloned' && genderFilter !== 'female' && malePresets.length) {
@@ -265,12 +272,23 @@
       box.innerHTML = '<div class="stage-feed-empty">Nenhuma voz clonada ainda. Suba um áudio de 10s a 30s (pode baixar do próprio WhatsApp) acima para clonar e criptografar sua voz.</div>';
       return;
     }
-    box.innerHTML = list.map((p) => `
+    const isOwner = document.body.classList.contains('is-theme-owner');
+    box.innerHTML = list.map((p) => {
+      const badgeHtml = p.shared
+        ? '<span class="mini-tag ok">CATÁLOGO REAL BR</span>'
+        : (isOwner && p.isShared ? '<span class="mini-tag ok">LIBERADA P/ CLIENTES</span>' : '<span class="mini-tag ok">PRIVADA</span>');
+      const shareBtn = (isOwner && !p.shared)
+        ? `<button class="btn btn-secondary btn-sm" type="button" data-vs-share="${esc(p.id)}" data-vs-next-shared="${p.isShared ? '0' : '1'}" title="Controla se esta voz aparece no catálogo dos clientes">${p.isShared ? 'Tornar privada' : 'Liberar p/ clientes'}</button>`
+        : '';
+      const delBtn = p.shared
+        ? ''
+        : `<button class="btn btn-danger btn-sm" type="button" data-vs-del="${esc(p.id)}">Excluir</button>`;
+      return `
       <div class="item-row">
         <div class="item-row-main">
           <div class="item-row-title">
             <span>${esc(p.name)}</span>
-            <span class="mini-tag ok">PRIVADA</span>
+            ${badgeHtml}
             <span class="mini-tag">${esc(genderLabel(p.gender))}</span>
             <span class="mini-tag">${esc(p.baseLang)}</span>
             ${qualityBadge(p.quality)}
@@ -283,10 +301,12 @@
         <div class="item-row-actions">
           <button class="btn btn-primary btn-sm" type="button" data-vs-pick="${esc(p.voiceId)}">Usar</button>
           <button class="btn btn-secondary btn-sm" type="button" data-vs-apply-queue="${esc(p.voiceId)}">Na Fila</button>
-          <button class="btn btn-danger btn-sm" type="button" data-vs-del="${esc(p.id)}">Excluir</button>
+          ${shareBtn}
+          ${delBtn}
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   function renderPresetCatalog() {
@@ -983,6 +1003,21 @@
       core()?.switchTab('fila');
       return;
     }
+    const sh = e.target.closest('[data-vs-share]');
+    if (sh) {
+      const nextShared = sh.dataset.vsNextShared === '1';
+      const { res, data } = await apiFetch(`/v1/voices/${encodeURIComponent(sh.dataset.vsShare)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isShared: nextShared }),
+      });
+      if (res.ok && data.ok) {
+        voiceState.profiles = data.profiles || [];
+        populateAllVoiceSelects();
+        renderClonedProfilesList();
+        toast(nextShared ? 'Voz liberada no catálogo dos clientes!' : 'Voz marcada como privada (só Admin).', 'ok');
+      }
+      return;
+    }
     const del = e.target.closest('[data-vs-del]');
     if (del) {
       if (!confirm('Excluir permanentemente esta voz clonada?')) return;
@@ -1407,8 +1442,8 @@
       voiceState.profiles = [];
       voiceState.loaded = false;
       pendingCloneData = null;
-      try { renderProfiles(); } catch {}
-      try { populateVoiceSelectors(); } catch {}
+      try { renderClonedProfilesList(); } catch {}
+      try { populateAllVoiceSelects(); } catch {}
     },
     loadAll,
     getDirectVoiceOptions,

@@ -361,6 +361,31 @@ test('v4.7.0 Core: JID/LID 7d cache, Lead-Chip affinity, Voice Clone Quota, Sess
     store.revokeOtherUserSessions(reg.user.id, hashA);
     assert.ok(store.getSessionContext(sessA.token), 'Current session must stay alive');
     assert.equal(store.getSessionContext(sessB.token), null, 'Other sessions must be revoked');
+
+    // 5) Shared Voice Spy catalog: Admin shared voices visible/usable by clients (read-only), Admin private voices hidden
+    const wavFake = Buffer.alloc(1200, 7);
+    const sharedVoice = store.createVoiceProfile(ADMIN_WORKSPACE_ID, {
+      name: 'Samir · Suporte Calmo BR',
+      gender: 'male',
+      notes: 'Voz Spy BR',
+      wavBuffer: wavFake,
+      isShared: true,
+    });
+    const privVoice = store.createVoiceProfile(ADMIN_WORKSPACE_ID, {
+      name: 'J',
+      gender: 'male',
+      notes: '',
+      wavBuffer: wavFake,
+      isShared: false,
+    });
+    const cliVoices = store.listVoiceProfiles(reg.workspace.id);
+    assert.equal(cliVoices.some((v) => v.id === sharedVoice.id && v.shared === true && v.readOnly === true), true, 'Shared Voice Spy voice must appear to clients as readOnly');
+    assert.equal(cliVoices.some((v) => v.id === privVoice.id), false, 'Admin private voice must NEVER leak to clients');
+    const fetchedShared = store.getVoiceProfile(reg.workspace.id, sharedVoice.voiceId, { includeBuffer: true });
+    assert.ok(fetchedShared && Buffer.isBuffer(fetchedShared.buffer), 'Client must be able to synthesize using shared catalog voice');
+    assert.equal(store.getVoiceProfile(reg.workspace.id, privVoice.voiceId), null, 'Client must NOT fetch Admin private voice');
+    assert.equal(store.deleteVoiceProfile(reg.workspace.id, sharedVoice.id), false, 'Client must NOT delete shared catalog voice');
+    assert.throws(() => store.updateVoiceProfile(reg.workspace.id, sharedVoice.id, { name: 'Hacked' }), 'Client must NOT edit shared catalog voice');
   } finally {
     store.checkpointAndClose();
     fs.rmSync(dir, { recursive: true, force: true });

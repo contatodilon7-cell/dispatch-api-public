@@ -518,6 +518,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       size_bytes INTEGER NOT NULL DEFAULT 0,
       audio_hash TEXT NOT NULL DEFAULT '',
       encrypted INTEGER NOT NULL DEFAULT 1,
+      is_shared INTEGER NOT NULL DEFAULT 0,
       external_voice_id TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -650,6 +651,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     addColIfMissing('incoming_replies', 'media_type', "media_type TEXT NOT NULL DEFAULT ''");
     addColIfMissing('incoming_replies', 'media_file', "media_file TEXT NOT NULL DEFAULT ''");
     addColIfMissing('incoming_replies', 'payment_claim', 'payment_claim INTEGER NOT NULL DEFAULT 0');
+    addColIfMissing('voice_profiles', 'is_shared', 'is_shared INTEGER NOT NULL DEFAULT 0');
   }
 
   function kvGet(workspaceId, key) {
@@ -4604,8 +4606,29 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     };
   }
 
+  // One-time safe seed: share Admin's Voice Spy catalog voices (names with '·' or notes) with clients, keeping private voices (J, YUBA, CHATAO) strictly private
+  {
+    try {
+      const seeded = db.prepare("SELECT key FROM platform_kv WHERE key = 'voice_spy_shared_seeded_v1'").get();
+      if (!seeded) {
+        db.prepare(`
+          UPDATE voice_profiles
+          SET is_shared = 1
+          WHERE workspace_id = ?
+            AND (notes != '' OR name LIKE '%·%')
+        `).run(ADMIN_WORKSPACE_ID);
+        db.prepare(`
+          INSERT OR REPLACE INTO platform_kv (key, value_json, updated_at)
+          VALUES ('voice_spy_shared_seeded_v1', '{"done":true}', ?)
+        `).run(new Date().toISOString());
+      }
+    } catch {}
+  }
+
   // ---- Cloned Voice Profiles (AES-256-GCM Encrypted at Rest) ----
-  function mapVoiceProfileRow(r) {
+  function mapVoiceProfileRow(r, viewerWorkspaceId = '') {
+    const isShared = Boolean(r.is_shared);
+    const shared = Boolean(viewerWorkspaceId && r.workspace_id !== viewerWorkspaceId);
     return {
       id: r.id,
       voiceId: `clone:${r.id}`,
@@ -4622,6 +4645,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       sizeBytes: Number(r.size_bytes || 0),
       audioHash: r.audio_hash || '',
       encrypted: Boolean(r.encrypted),
+      isShared,
+      shared,
+      readOnly: shared,
       externalVoiceId: r.external_voice_id || '',
       createdAt: r.created_at,
       updatedAt: r.updated_at,
@@ -4640,6 +4666,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     durationSec = 0,
     quality = 'boa',
     externalVoiceId = '',
+    isShared = false,
   }) {
     if (!Buffer.isBuffer(wavBuffer) || wavBuffer.length < 512) {
       throw new Error('Amostra de áudio vazia ou muito curta (envie ao menos 3 segundos de voz).');
@@ -4660,12 +4687,13 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     fs.writeFileSync(path.join(dataDir, relPath), encBuf, { mode: 0o600 });
 
     const cleanGender = ['male', 'female', 'neutral'].includes(String(gender)) ? String(gender) : 'male';
+    const sharedFlag = (workspaceId === ADMIN_WORKSPACE_ID && Boolean(isShared)) ? 1 : 0;
     db.prepare(`
       INSERT INTO voice_profiles (
         id, workspace_id, name, gender, base_lang, default_style, mic_profile, notes,
         rel_path, mimetype, duration_sec, quality, size_bytes, audio_hash, encrypted,
-        external_voice_id, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+        is_shared, external_voice_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
     `).run(
       id,
       workspaceId,
@@ -4681,28 +4709,40 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       String(quality || 'boa').slice(0, 24),
       wavBuffer.length,
       audioHash,
+      sharedFlag,
       String(externalVoiceId || '').trim().slice(0, 80),
       now,
       now
     );
-    return getVoiceProfile(workspaceId, id, { includeBuffer: false });
+    return getVoiceProfile(workspaceId, id, { includeBuffer: false, allowShared: false });
   }
 
-  function listVoiceProfiles(workspaceId) {
-    return db
+  function listVoiceProfiles(workspaceId, { includeShared = true } = {}) {
+    const own = db
       .prepare('SELECT * FROM voice_profiles WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 60')
       .all(workspaceId)
-      .map(mapVoiceProfileRow);
+      .map((r) => mapVoiceProfileRow(r, workspaceId));
+    if (!includeShared || workspaceId === ADMIN_WORKSPACE_ID) return own;
+    const shared = db
+      .prepare('SELECT * FROM voice_profiles WHERE workspace_id = ? AND is_shared = 1 ORDER BY created_at DESC LIMIT 60')
+      .all(ADMIN_WORKSPACE_ID)
+      .map((r) => mapVoiceProfileRow(r, workspaceId));
+    return [...own, ...shared];
   }
 
-  function getVoiceProfile(workspaceId, idOrVoiceId, { includeBuffer = false } = {}) {
+  function getVoiceProfile(workspaceId, idOrVoiceId, { includeBuffer = false, allowShared = true } = {}) {
     const cleanId = String(idOrVoiceId || '').replace(/^clone:/, '').trim();
     if (!cleanId) return null;
-    const row = db
+    let row = db
       .prepare('SELECT * FROM voice_profiles WHERE workspace_id = ? AND id = ?')
       .get(workspaceId, cleanId);
+    if (!row && allowShared && workspaceId !== ADMIN_WORKSPACE_ID) {
+      row = db
+        .prepare('SELECT * FROM voice_profiles WHERE workspace_id = ? AND id = ? AND is_shared = 1')
+        .get(ADMIN_WORKSPACE_ID, cleanId);
+    }
     if (!row) return null;
-    const mapped = mapVoiceProfileRow(row);
+    const mapped = mapVoiceProfileRow(row, workspaceId);
     if (includeBuffer) {
       const absPath = path.join(dataDir, row.rel_path);
       if (!fs.existsSync(absPath)) return null;
@@ -4713,7 +4753,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
 
   function updateVoiceProfile(workspaceId, idOrVoiceId, patch = {}) {
     const cleanId = String(idOrVoiceId || '').replace(/^clone:/, '').trim();
-    const cur = getVoiceProfile(workspaceId, cleanId, { includeBuffer: false });
+    const cur = getVoiceProfile(workspaceId, cleanId, { includeBuffer: false, allowShared: false });
     if (!cur) throw new Error('Voz não encontrada.');
     const now = new Date().toISOString();
     const name = patch.name !== undefined ? (String(patch.name).trim().slice(0, 60) || cur.name) : cur.name;
@@ -4723,12 +4763,15 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const micProfile = patch.micProfile !== undefined ? String(patch.micProfile).slice(0, 32) : cur.micProfile;
     const notes = patch.notes !== undefined ? String(patch.notes).trim().slice(0, 220) : cur.notes;
     const externalVoiceId = patch.externalVoiceId !== undefined ? String(patch.externalVoiceId).trim().slice(0, 80) : cur.externalVoiceId;
+    const isShared = (workspaceId === ADMIN_WORKSPACE_ID && patch.isShared !== undefined)
+      ? (patch.isShared ? 1 : 0)
+      : (cur.isShared ? 1 : 0);
     db.prepare(`
       UPDATE voice_profiles
-      SET name = ?, gender = ?, base_lang = ?, default_style = ?, mic_profile = ?, notes = ?, external_voice_id = ?, updated_at = ?
+      SET name = ?, gender = ?, base_lang = ?, default_style = ?, mic_profile = ?, notes = ?, external_voice_id = ?, is_shared = ?, updated_at = ?
       WHERE workspace_id = ? AND id = ?
-    `).run(name, gender, baseLang, defaultStyle, micProfile, notes, externalVoiceId, now, workspaceId, cleanId);
-    return getVoiceProfile(workspaceId, cleanId, { includeBuffer: false });
+    `).run(name, gender, baseLang, defaultStyle, micProfile, notes, externalVoiceId, isShared, now, workspaceId, cleanId);
+    return getVoiceProfile(workspaceId, cleanId, { includeBuffer: false, allowShared: false });
   }
 
   function deleteVoiceProfile(workspaceId, idOrVoiceId) {
