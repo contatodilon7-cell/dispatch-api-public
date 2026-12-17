@@ -6024,7 +6024,9 @@
       : 'voz escolhida';
     if (sendBtn) sendBtn.disabled = true;
     const busyMsg = mode === 'voice_clone'
-      ? `Gerando áudio na voz "${pickedVoiceName}" e enviando...`
+      ? (!fromText && voiceId.startsWith('clone:')
+          ? `Convertendo sua fala direto para o timbre de "${pickedVoiceName}" (Voz-para-Voz)...`
+          : `Gerando áudio na voz "${pickedVoiceName}" e enviando...`)
       : 'Processando sua voz e enviando áudio PTT...';
     setLiveChatVoiceStatus(busyMsg);
     setLiveChatActivity('busy', busyMsg, { showTimer: true });

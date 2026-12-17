@@ -1844,6 +1844,79 @@ async function synthesizeWithSelfHosted({ customUrl, customApiKey, customModel, 
   };
 }
 
+// ---- Direct Speech-to-Speech (Voice Conversion via Seed-VC on Cinema GPU Worker) ----
+export async function convertSpeechToVoiceProfile({
+  sourceBuffer,
+  inputExt = '.webm',
+  voiceProfile,
+  micProfile = 'estudio',
+  engineConfig = {},
+  diffusionSteps = 30,
+  cfgRate = 0.72,
+}) {
+  const startedAt = Date.now();
+  const baseCustomUrl = String(engineConfig?.customUrl || '').trim();
+  if (!/^https?:\/\//i.test(baseCustomUrl)) {
+    throw new Error('Worker GPU Cinema (Seed-VC) não configurado para Voz-para-Voz direto.');
+  }
+  if (!voiceProfile?.buffer || !Buffer.isBuffer(voiceProfile.buffer) || voiceProfile.buffer.length < 400) {
+    throw new Error('Amostra da voz clonada indisponível no cofre.');
+  }
+  if (!sourceBuffer || !Buffer.isBuffer(sourceBuffer) || sourceBuffer.length < 250) {
+    throw new Error('Áudio gravado vazio ou muito curto.');
+  }
+
+  const vcUrl = baseCustomUrl.replace(/\/tts\/?$/i, '/vc').replace(/\/v1\/audio\/speech\/?$/i, '/vc');
+  if (!/\/vc$/i.test(vcUrl)) {
+    throw new Error('Endpoint /vc indisponível nesta URL de motor.');
+  }
+
+  const headers = {};
+  if (engineConfig?.customApiKey) headers.Authorization = `Bearer ${engineConfig.customApiKey}`;
+
+  const safeExt = String(inputExt || '.webm').startsWith('.') ? inputExt : `.${inputExt}`;
+  const fd = new FormData();
+  fd.append('source_audio', new Blob([sourceBuffer], { type: 'application/octet-stream' }), `source${safeExt}`);
+  fd.append('reference_audio', new Blob([voiceProfile.buffer], { type: 'audio/wav' }), 'ref.wav');
+  fd.append('diffusion_steps', String(Math.max(16, Math.min(45, Number(diffusionSteps || 30)))));
+  fd.append('cfg_rate', String(Math.max(0.4, Math.min(0.95, Number(cfgRate || 0.72)))));
+
+  const res = await fetch(vcUrl, {
+    method: 'POST',
+    headers,
+    body: fd,
+    signal: AbortSignal.timeout(90000),
+  });
+  if (!res.ok) {
+    throw new Error(`Seed-VC /vc HTTP ${res.status}: ${(await res.text()).slice(0, 180)}`);
+  }
+  const wavBuf = Buffer.from(await res.arrayBuffer());
+  if (wavBuf.length < 1000) {
+    throw new Error('Seed-VC retornou áudio vazio.');
+  }
+  const workerEng = String(res.headers.get('x-voice-engine') || '').trim();
+  const pttCond = await humanizeAudioToWhatsAppPtt(wavBuf, {
+    inputExt: '.wav',
+    micProfile: MIC_PROFILES[micProfile] ? micProfile : (voiceProfile.micProfile || engineConfig?.defaultMicProfile || 'estudio'),
+  });
+  return {
+    ok: true,
+    buffer: pttCond.buffer,
+    mimetype: pttCond.mimetype || 'audio/ogg; codecs=opus',
+    ext: pttCond.ext || 'ogg',
+    seconds: pttCond.seconds || 0,
+    waveform: pttCond.waveform || null,
+    humanized: Boolean(pttCond.humanized),
+    voiceName: voiceProfile.name || 'Voz Clonada',
+    engine: 'seed_vc_direct',
+    engineLabel: workerEng || 'Seed-VC Voz-para-Voz Direto (GPU T4)',
+    cloned: true,
+    isFallback: false,
+    cached: false,
+    latencyMs: Date.now() - startedAt,
+  };
+}
+
 // ---- Provider 4 (Optional Upgrade): ElevenLabs ----
 async function synthesizeWithElevenLabs({ apiKey, externalVoiceId, text, styleMeta }) {
   if (!apiKey) throw new Error('Chave ElevenLabs não configurada.');
@@ -2467,9 +2540,47 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '    ref_cache[h] = entry\n',
           '    return entry\n',
           '\n',
+          'def run_seed_vc(src_path, target_path, diffusion_steps=28, cfg_rate=0.72):\n',
+          '    _gen = seed_vc.convert_voice(\n',
+          '        source=src_path,\n',
+          '        target=target_path,\n',
+          '        diffusion_steps=int(diffusion_steps),\n',
+          '        length_adjust=1.0,\n',
+          '        inference_cfg_rate=float(cfg_rate),\n',
+          '        f0_condition=False,\n',
+          '        auto_f0_adjust=True,\n',
+          '        pitch_shift=0,\n',
+          '        stream_output=False,\n',
+          '    )\n',
+          '    vc_out = None\n',
+          '    if inspect.isgenerator(_gen):\n',
+          '        try:\n',
+          '            while True:\n',
+          '                _item = next(_gen)\n',
+          '                if isinstance(_item, tuple) and len(_item) == 2 and _item[1] is not None:\n',
+          '                    vc_out = _item[1][1] if isinstance(_item[1], tuple) else _item[1]\n',
+          '        except StopIteration as _si:\n',
+          '            if _si.value is not None:\n',
+          '                vc_out = _si.value\n',
+          '    else:\n',
+          '        vc_out = _gen\n',
+          '    return vc_out\n',
+          '\n',
+          'vc_ref_cache = {}\n',
+          'def prepare_vc_ref_only(raw_bytes: bytes):\n',
+          '    h = hashlib.sha256(raw_bytes).hexdigest()[:20]\n',
+          '    if h in vc_ref_cache and os.path.exists(vc_ref_cache[h]):\n',
+          '        return vc_ref_cache[h]\n',
+          '    raw_p, vc_ref_p = f"/tmp/v8ref_{h}_raw.wav", f"/tmp/v8ref_{h}_clean.wav"\n',
+          '    with open(raw_p, "wb") as f: f.write(raw_bytes)\n',
+          '    subprocess.run(["ffmpeg", "-nostdin", "-y", "-i", raw_p, "-af", "highpass=f=65,silenceremove=start_periods=1:start_duration=0.06:start_threshold=-48dB,atrim=0:18.0", "-ac", "1", "-ar", "24000", vc_ref_p], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n',
+          '    out_p = vc_ref_p if os.path.exists(vc_ref_p) and os.path.getsize(vc_ref_p) > 4000 else raw_p\n',
+          '    vc_ref_cache[h] = out_p\n',
+          '    return out_p\n',
+          '\n',
           '@app.get("/health")\n',
           'def health():\n',
-          '    return {"ok": True, "device": "cuda" if torch.cuda.is_available() else "cpu", "gpu": gpu_name, "model": "qwen3-seedvc-cinema-v8", "whisper": whisper_name, "seed_vc": seed_vc is not None}\n',
+          '    return {"ok": True, "device": "cuda" if torch.cuda.is_available() else "cpu", "gpu": gpu_name, "model": "qwen3-seedvc-cinema-v8.1", "whisper": whisper_name, "seed_vc": seed_vc is not None, "vc": seed_vc is not None}\n',
           '\n',
           '@app.post("/tts")\n',
           'async def tts(\n',
@@ -2520,29 +2631,7 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '                s1_p = f"/tmp/q8_s1_{int(time.time()*1000)}.wav"\n',
           '                try:\n',
           '                    sf.write(s1_p, clean_wav, sr, format="WAV", subtype="PCM_16")\n',
-          '                    _gen = seed_vc.convert_voice(\n',
-          '                        source=s1_p,\n',
-          '                        target=ref.get("vc_ref") or ref["path"],\n',
-          '                        diffusion_steps=28,\n',
-          '                        length_adjust=1.0,\n',
-          '                        inference_cfg_rate=0.72,\n',
-          '                        f0_condition=False,\n',
-          '                        auto_f0_adjust=True,\n',
-          '                        pitch_shift=0,\n',
-          '                        stream_output=False,\n',
-          '                    )\n',
-          '                    vc_out = None\n',
-          '                    if inspect.isgenerator(_gen):\n',
-          '                        try:\n',
-          '                            while True:\n',
-          '                                _item = next(_gen)\n',
-          '                                if isinstance(_item, tuple) and len(_item) == 2 and _item[1] is not None:\n',
-          '                                    vc_out = _item[1][1] if isinstance(_item[1], tuple) else _item[1]\n',
-          '                        except StopIteration as _si:\n',
-          '                            if _si.value is not None:\n',
-          '                                vc_out = _si.value\n',
-          '                    else:\n',
-          '                        vc_out = _gen\n',
+          '                    vc_out = run_seed_vc(s1_p, ref.get("vc_ref") or ref["path"], diffusion_steps=28, cfg_rate=0.72)\n',
           '                    if vc_out is not None and len(vc_out) > 1000:\n',
           '                        clean_wav = trim_trailing_artifact(vc_out, 22050)\n',
           '                        out_sr = 22050\n',
@@ -2557,6 +2646,46 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '            hdr_ref = re.sub(r"[^\\x20-\\x7E]", "", (ref.get("text") or ""))[:140]\n',
           '            return Response(content=buf.getvalue(), media_type="audio/wav", headers={"X-Voice-Engine": eng_label, "X-Ref-Text": hdr_ref})\n',
           '    return await asyncio.to_thread(_infer)\n',
+          '\n',
+          '@app.post("/vc")\n',
+          'async def vc_direct(\n',
+          '    source_audio: UploadFile = File(...),\n',
+          '    reference_audio: UploadFile = File(...),\n',
+          '    diffusion_steps: int = Form(30),\n',
+          '    cfg_rate: float = Form(0.72),\n',
+          '    authorization: str = Header(default=""),\n',
+          '):\n',
+          '    if WORKER_SECRET and authorization and authorization != f"Bearer {WORKER_SECRET}":\n',
+          '        raise HTTPException(status_code=401, detail="Invalid worker token")\n',
+          '    if seed_vc is None:\n',
+          '        raise HTTPException(status_code=503, detail="Seed-VC indisponivel nesta GPU")\n',
+          '    raw_src = await source_audio.read()\n',
+          '    raw_ref = await reference_audio.read()\n',
+          '    if not raw_src or not raw_ref:\n',
+          '        raise HTTPException(status_code=400, detail="source_audio e reference_audio obrigatorios")\n',
+          '    steps = max(16, min(45, int(diffusion_steps or 30)))\n',
+          '    cfg = max(0.4, min(0.95, float(cfg_rate or 0.72)))\n',
+          '    def _convert():\n',
+          '        with gpu_lock:\n',
+          '            uid = f"{int(time.time()*1000)}_{os.getpid()}"\n',
+          '            src_in, src_wav = f"/tmp/vc_in_{uid}", f"/tmp/vc_src_{uid}.wav"\n',
+          '            try:\n',
+          '                with open(src_in, "wb") as f: f.write(raw_src)\n',
+          '                subprocess.run(["ffmpeg", "-nostdin", "-y", "-i", src_in, "-af", "highpass=f=65,silenceremove=start_periods=1:start_duration=0.05:start_threshold=-46dB", "-ac", "1", "-ar", "24000", src_wav], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n',
+          '                ref_p = prepare_vc_ref_only(raw_ref)\n',
+          '                vc_out = run_seed_vc(src_wav, ref_p, diffusion_steps=steps, cfg_rate=cfg)\n',
+          '                if vc_out is None or len(vc_out) < 500:\n',
+          '                    raise RuntimeError("Seed-VC retornou audio vazio")\n',
+          '                clean_wav = trim_trailing_artifact(vc_out, 22050)\n',
+          '                buf = io.BytesIO()\n',
+          '                sf.write(buf, clean_wav, 22050, format="WAV", subtype="PCM_16")\n',
+          '                return Response(content=buf.getvalue(), media_type="audio/wav", headers={"X-Voice-Engine": "Seed-VC Voz-para-Voz Direto (GPU T4)"})\n',
+          '            finally:\n',
+          '                for _p in (src_in, src_wav):\n',
+          '                    try:\n',
+          '                        if os.path.exists(_p): os.remove(_p)\n',
+          '                    except Exception: pass\n',
+          '    return await asyncio.to_thread(_convert)\n',
           '\n',
           '@app.post("/isolate-vocals")\n',
           'async def isolate_vocals(audio: UploadFile = File(...)):\n',

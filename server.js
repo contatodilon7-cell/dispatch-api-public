@@ -100,6 +100,7 @@ import {
   buildColabNotebookJson,
   buildSpokenAndTextTemplates,
   consumeTempVoiceRef,
+  convertSpeechToVoiceProfile,
   decryptVoiceBuffer,
   extractVoiceSpySample,
   hasFfmpeg,
@@ -4455,6 +4456,99 @@ app.post('/v1/chatbot/conversations/:phone/reply', requireAuth, async (req, res)
         return res.status(404).json({ ok: false, error: 'A voz clonada selecionada não foi encontrada nesta conta.' });
       }
       const rawAudioB64 = String(req.body?.audioBase64 || '').trim();
+      let sentDirectVc = false;
+      if (!text && rawAudioB64 && voiceId.startsWith('clone:') && engineConfig?.customUrl) {
+        const isAdminOwner = req.ctx.user?.role === 'admin' && !req.ctx.impersonating?.active;
+        if (resolvePlanTierLevel(req.ctx) < 2) {
+          return res.status(403).json({
+            ok: false,
+            upgradeRequired: true,
+            minPlan: 'Semanal',
+            error: 'A clonagem de voz está disponível a partir do plano Semanal.',
+          });
+        }
+        if (!isAdminOwner) {
+          const vq = store.getVoiceCloneQuotaState(ws.id);
+          if (vq.exceeded) {
+            return res.status(429).json({
+              ok: false,
+              quotaExceeded: true,
+              voiceQuota: vq,
+              error: `Cota mensal de clonagem de voz atingida (${vq.used}/${vq.limit}).`,
+            });
+          }
+        }
+        const voiceProfileFull = store.getVoiceProfile(ws.id, voiceId, { includeBuffer: true });
+        if (voiceProfileFull?.buffer) {
+          const mime = String(req.body?.audioMimetype || 'audio/webm').split(';')[0].trim();
+          const decoded = decodeBase64DataPayload(rawAudioB64, mime);
+          const inExt = mime.includes('ogg') ? '.ogg' : mime.includes('mp4') || mime.includes('m4a') ? '.m4a' : mime.includes('mpeg') || mime.includes('mp3') ? '.mp3' : mime.includes('wav') ? '.wav' : '.webm';
+          try {
+            const vc = await convertSpeechToVoiceProfile({
+              sourceBuffer: decoded.buffer,
+              inputExt: inExt,
+              voiceProfile: voiceProfileFull,
+              micProfile: req.body?.micProfile || voiceProfileMeta?.micProfile || engineConfig?.defaultMicProfile || 'estudio',
+              engineConfig,
+            });
+            try { store.incrementVoiceCloneUsage(ws.id, 1); } catch {}
+            result = await dispatchForWorkspace(
+              ws.id,
+              cleanPhone,
+              {
+                text: '',
+                inlineMedia: {
+                  kind: 'audio',
+                  buffer: vc.buffer,
+                  mimetype: vc.mimetype,
+                  filename: `vc-${Date.now()}.${vc.ext || 'ogg'}`,
+                  ptt: true,
+                  seconds: vc.seconds || 0,
+                  waveform: vc.waveform || null,
+                },
+                humanPresence: true,
+                splitBubbles: false,
+              },
+              cfg,
+              channelId
+            );
+            result.voiceMeta = {
+              voiceName: vc.voiceName,
+              engineLabel: isAdminOwner ? vc.engineLabel : 'Voz Clonada (Voz-para-Voz)',
+              seconds: vc.seconds || 0,
+              cloned: true,
+              isFallback: false,
+              directVc: true,
+              latencyMs: vc.latencyMs || 0,
+            };
+            loggedMediaKind = 'audio';
+            const sec = Number(vc.seconds || 0);
+            let spokenPreview = '';
+            try {
+              const aiCfg = resolveWorkspaceAi(ws.id);
+              const stt = await transcribeSpeechBuffer(decoded.buffer, {
+                inputExt: inExt,
+                mimetype: mime,
+                langHint: 'pt-BR',
+                dataDir: DATA_DIR,
+                aiConfig: aiCfg?.apiKey ? aiCfg : null,
+                hfToken: engineConfig?.hfToken || '',
+              });
+              spokenPreview = String(stt?.text || '').trim();
+            } catch {}
+            loggedText = spokenPreview
+              ? `[Áudio Voz-para-Voz ${sec ? `${Math.round(sec)}s · ` : ''}${vc.voiceName}] ${spokenPreview}`
+              : `[Áudio Voz-para-Voz ${sec ? `${Math.round(sec)}s · ` : ''}${vc.voiceName}]`;
+            if (result?.ok) {
+              savedMediaFile = saveIncomingChatMedia(ws.id, vc.buffer, '.ogg');
+            }
+            sentDirectVc = true;
+          } catch (vcErr) {
+            console.warn('[Chat Live Seed-VC /vc fallback -> STT+TTS]', vcErr?.message || vcErr);
+          }
+        }
+      }
+      if (!sentDirectVc) {
       if (!text && rawAudioB64) {
         const mime = String(req.body?.audioMimetype || 'audio/webm').split(';')[0].trim();
         const decoded = decodeBase64DataPayload(rawAudioB64, mime);
@@ -4497,6 +4591,7 @@ app.post('/v1/chatbot/conversations/:phone/reply', requireAuth, async (req, res)
       loggedText = `[Áudio${sec ? ` ${Math.round(sec)}s` : ''}] ${text}`;
       if (result?.ok && Buffer.isBuffer(result.sentMediaBuffer)) {
         savedMediaFile = saveIncomingChatMedia(ws.id, result.sentMediaBuffer, '.ogg');
+      }
       }
     } else if (replyType === 'voice_direct') {
       const rawAudioB64 = String(req.body?.audioBase64 || '').trim();
@@ -5638,11 +5733,11 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
     }
 
     let sttResult = null;
-    if (overrideText) {
+    if (overrideText || req.body?.skipStt) {
       sttResult = {
-        text: overrideText,
-        engine: 'edited',
-        engineLabel: 'Roteiro editado',
+        text: overrideText || browserHint || '',
+        engine: overrideText ? 'edited' : 'direct_vc',
+        engineLabel: overrideText ? 'Roteiro editado' : 'Voz-para-Voz Direto',
         latencyMs: 0,
       };
     } else {
@@ -5727,23 +5822,54 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
         },
       };
       const sampleScript = renderTemplate(templates.spokenTemplate || sttResult.text, sampleRec).text;
-      const synth = await synthesizeVoiceMessage({
-        text: sampleScript,
-        voiceId,
-        voiceProfile,
-        targetLang: req.body?.targetLang || engineConfig.defaultLang || 'auto',
-        style: req.body?.style || voiceProfile?.defaultStyle || engineConfig.defaultStyle || 'natural',
-        micProfile: req.body?.micProfile || voiceProfile?.micProfile || engineConfig.defaultMicProfile || 'whatsapp_real',
-        autoTranslate: Boolean(req.body?.autoTranslate),
-        deliveryMode: req.body?.deliveryMode || engineConfig.defaultDeliveryMode || 'audio_plus_links',
-        engineConfig,
-        aiConfig: aiCfg,
-        dataDir: DATA_DIR,
-        publicBaseUrl: resolvePublicBaseUrl(req),
-        allowNeuralFallback: req.body?.allowNeuralFallback !== undefined
-          ? Boolean(req.body.allowNeuralFallback)
-          : Boolean(engineConfig.fallbackToNeural),
-      });
+      let synth = null;
+      const canUseDirectVc = Boolean(
+        req.body?.directVoiceConvert !== false &&
+        rawBuffer && rawBuffer.length > 250 &&
+        voiceProfile &&
+        engineConfig?.customUrl &&
+        !String(templates.spokenTemplate || '').includes('{{')
+      );
+      if (canUseDirectVc) {
+        try {
+          const vc = await convertSpeechToVoiceProfile({
+            sourceBuffer: rawBuffer,
+            inputExt: inExt,
+            voiceProfile,
+            micProfile: req.body?.micProfile || voiceProfile?.micProfile || engineConfig.defaultMicProfile || 'estudio',
+            engineConfig,
+          });
+          synth = {
+            ...vc,
+            voiceId,
+            lang: voiceProfile?.baseLang || 'pt-BR',
+            spokenScript: sampleScript,
+            companionText: '',
+            directVc: true,
+          };
+        } catch (vcErr) {
+          console.warn('[Live Record Seed-VC /vc fallback -> TTS]', vcErr?.message || vcErr);
+        }
+      }
+      if (!synth) {
+        synth = await synthesizeVoiceMessage({
+          text: sampleScript,
+          voiceId,
+          voiceProfile,
+          targetLang: req.body?.targetLang || engineConfig.defaultLang || 'auto',
+          style: req.body?.style || voiceProfile?.defaultStyle || engineConfig.defaultStyle || 'natural',
+          micProfile: req.body?.micProfile || voiceProfile?.micProfile || engineConfig.defaultMicProfile || 'whatsapp_real',
+          autoTranslate: Boolean(req.body?.autoTranslate),
+          deliveryMode: req.body?.deliveryMode || engineConfig.defaultDeliveryMode || 'audio_plus_links',
+          engineConfig,
+          aiConfig: aiCfg,
+          dataDir: DATA_DIR,
+          publicBaseUrl: resolvePublicBaseUrl(req),
+          allowNeuralFallback: req.body?.allowNeuralFallback !== undefined
+            ? Boolean(req.body.allowNeuralFallback)
+            : Boolean(engineConfig.fallbackToNeural),
+        });
+      }
       if (synth.cloned && !synth.isFallback && !synth.cached) {
         try { store.incrementVoiceCloneUsage(ws.id, 1); } catch {}
       }
@@ -5774,9 +5900,10 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
         voiceId: synth.voiceId,
         voiceName: synth.voiceName,
         cloned: synth.cloned,
+        directVc: Boolean(synth.directVc),
         encryptedVault: true,
         engine: isAdminOwner ? synth.engine : (synth.cloned ? 'neural_clone' : 'neural_preset'),
-        engineLabel: isAdminOwner ? synth.engineLabel : (synth.cloned ? (synth.isFallback ? 'Voz Neural (fallback)' : 'Voz Clonada Neural') : 'Voz Pronta Neural'),
+        engineLabel: isAdminOwner ? synth.engineLabel : (synth.cloned ? (synth.directVc ? 'Voz Clonada (Voz-para-Voz Direto)' : (synth.isFallback ? 'Voz Neural (fallback)' : 'Voz Clonada Neural')) : 'Voz Pronta Neural'),
         lang: synth.lang,
         spokenScript: synth.spokenScript,
         companionText: synth.companionText,

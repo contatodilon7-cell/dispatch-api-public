@@ -2238,6 +2238,7 @@
       spokenTemplate: '',
       textTemplate: '',
       directBlindadaMedia: null,
+      lastRecordedAudio: null,
       generatedVoice: null,
       activeMode: 'voice_generated',
       lastSynthesizedKey: '',
@@ -2297,31 +2298,61 @@
 
     async function ensureGeneratedPreviewForCurrentScript() {
       const curScript = String(transcriptTa?.value || state.spokenTemplate || state.rawTranscript || '').trim();
-      if (!curScript) return null;
       const vid = voiceSel?.value || $(isDirect ? 'directVoiceId' : 'campVoiceId')?.value || 'edge:pt-BR-AntonioNeural';
-      const cacheKey = `${vid}::${curScript}`;
+      const isClone = vid.startsWith('clone:');
+      const hasRawAudio = Boolean(state.lastRecordedAudio?.dataBase64);
+      const hasTemplateVars = curScript.includes('{{');
+      const baseSpoken = String(state.spokenTemplate || state.rawTranscript || '').trim();
+      const userEditedText = Boolean(baseSpoken && curScript && curScript !== baseSpoken);
+      const useDirectVc = isClone && hasRawAudio && !hasTemplateVars && !userEditedText;
+      if (!curScript && !useDirectVc) return null;
+
+      const cacheKey = useDirectVc
+        ? `vc::${vid}::${state.lastRecordedAudio.filename || ''}`
+        : `${vid}::${curScript}`;
       if (state.generatedVoice && state.lastSynthesizedKey === cacheKey) {
         return state.generatedVoice;
       }
-      setStatus(stEl, 'Gerando áudio na Voz Criptografada selecionada...', 'warn');
+      setStatus(
+        stEl,
+        useDirectVc
+          ? 'Convertendo sua fala direto para o timbre clonado (Voz-para-Voz Seed-VC · ~3s)...'
+          : 'Gerando áudio na Voz Criptografada selecionada...',
+        'warn'
+      );
       try {
+        const bodyPayload = useDirectVc
+          ? {
+              dataBase64: state.lastRecordedAudio.dataBase64,
+              mimetype: state.lastRecordedAudio.mimetype,
+              filename: state.lastRecordedAudio.filename,
+              skipStt: true,
+              directVoiceConvert: true,
+              addFirstName: false,
+              isCampaign: !isDirect,
+              synthesizePreview: true,
+              saveGeneratedToMedia: true,
+              voiceId: vid,
+            }
+          : {
+              overrideTranscript: curScript,
+              addFirstName: false,
+              isCampaign: !isDirect,
+              synthesizePreview: true,
+              voiceId: vid,
+            };
         const r = await fetch('/v1/voices/live-record', {
           method: 'POST',
           headers: tokenHeaders(),
           credentials: 'same-origin',
-          body: JSON.stringify({
-            overrideTranscript: curScript,
-            addFirstName: false,
-            isCampaign: !isDirect,
-            synthesizePreview: true,
-            voiceId: vid,
-          }),
+          body: JSON.stringify(bodyPayload),
         });
         const data = await r.json().catch(() => ({}));
         if (r.ok && data.ok && data.generatedVoice) {
           state.generatedVoice = data.generatedVoice;
           state.lastSynthesizedKey = cacheKey;
-          setStatus(stEl, `Pronto na voz "${data.generatedVoice.voiceName}" (${data.generatedVoice.seconds}s · Cofre AES-256)`, 'ok');
+          const tag = data.generatedVoice.directVc ? 'Voz-para-Voz Direto · Sotaque Real' : 'Cofre AES-256';
+          setStatus(stEl, `Pronto na voz "${data.generatedVoice.voiceName}" (${data.generatedVoice.seconds}s · ${tag})`, 'ok');
           return data.generatedVoice;
         }
         setStatus(stEl, data.error || 'Falha ao gerar prévia na voz selecionada.', 'err');
@@ -2339,7 +2370,7 @@
           : (state.spokenTemplate || state.rawTranscript || state.textTemplate || '');
         if (editedText && transcriptTa) transcriptTa.value = editedText;
       }
-      if (!editedText && mode !== 'voice_direct') {
+      if (!editedText && mode !== 'voice_direct' && !(state.lastRecordedAudio?.dataBase64 && (mode === 'voice_generated' || mode === 'voice_and_text'))) {
         setStatus(stEl, 'Grave sua fala ou digite o roteiro acima primeiro.', 'warn');
         return;
       }
@@ -2392,23 +2423,42 @@
       toggleTargetGeneratedVoice(true, delivery);
 
       const gen = await ensureGeneratedPreviewForCurrentScript();
+      if (gen && gen.directVc && gen.media?.id) {
+        // Direct Seed-VC Speech-to-Speech: attach exact converted PTT so send uses your real human cadence + cloned timbre (zero Qwen3 drift)
+        toggleTargetGeneratedVoice(false);
+        mediaLibrary = [gen.media, ...mediaLibrary.filter((m) => m.id !== gen.media.id)];
+        populateAllMediaSelects();
+        if (isDirect) directMediaId = gen.media.id;
+        else campMediaId = gen.media.id;
+        renderMediaAttachmentUI(target);
+        if (mode === 'voice_generated') {
+          const linksOnly = extractLinksOnlyFromText(editedText || state.spokenTemplate || '');
+          setTargetCopyText(target, linksOnly || '');
+        }
+      }
       if (gen && audioWrap && audioPlayer) {
         audioWrap.style.display = 'flex';
         if (audioMeta) {
-          audioMeta.textContent = `${gen.cloned ? 'Minha Voz Clonada' : 'Voz Gerada'}: ${gen.voiceName} (${gen.seconds}s · AES-256)`;
+          const vcTag = gen.directVc ? 'Voz-para-Voz Direto' : (gen.cloned ? 'Minha Voz Clonada' : 'Voz Gerada');
+          audioMeta.textContent = `${vcTag}: ${gen.voiceName} (${gen.seconds}s · AES-256)`;
         }
         audioPlayer.src = `data:${gen.mimetype || 'audio/ogg'};base64,${gen.audioBase64}`;
         if (autoPlay) audioPlayer.play().catch(() => {});
       }
-      const modeDesc = mode === 'voice_and_text'
-        ? 'Modo ÁUDIO + TEXTO ativado: envia PTT na Voz Gerada Criptografada + mensagem escrita abaixo!'
-        : 'Modo ÁUDIO (Voz Gerada Criptografada) ativado: envia PTT c/ "gravando áudio..."!';
+      const modeDesc = gen?.directVc
+        ? (mode === 'voice_and_text'
+            ? `Voz-para-Voz Direto ativado ("${gen.voiceName}"): sua própria entonação BR no timbre clonado + texto abaixo!`
+            : `Voz-para-Voz Direto ativado ("${gen.voiceName}"): sua fala real convertida pro timbre clonado (~100% natural)!`)
+        : (mode === 'voice_and_text'
+            ? 'Modo ÁUDIO + TEXTO ativado: envia PTT na Voz Gerada Criptografada + mensagem escrita abaixo!'
+            : 'Modo ÁUDIO (Voz Gerada Criptografada) ativado: envia PTT c/ "gravando áudio..."!');
       setStatus(stEl, modeDesc, 'ok');
-      showToast(mode === 'voice_and_text' ? 'Saída definida: Voz Gerada + Texto!' : 'Saída definida: Áudio na Voz Gerada Criptografada!', 'ok');
+      showToast(gen?.directVc ? `Voz-para-Voz pronto em "${gen.voiceName}"!` : (mode === 'voice_and_text' ? 'Saída definida: Voz Gerada + Texto!' : 'Saída definida: Áudio na Voz Gerada Criptografada!'), 'ok');
     }
 
     async function processRecordedAudioPayload({ dataBase64, mimetype, filename, browserHint = '' }) {
-      setStatus(stEl, 'Transcrevendo sua fala...', 'warn');
+      state.lastRecordedAudio = dataBase64 ? { dataBase64, mimetype, filename } : null;
+      setStatus(stEl, 'Processando sua gravação...', 'warn');
       if (resBox) resBox.style.display = '';
       try {
         // Step 1: Fast transcription + blindada OGG AES-256 vault save (~1-3s) so transcript & 4 output choices respond immediately
@@ -2476,7 +2526,7 @@
 
     voiceSel?.addEventListener('change', () => {
       if (state.activeMode === 'voice_generated' || state.activeMode === 'voice_and_text') {
-        if (String(transcriptTa?.value || '').trim()) {
+        if (String(transcriptTa?.value || '').trim() || state.lastRecordedAudio?.dataBase64) {
           applyLiveOutputMode(state.activeMode, { autoPlay: true });
         }
       }
