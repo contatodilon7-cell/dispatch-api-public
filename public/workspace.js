@@ -3039,7 +3039,7 @@
     }
     const whGate = $('webhookPlanGate');
     if (whGate) {
-      whGate.style.display = (tier.level === 1 || tier.level === 2) ? 'flex' : 'none';
+      whGate.style.display = (tier.level === 1) ? 'flex' : 'none';
     }
   }
 

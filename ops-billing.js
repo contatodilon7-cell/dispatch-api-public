@@ -122,14 +122,14 @@ export function buildBillingCatalog(cfg = {}) {
       savingsCents: 0,
       dailyCents: Math.round(weeklyPrice / 7),
       ctaLabel: 'Ativar Semanal',
-      desc: '7 dias com 3 chips em rodízio, Clonagem de Voz Neural, IA Copywriter e Chatbot 24h liberados.',
+      desc: '7 dias com 3 chips em rodízio, Clonagem de Voz Neural, Webhooks (25+ gateways + UTMify), IA Copywriter e Chatbot 24h.',
       features: [
         { text: '<strong>500</strong> disparos no ciclo', included: true },
         { text: 'Até <strong>3</strong> chips WhatsApp com <strong>rodízio automático</strong>', included: true },
         { text: '<strong>Chatbot 24h + Chat ao vivo</strong> no painel', included: true },
         { text: '<strong>Clonagem de Voz Neural</strong> (áudios com voz real)', included: true },
+        { text: '<strong>Webhooks universais</strong> (25+ gateways + UTMify)', included: true },
         { text: '<strong>IA Copywriter Grátis</strong> (leitor de oferta + spintax)', included: true },
-        { text: 'Sem Webhooks de checkout (Kiwify, Hotmart, UTMify)', included: false },
       ],
     },
     {

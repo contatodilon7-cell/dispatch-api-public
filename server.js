@@ -2646,8 +2646,8 @@ async function processDueWebhookEvents() {
         continue;
       }
       const wsTier = ws.id === ADMIN_WORKSPACE_ID ? 5 : resolvePlanTierLevel({ workspace: ws, user: { role: 'client' } });
-      if (wsTier < 3) {
-        store.updateWebhookEvent(ev.id, { status: 'skipped_plan', error: 'Webhooks requerem plano Mensal ou superior' });
+      if (wsTier < 2) {
+        store.updateWebhookEvent(ev.id, { status: 'skipped_plan', error: 'Webhooks requerem plano Semanal ou superior' });
         continue;
       }
       const quotaCheck = store.getSendQuotaState(ws.id);
@@ -6244,25 +6244,25 @@ app.post('/v1/webhooks/config', requireAuth, (req, res) => {
     const tier = resolvePlanTierLevel(req.ctx);
     const hasOnlyOptOut = Object.keys(body).length > 0
       && Object.keys(body).every((k) => k === 'autoOptoutEnabled' || k === 'autoOptoutKeywords');
-    if (tier < 3 && !hasOnlyOptOut) {
+    if (tier < 2 && !hasOnlyOptOut) {
       return res.status(403).json({
         ok: false,
         upgradeRequired: true,
-        minPlan: 'Mensal',
-        error: 'Os Webhooks de checkout estão disponíveis a partir do plano Mensal. Faça upgrade na aba Planos.',
+        minPlan: 'Semanal',
+        error: 'Os Webhooks de checkout estão disponíveis a partir do plano Semanal. Faça upgrade na aba Planos.',
       });
     }
     const ws = store.updateWebhookSettings(req.ctx.workspace.id, body);
-    if (tier >= 3 && body?.cadence && typeof body.cadence === 'object') {
+    if (tier >= 2 && body?.cadence && typeof body.cadence === 'object') {
       saveWorkspaceCadence(req.ctx.workspace.id, body.cadence);
     }
-    if (tier >= 3 && body?.voice && typeof body.voice === 'object') {
+    if (tier >= 2 && body?.voice && typeof body.voice === 'object') {
       saveWorkspaceWebhookVoice(req.ctx.workspace.id, body.voice);
     }
-    if (tier >= 3 && body?.fieldMap && typeof body.fieldMap === 'object') {
+    if (tier >= 2 && body?.fieldMap && typeof body.fieldMap === 'object') {
       saveWorkspaceFieldMap(req.ctx.workspace.id, body.fieldMap);
     }
-    if (tier >= 3 && body?.trackingOutbound && typeof body.trackingOutbound === 'object') {
+    if (tier >= 2 && body?.trackingOutbound && typeof body.trackingOutbound === 'object') {
       saveWorkspaceTrackingOutbound(req.ctx.workspace.id, body.trackingOutbound);
     }
     audit(req, 'WEBHOOK_CONFIG_SAVED', ws.name, `auto=${ws.webhookAutoEnabled}, stopOnReply=${ws.webhookStopOnReply}, optOut=${ws.autoOptoutEnabled}`);
@@ -6410,7 +6410,7 @@ function ingestWebhookPayload(ws, { body, headers, querySource }) {
   }
 
   const wsTier = ws.id === ADMIN_WORKSPACE_ID ? 5 : resolvePlanTierLevel({ workspace: ws, user: { role: 'client' } });
-  const canAutoWebhook = wsTier >= 3 && ws.webhookAutoEnabled;
+  const canAutoWebhook = wsTier >= 2 && ws.webhookAutoEnabled;
   const blacklisted = store.isBlacklisted(ws.id, parsed.phone, phoneMatchKeys);
   const cadence = getWorkspaceCadence(ws.id);
   const activeCadenceSteps = cadence.enabled ? cadence.steps.filter((s) => s.enabled) : [];
@@ -6574,8 +6574,8 @@ app.get('/v1/webhooks/events', requireAuth, (req, res) => {
 
 app.post('/v1/webhooks/simulate', requireAuth, (req, res) => {
   const tier = resolvePlanTierLevel(req.ctx);
-  if (tier < 3) {
-    return res.status(403).json({ ok: false, upgradeRequired: true, error: 'Simulador de Webhook disponível a partir do Plano Mensal.' });
+  if (tier < 2) {
+    return res.status(403).json({ ok: false, upgradeRequired: true, error: 'Simulador de Webhook disponível a partir do Plano Semanal.' });
   }
   const ws = store.getWorkspaceById(req.ctx.workspace.id);
   const preset = String(req.body?.preset || 'kiwify_pix');
@@ -6641,8 +6641,8 @@ app.post('/v1/webhooks/test-payload', requireAuth, (req, res) => {
 app.post('/v1/webhooks/tracking-outbound/test', requireAuth, async (req, res) => {
   try {
     const tier = resolvePlanTierLevel(req.ctx);
-    if (tier < 3) {
-      return res.status(403).json({ ok: false, error: 'Tracking de saída disponível a partir do Plano Mensal.' });
+    if (tier < 2) {
+      return res.status(403).json({ ok: false, error: 'Tracking de saída disponível a partir do Plano Semanal.' });
     }
     const wsId = req.ctx.workspace.id;
     const cfg = getWorkspaceTrackingOutbound(wsId);
