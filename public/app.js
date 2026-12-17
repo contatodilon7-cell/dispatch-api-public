@@ -650,9 +650,9 @@
     const logoPreset = LOGO_PRESETS.some((p) => p.id === stored.logoPreset) ? stored.logoPreset : 'anon-br';
     const logoFrame = ['tatico', 'losango', 'circulo', 'livre'].includes(stored.logoFrame) ? stored.logoFrame : 'tatico';
     const logoSize = clampNum(stored.logoSize, 28, 46, 36);
-    const stageOverlay = stored.stageOverlay === 'limpo' ? 'limpo' : 'checker';
+    const stageOverlay = stored.stageOverlay === 'checker' ? 'checker' : 'limpo';
     const fontPack = ['tatico', 'cyber', 'imperial', 'brutal'].includes(stored.fontPack) ? stored.fontPack : 'tatico';
-    const symbolPack = ['anon-br', 'bandeira', 'tatico', 'limpo'].includes(stored.symbolPack) ? stored.symbolPack : 'anon-br';
+    const symbolPack = ['anon-br', 'bandeira', 'tatico', 'limpo'].includes(stored.symbolPack) ? stored.symbolPack : 'limpo';
     const mottoStyle = ['flag-tricolor', 'flag-faixa', 'flag-gradiente', 'tema', 'mono'].includes(stored.mottoStyle) ? stored.mottoStyle : 'flag-tricolor';
     const flagBar = ['brasil', 'accent', 'off'].includes(stored.flagBar) ? stored.flagBar : 'brasil';
     return {
@@ -1657,9 +1657,13 @@
   });
 
   $('btnResetTheme').addEventListener('click', () => {
+    try { localStorage.removeItem(activeThemeStorageKey()); } catch {}
     localStorage.removeItem(THEME_LS);
-    applyTheme(DEFAULT_THEME, true);
-    showToast('Visual restaurado para o padrão Anônimo BR.', 'ok');
+    const resetCfg = themeOwner
+      ? DEFAULT_THEME
+      : { ...DEFAULT_THEME, symbolPack: 'limpo', stageOverlay: 'limpo' };
+    applyTheme(resetCfg, true);
+    showToast(themeOwner ? 'Visual restaurado para o padrão Anônimo BR.' : 'Visual restaurado para o padrão Limpo.', 'ok');
   });
 
   $('btnSaveServerTheme').addEventListener('click', async () => {
