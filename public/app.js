@@ -652,6 +652,9 @@
     const logoSize = clampNum(stored.logoSize, 28, 46, 36);
     const stageOverlay = stored.stageOverlay === 'limpo' ? 'limpo' : 'checker';
     const fontPack = ['tatico', 'cyber', 'imperial', 'brutal'].includes(stored.fontPack) ? stored.fontPack : 'tatico';
+    const symbolPack = ['anon-br', 'bandeira', 'tatico', 'limpo'].includes(stored.symbolPack) ? stored.symbolPack : 'anon-br';
+    const mottoStyle = ['flag-tricolor', 'flag-faixa', 'flag-gradiente', 'tema', 'mono'].includes(stored.mottoStyle) ? stored.mottoStyle : 'flag-tricolor';
+    const flagBar = ['brasil', 'accent', 'off'].includes(stored.flagBar) ? stored.flagBar : 'brasil';
     return {
       ...stored,
       ...OFFICIAL_ART,
@@ -663,10 +666,10 @@
       customLogo: '',
       logoFrame,
       logoSize,
-      symbolPack: 'anon-br',
+      symbolPack,
       fontPack,
-      mottoStyle: 'flag-tricolor',
-      flagBar: 'brasil',
+      mottoStyle,
+      flagBar,
       layout,
       consoleWidth,
       consoleAutoHover: stored.consoleAutoHover === true,

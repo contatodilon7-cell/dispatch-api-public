@@ -1680,7 +1680,13 @@ function lockClientPanelTheme(cfg) {
   const logoSize = clampNum(base.logoSize, 28, 46, 36);
   const stageOverlay = base.stageOverlay === 'limpo' ? 'limpo' : 'checker';
   const ALLOWED_FONTS = ['tatico', 'cyber', 'imperial', 'brutal'];
+  const ALLOWED_SYMBOLS = ['anon-br', 'bandeira', 'tatico', 'limpo'];
+  const ALLOWED_MOTTO_STYLES = ['flag-tricolor', 'flag-faixa', 'flag-gradiente', 'tema', 'mono'];
+  const ALLOWED_FLAG_BARS = ['brasil', 'accent', 'off'];
   const fontPack = ALLOWED_FONTS.includes(base.fontPack) ? base.fontPack : 'tatico';
+  const symbolPack = ALLOWED_SYMBOLS.includes(base.symbolPack) ? base.symbolPack : 'anon-br';
+  const mottoStyle = ALLOWED_MOTTO_STYLES.includes(base.mottoStyle) ? base.mottoStyle : 'flag-tricolor';
+  const flagBar = ALLOWED_FLAG_BARS.includes(base.flagBar) ? base.flagBar : 'brasil';
   return {
     ...base,
     ...OFFICIAL_ART,
@@ -1692,10 +1698,10 @@ function lockClientPanelTheme(cfg) {
     customLogo: '',
     logoFrame,
     logoSize,
-    symbolPack: 'anon-br',
+    symbolPack,
     fontPack,
-    mottoStyle: 'flag-tricolor',
-    flagBar: 'brasil',
+    mottoStyle,
+    flagBar,
     layout,
     consoleWidth,
     consoleAutoHover: base.consoleAutoHover === true,
