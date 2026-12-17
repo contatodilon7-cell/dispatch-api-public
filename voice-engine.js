@@ -2412,7 +2412,7 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '!apt-get -qq update && apt-get -qq install -y sox libsox-fmt-all git\n',
           '!test -d /opt/qwen3-pkgs/qwen_tts || pip -q install --target /opt/qwen3-pkgs --no-deps qwen-tts "transformers==4.57.3" "huggingface-hub==0.36.0" "tokenizers==0.22.1" sox\n',
           '!pip -q install faster-whisper onnxruntime fastapi uvicorn python-multipart torchaudio soundfile requests demucs munch einops pydub librosa pyyaml argbind f5-tts "protobuf>=6.31.1"\n',
-          '!pip -q install --no-deps descript-audio-codec descript-audiotools\n',
+          '!pip -q install --no-deps descript-audio-codec descript-audiotools flatten-dict julius randomname pystoi torch-stoi\n',
           '!test -d /opt/seed-vc/.git || git clone --depth 1 https://github.com/Plachtaa/seed-vc.git /opt/seed-vc\n',
           '!test -x /usr/local/bin/cloudflared || (wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared)\n',
         ],
