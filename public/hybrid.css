@@ -617,11 +617,11 @@ body.auth-locked .auth-overlay { display: flex; }
   z-index: 3;
 }
 .auth-art-slot:has(.is-register-mode:not([style*="none"])) {
-  top: 63.5%;
-  height: auto;
+  top: 65.3186%;
+  height: 21.4461%;
   min-height: 21.4461%;
-  max-height: 34%;
-  overflow-y: auto;
+  max-height: 21.4461%;
+  overflow: visible;
 }
 
 .hp-trap {
@@ -645,6 +645,28 @@ body.auth-locked .auth-overlay { display: flex; }
 .auth-art-fields.is-key-mode {
   justify-content: center;
   gap: 7.5%;
+}
+/* Desktop Register Mode: 2x2 inputs + full-width CRIAR CONTA button fit 100% inside glowing frame without colliding with mode bar */
+.auth-art-fields.is-register-mode {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: 1fr 1fr 1.04fr;
+  gap: 4.5% 2.6%;
+  height: 100%;
+  align-items: stretch;
+}
+.auth-art-fields.is-register-mode .auth-art-field {
+  height: 100%;
+  min-width: 0;
+}
+.auth-art-fields.is-register-mode .auth-art-field input {
+  padding: 0 clamp(8px, 1.5cqh, 14px);
+  font-size: clamp(11.5px, 1.68cqh, 16px);
+}
+.auth-art-fields.is-register-mode .auth-art-submit {
+  grid-column: 1 / -1;
+  height: 100%;
+  margin-top: 0;
 }
 
 .auth-art-field {
@@ -8817,6 +8839,8 @@ html[data-stealth="1"] .auth-art-fields {
 }
 html[data-stealth="1"] .auth-art-fields.is-key-mode,
 html[data-stealth="1"] .auth-art-fields.is-register-mode {
+  display: flex !important;
+  flex-direction: column !important;
   height: auto !important;
   gap: 11px !important;
 }
@@ -9358,6 +9382,8 @@ html[data-stealth="1"] #signupProcessingDesc {
   html:not([data-stealth="1"]) .auth-art-fields,
   html:not([data-stealth="1"]) .auth-art-fields.is-key-mode,
   html:not([data-stealth="1"]) .auth-art-fields.is-register-mode {
+    display: flex !important;
+    flex-direction: column !important;
     height: auto !important;
     gap: 11px !important;
   }
