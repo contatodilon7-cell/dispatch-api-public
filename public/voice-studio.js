@@ -1403,6 +1403,13 @@
   });
 
   window.DispatchVoice = {
+    reset() {
+      voiceState.profiles = [];
+      voiceState.loaded = false;
+      pendingCloneData = null;
+      try { renderProfiles(); } catch {}
+      try { populateVoiceSelectors(); } catch {}
+    },
     loadAll,
     getDirectVoiceOptions,
     getCampVoiceOptions,

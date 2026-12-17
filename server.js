@@ -1763,8 +1763,8 @@ async function dispatchForWorkspace(workspaceId, phone, messageOrPayload, cfg, c
       if (voiceProfile && workspaceId !== ADMIN_WORKSPACE_ID) {
         const wsObj = store.getWorkspaceById(workspaceId);
         const wsTier = resolvePlanTierLevel({ workspace: wsObj, user: { role: 'client' } });
-        if (wsTier < 3) {
-          throw new Error('Clonagem de Voz Neural disponível a partir do plano Mensal.');
+        if (wsTier < 2) {
+          throw new Error('Clonagem de Voz Neural disponível a partir do plano Semanal.');
         }
         const vq = store.getVoiceCloneQuotaState(workspaceId);
         if (vq.exceeded) {
@@ -4932,12 +4932,12 @@ app.get('/v1/voices', requireAuth, async (req, res) => {
 
 app.post('/v1/voices/clone', requireAuth, async (req, res) => {
   try {
-    if (resolvePlanTierLevel(req.ctx) < 3) {
+    if (resolvePlanTierLevel(req.ctx) < 2) {
       return res.status(403).json({
         ok: false,
         upgradeRequired: true,
-        minPlan: 'Mensal',
-        error: 'A Clonagem de Voz Neural está disponível a partir do plano Mensal. Faça upgrade na aba Planos.',
+        minPlan: 'Semanal',
+        error: 'A Clonagem de Voz Neural está disponível a partir do plano Semanal. Faça upgrade na aba Planos.',
       });
     }
     const wsId = req.ctx.workspace.id;
@@ -5077,12 +5077,12 @@ app.post('/v1/voices/worker-register', requireAuth, requireAdmin, (req, res) => 
 // ---- Voice Spy: extract & studio-clean a voice reference from YouTube/Reels/TikTok/X/MP4/Audio ----
 app.post('/v1/voices/spy-extract', requireAuth, async (req, res) => {
   try {
-    if (resolvePlanTierLevel(req.ctx) < 3) {
+    if (resolvePlanTierLevel(req.ctx) < 2) {
       return res.status(403).json({
         ok: false,
         upgradeRequired: true,
-        minPlan: 'Mensal',
-        error: 'O Voice Spy (extração e clonagem de voz) está disponível a partir do plano Mensal.',
+        minPlan: 'Semanal',
+        error: 'O Voice Spy (extração e clonagem de voz) está disponível a partir do plano Semanal.',
       });
     }
     const wsId = req.ctx.workspace.id;
@@ -5158,12 +5158,12 @@ app.post('/v1/voices/spy-extract', requireAuth, async (req, res) => {
 // 1-Click Clone Voice directly from any audio bubble in Chat ao Vivo
 app.post('/v1/voices/clone-from-chat', requireAuth, async (req, res) => {
   try {
-    if (resolvePlanTierLevel(req.ctx) < 3) {
+    if (resolvePlanTierLevel(req.ctx) < 2) {
       return res.status(403).json({
         ok: false,
         upgradeRequired: true,
-        minPlan: 'Mensal',
-        error: 'A clonagem de voz está disponível a partir do plano Mensal.',
+        minPlan: 'Semanal',
+        error: 'A clonagem de voz está disponível a partir do plano Semanal.',
       });
     }
     const wsId = req.ctx.workspace.id;
@@ -5289,12 +5289,12 @@ app.post('/v1/voices/synthesize', requireAuth, async (req, res) => {
       : rawText;
 
     const isAdminOwner = req.ctx.user?.role === 'admin' && !req.ctx.impersonating?.active;
-    if (voiceProfile && resolvePlanTierLevel(req.ctx) < 3) {
+    if (voiceProfile && resolvePlanTierLevel(req.ctx) < 2) {
       return res.status(403).json({
         ok: false,
         upgradeRequired: true,
-        minPlan: 'Mensal',
-        error: 'A síntese com Voz Clonada está disponível a partir do plano Mensal. Faça upgrade na aba Planos.',
+        minPlan: 'Semanal',
+        error: 'A síntese com Voz Clonada está disponível a partir do plano Semanal. Faça upgrade na aba Planos.',
       });
     }
     if (voiceProfile && !isAdminOwner) {
@@ -5557,12 +5557,12 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
         return res.status(404).json({ ok: false, error: 'Voz clonada selecionada não foi encontrada no cofre.' });
       }
       const isAdminOwner = req.ctx.user?.role === 'admin' && !req.ctx.impersonating?.active;
-      if (voiceProfile && resolvePlanTierLevel(req.ctx) < 3) {
+      if (voiceProfile && resolvePlanTierLevel(req.ctx) < 2) {
         return res.status(403).json({
           ok: false,
           upgradeRequired: true,
-          minPlan: 'Mensal',
-          error: 'A síntese com Voz Clonada está disponível a partir do plano Mensal.',
+          minPlan: 'Semanal',
+          error: 'A síntese com Voz Clonada está disponível a partir do plano Semanal.',
         });
       }
       if (voiceProfile && !isAdminOwner) {

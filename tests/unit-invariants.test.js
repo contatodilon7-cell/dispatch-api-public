@@ -316,11 +316,25 @@ test('v4.7.0 Core: JID/LID 7d cache, Lead-Chip affinity, Voice Clone Quota, Sess
     store.applyWorkspaceRenewal({
       workspaceId: reg.workspace.id,
       provider: 'pix',
+      externalEventId: 'ev_vq_sem',
+      planName: 'Semanal',
+      planCycle: 'weekly',
+      daysAdded: 7,
+      monthlySendLimit: 500,
+      maxChannels: 3,
+      aiMonthlyQuota: 100,
+    });
+    const sQ0 = store.getVoiceCloneQuotaState(reg.workspace.id);
+    assert.equal(sQ0.limit, 150, 'Semanal plan must unlock 150 cloned voices');
+
+    store.applyWorkspaceRenewal({
+      workspaceId: reg.workspace.id,
+      provider: 'pix',
       externalEventId: 'ev_vq_1',
       planName: 'Mensal',
       planCycle: 'monthly',
       daysAdded: 30,
-      monthlySendLimit: 800,
+      monthlySendLimit: 2500,
       maxChannels: 5,
       aiMonthlyQuota: 350,
     });

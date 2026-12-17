@@ -206,6 +206,31 @@
     }
   }
 
+  function resetWorkspaceUIState() {
+    stopLiveChatPolling();
+    if (activeChatAudio) { try { activeChatAudio.pause(); } catch {} activeChatAudio = null; activeChatAudioBtn = null; activeChatAudioUrl = ''; }
+    liveChatThreads = [];
+    selectedLivePhone = '';
+    lastLiveChatListSig = '';
+    lastLiveChatMsgsSig = '';
+    channelsCache = [];
+    whConfigCache = null;
+    whPendingCsv = '';
+    try { renderLiveChat(); } catch {}
+    if ($('tabChatCount')) { $('tabChatCount').textContent = '0'; $('tabChatCount').style.display = 'none'; $('tabChatCount').classList.remove('is-waiting'); }
+    if ($('chatbotLiveBadge')) { $('chatbotLiveBadge').textContent = '0'; $('chatbotLiveBadge').style.display = 'none'; }
+    if ($('liveChatStatusPill')) { $('liveChatStatusPill').className = 'mini-tag warn'; $('liveChatStatusPill').textContent = 'BOT OFF · 0'; }
+    if ($('tabBasesCount')) $('tabBasesCount').textContent = '0';
+    if ($('basesSummaryMeta')) $('basesSummaryMeta').textContent = '0 base(s) · 0 contatos';
+    if ($('basesListContainer')) $('basesListContainer').innerHTML = '<div class="stage-feed-empty">Nenhuma base salva ainda. Cadastre acima para reutilizar em 1 clique.</div>';
+    if ($('whEventsList')) $('whEventsList').innerHTML = '<div class="stage-feed-empty">Nenhum evento de webhook recebido ainda. Cole a URL acima no seu checkout ou clique em "Testar agora".</div>';
+    if ($('blacklistContainer')) $('blacklistContainer').innerHTML = '<div class="stage-feed-empty">Nenhum número bloqueado. Quem pedir para sair entra aqui e nunca mais recebe disparos.</div>';
+    if ($('waChannelsList')) $('waChannelsList').innerHTML = '';
+    if ($('repliesList')) $('repliesList').innerHTML = '';
+    window.DispatchVoice?.reset?.();
+    core()?.resetSessionUI?.();
+  }
+
   function handleLoggedOut(allowWebKeyLogin = authState.allowWebKeyLogin, publicSignupEnabled = authState.publicSignupEnabled) {
     authState = {
       authenticated: false,
@@ -219,11 +244,10 @@
       lockMessage: '',
     };
     if (secPollTimer) { clearInterval(secPollTimer); secPollTimer = null; }
-    stopLiveChatPolling();
-    if (activeChatAudio) { try { activeChatAudio.pause(); } catch {} activeChatAudio = null; activeChatAudioBtn = null; activeChatAudioUrl = ''; }
-    lastLiveChatListSig = '';
-    lastLiveChatMsgsSig = '';
+    window.__dispatchActiveWsId = '';
+    window.__dispatchIsImpersonating = false;
     window.__dispatchSessionTag = '';
+    resetWorkspaceUIState();
     core()?.setAuthed(false);
     applyAccountLockUI(false);
     document.body.classList.remove('auth-loading');
@@ -391,7 +415,12 @@
   }
 
   async function handleLoggedIn(meData) {
-    window.__dispatchActiveWsId = String(meData?.workspace?.id || '');
+    const prevWsId = String(window.__dispatchActiveWsId || '');
+    const nextWsId = String(meData?.workspace?.id || '');
+    if (prevWsId !== nextWsId) {
+      resetWorkspaceUIState();
+    }
+    window.__dispatchActiveWsId = nextWsId;
     window.__dispatchIsImpersonating = Boolean(meData?.impersonating?.active);
     const plansReady = loadClientBillingCatalog();
     armPlansWatchdog();
@@ -760,6 +789,16 @@
         return;
       }
       if ($('regPassword')) $('regPassword').value = '';
+      if (data.authenticated || data.signupState === 'ready_for_pix') {
+        setSt($('loginStatus'), data.message || 'Conta criada! Abrindo planos Pix...', 'ok');
+        const me = await apiFetch('/v1/auth/me');
+        if (me.res.ok && me.data?.authenticated) {
+          setRegisterMode(false, false);
+          await handleLoggedIn(me.data);
+          toast('Conta criada! Escolha seu plano e pague no Pix para liberar na hora.', 'ok');
+          return;
+        }
+      }
       showSignupProcessing('processing');
     } catch {
       setSt($('loginStatus'), 'Sem conexão com o servidor.', 'err');
@@ -2996,7 +3035,7 @@
     }
     const voiceGate = $('voicePlanGate');
     if (voiceGate) {
-      voiceGate.style.display = (tier.level === 1 || tier.level === 2) ? 'flex' : 'none';
+      voiceGate.style.display = (tier.level === 1) ? 'flex' : 'none';
     }
     const whGate = $('webhookPlanGate');
     if (whGate) {

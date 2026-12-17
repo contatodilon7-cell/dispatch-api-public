@@ -3975,11 +3975,13 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const rawPlan = String(ws.planName || '').toLowerCase();
     const limit = (Number(ws.monthlySendLimit || 0) === 0 && ws.status === 'active')
       ? 0
-      : (rawPlan.includes('pro') || Number(ws.maxChannels || 0) >= 999 || Number(ws.monthlySendLimit || 0) >= 2500)
+      : (rawPlan.includes('pro') || Number(ws.maxChannels || 0) >= 999 || Number(ws.monthlySendLimit || 0) >= 5000)
         ? 1500
         : (rawPlan.includes('mensal') || Number(ws.monthlySendLimit || 0) >= 800)
           ? 400
-          : 0;
+          : (rawPlan.includes('semanal') || Number(ws.maxChannels || 0) >= 3 || Number(ws.monthlySendLimit || 0) >= 250)
+            ? 150
+            : 0;
     const saved = kvGet(workspaceId, 'voice_clone_quota')?.value || {};
     const used = saved.month === month ? Math.max(0, Number(saved.used || 0)) : 0;
     const unlimited = limit === 0 && (Number(ws.monthlySendLimit || 0) === 0 && ws.status === 'active');

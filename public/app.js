@@ -6649,14 +6649,27 @@
   updateCampMsgMeter();
   updateQualityRadar();
 
+  function resetSessionUI() {
+    allLogs = [];
+    lastCampaign = null;
+    selectedWaChannelId = '';
+    try { localStorage.removeItem(KEY_LS); } catch {}
+    if (tokenInput) tokenInput.value = '';
+    if (keyStateLabel) keyStateLabel.textContent = 'Para n8n / scripts';
+    if ($('phones')) $('phones').value = '';
+    if ($('campMessage')) $('campMessage').value = '';
+    if ($('toPhone')) $('toPhone').value = '';
+    if ($('directMsg')) $('directMsg').value = '';
+    try { clearPreviewUI(); } catch {}
+    try { renderLogs(); } catch {}
+  }
+
   window.DispatchCore = {
+    resetSessionUI,
     setAuthed(val) {
       sessionAuthed = Boolean(val);
       if (!val) {
-        allLogs = [];
-        lastCampaign = null;
-        selectedWaChannelId = '';
-        renderLogs();
+        resetSessionUI();
         document.title = 'DispatchBrazil';
         updateFaviconFromLogo();
         themeOwner = false;
