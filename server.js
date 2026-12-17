@@ -1620,7 +1620,7 @@ function sendQuotaBlockMessage(sendQuota) {
   if (!Number(sendQuota?.limit || 0)) {
     return 'Sem plano e sem créditos. Escolha um plano ou um pacote para disparar.';
   }
-  const ciclo = sendQuota?.cycle === 'weekly' ? 'semanal' : 'mensal';
+  const ciclo = sendQuota?.cycle === 'daily' ? 'diário' : (sendQuota?.cycle === 'weekly' ? 'semanal' : 'mensal');
   return `Limite ${ciclo} de disparos atingido (${sendQuota?.used || 0}/${sendQuota?.limit || 0}) e sem crédito extra.`;
 }
 
@@ -3034,7 +3034,7 @@ function publicWorkspaceSummary(ws) {
     monthlySendLimit: ws.monthlySendLimit || 0,
     planExpiresAt: ws.planExpiresAt || '',
     planName: ws.planName || 'Teste',
-    planCycle: ws.planCycle === 'weekly' ? 'weekly' : 'monthly',
+    planCycle: ['daily', 'weekly', 'monthly'].includes(ws.planCycle) ? ws.planCycle : 'daily',
     creditBalance: Math.max(0, Number(ws.creditBalance || 0)),
     autoPauseExpired: Boolean(ws.autoPauseExpired),
     maxChannels: ws.maxChannels,
@@ -7782,7 +7782,7 @@ app.post('/v1/admin/workspaces', requireAuth, requireAdmin, (req, res) => {
       maxChannels: req.body?.maxChannels,
       phonePrefix: req.body?.phonePrefix || '55',
     });
-    const ciclo = created.workspace.planCycle === 'weekly' ? 'semana' : 'mês';
+    const ciclo = created.workspace.planCycle === 'daily' ? 'dia' : (created.workspace.planCycle === 'weekly' ? 'semana' : 'mês');
     audit(req, 'CLIENT_CREATED', created.workspace.name, `${created.user.email} · ${created.workspace.planName} · ${created.workspace.monthlySendLimit || '∞'}/${ciclo} · crédito ${created.workspace.creditBalance || 0}`);
     return res.status(201).json({ ok: true, ...created });
   } catch (err) {
@@ -7793,7 +7793,7 @@ app.post('/v1/admin/workspaces', requireAuth, requireAdmin, (req, res) => {
 app.patch('/v1/admin/workspaces/:id', requireAuth, requireAdmin, (req, res) => {
   try {
     const updated = store.updateWorkspaceAdmin(req.params.id, req.body || {});
-    const ciclo = updated.planCycle === 'weekly' ? 'semana' : 'mês';
+    const ciclo = updated.planCycle === 'daily' ? 'dia' : (updated.planCycle === 'weekly' ? 'semana' : 'mês');
     audit(req, 'CLIENT_UPDATED', updated.name, `status=${updated.status}, ${updated.planName}, chips=${updated.maxChannels >= 999 ? '∞' : updated.maxChannels}, lim=${updated.monthlySendLimit || '∞'}/${ciclo}, crédito=${updated.creditBalance || 0}, venc=${updated.planExpiresAt || '—'}`);
     return res.json({ ok: true, workspace: publicWorkspaceSummary(updated) });
   } catch (err) {
