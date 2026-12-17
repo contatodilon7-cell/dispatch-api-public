@@ -1679,6 +1679,8 @@ function lockClientPanelTheme(cfg) {
   const logoFrame = ALLOWED_LOGO_FRAMES.includes(base.logoFrame) ? base.logoFrame : 'tatico';
   const logoSize = clampNum(base.logoSize, 28, 46, 36);
   const stageOverlay = base.stageOverlay === 'limpo' ? 'limpo' : 'checker';
+  const ALLOWED_FONTS = ['tatico', 'cyber', 'imperial', 'brutal'];
+  const fontPack = ALLOWED_FONTS.includes(base.fontPack) ? base.fontPack : 'tatico';
   return {
     ...base,
     ...OFFICIAL_ART,
@@ -1691,7 +1693,7 @@ function lockClientPanelTheme(cfg) {
     logoFrame,
     logoSize,
     symbolPack: 'anon-br',
-    fontPack: 'tatico',
+    fontPack,
     mottoStyle: 'flag-tricolor',
     flagBar: 'brasil',
     layout,

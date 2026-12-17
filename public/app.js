@@ -651,6 +651,7 @@
     const logoFrame = ['tatico', 'losango', 'circulo', 'livre'].includes(stored.logoFrame) ? stored.logoFrame : 'tatico';
     const logoSize = clampNum(stored.logoSize, 28, 46, 36);
     const stageOverlay = stored.stageOverlay === 'limpo' ? 'limpo' : 'checker';
+    const fontPack = ['tatico', 'cyber', 'imperial', 'brutal'].includes(stored.fontPack) ? stored.fontPack : 'tatico';
     return {
       ...stored,
       ...OFFICIAL_ART,
@@ -663,7 +664,7 @@
       logoFrame,
       logoSize,
       symbolPack: 'anon-br',
-      fontPack: 'tatico',
+      fontPack,
       mottoStyle: 'flag-tricolor',
       flagBar: 'brasil',
       layout,
