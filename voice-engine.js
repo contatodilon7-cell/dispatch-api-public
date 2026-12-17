@@ -379,9 +379,10 @@ function estimateWavDurationAndWaveform(buf) {
   return { seconds: approxSec, waveform: computeWaveformFromPcm16(null) };
 }
 
-// Condition uploaded voice reference into clean 24kHz mono WAV (optimal for Chatterbox zero-shot cloning)
-export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg') {
+// Condition uploaded voice reference into clean 24kHz mono WAV (optimal for zero-shot cloning)
+export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg', { maxSec = 30 } = {}) {
   const ffOk = await hasFfmpeg();
+  const limitSec = Math.max(6, Math.min(30, Number(maxSec) || 30));
   if (!ffOk) {
     const est = estimateWavDurationAndWaveform(inputBuffer);
     return {
@@ -390,6 +391,7 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
       quality: est.seconds >= 8 ? 'boa' : 'curta',
       conditioned: false,
       mimetype: originalExt.endsWith('.wav') ? 'audio/wav' : 'audio/ogg',
+      sampleCount: 1,
     };
   }
   const tmp = makeTempDir('dsp-ref-');
@@ -399,7 +401,7 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
     const outFile = path.join(tmp, 'ref.wav');
     fs.writeFileSync(inFile, inputBuffer);
 
-    // Keep as much natural timbre as possible for zero-shot cloning (30s window)
+    // Keep as much natural timbre as possible for zero-shot cloning
     const filter = [
       'highpass=f=70',
       'lowpass=f=12000',
@@ -415,7 +417,7 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
     try {
       const res = await runFfmpeg([
         '-y', '-i', inFile,
-        '-t', '30',
+        '-t', String(limitSec),
         '-af', filter,
         '-ac', '1',
         '-ar', '24000',
@@ -433,7 +435,7 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
       // Fallback without silenceremove so quiet mic recordings are preserved cleanly
       const res2 = await runFfmpeg([
         '-y', '-i', inFile,
-        '-t', '30',
+        '-t', String(limitSec),
         '-af', 'highpass=f=70,lowpass=f=12000,loudnorm=I=-19:TP=-2.5:LRA=12',
         '-ac', '1',
         '-ar', '24000',
@@ -453,6 +455,78 @@ export async function prepareVoiceReferenceWav(inputBuffer, originalExt = '.ogg'
       quality,
       conditioned: true,
       mimetype: 'audio/wav',
+      sampleCount: 1,
+    };
+  } finally {
+    cleanupTempDir(tmp);
+  }
+}
+
+// Condition and stitch 1..5 voice reference clips into a single clean 24kHz mono WAV (up to 28s optimal window)
+export async function prepareMultiVoiceReferenceWav(samples = []) {
+  const list = Array.isArray(samples) ? samples.filter((s) => Buffer.isBuffer(s?.buffer) && s.buffer.length >= 512).slice(0, 5) : [];
+  if (!list.length) {
+    throw new Error('Envie ao menos 1 áudio válido de voz (5s a 30s).');
+  }
+  if (list.length === 1) {
+    return prepareVoiceReferenceWav(list[0].buffer, list[0].ext || '.ogg');
+  }
+
+  const ffOk = await hasFfmpeg();
+  if (!ffOk) {
+    return prepareVoiceReferenceWav(list[0].buffer, list[0].ext || '.ogg');
+  }
+
+  // Proportional per-clip budget so 2..5 clips fit cleanly inside the 28s zero-shot sweet spot
+  const perClipCap = list.length === 2 ? 15 : list.length === 3 ? 10 : list.length === 4 ? 8 : 6;
+  const cleaned = [];
+  for (const item of list) {
+    const c = await prepareVoiceReferenceWav(item.buffer, item.ext || '.ogg', { maxSec: perClipCap });
+    if (c?.wavBuffer && c.wavBuffer.length > 480) {
+      cleaned.push(c);
+    }
+  }
+  if (!cleaned.length) {
+    throw new Error('Não foi possível processar os áudios enviados. Tente arquivos .ogg, .mp3, .m4a ou .wav.');
+  }
+  if (cleaned.length === 1) {
+    return cleaned[0];
+  }
+
+  const tmp = makeTempDir('dsp-mref-');
+  try {
+    const args = ['-y'];
+    const filterParts = [];
+    const concatInputs = [];
+    // Input 0: 220ms clean silence spacer (24kHz mono)
+    args.push('-f', 'lavfi', '-t', '0.22', '-i', 'anullsrc=r=24000:cl=mono');
+    for (let i = 0; i < cleaned.length; i++) {
+      const f = path.join(tmp, `clip_${i}.wav`);
+      fs.writeFileSync(f, cleaned[i].wavBuffer);
+      args.push('-i', f);
+      const inIdx = i + 1;
+      filterParts.push(`[${inIdx}:a]aformat=sample_rates=24000:channel_layouts=mono[c${i}]`);
+      concatInputs.push(`[c${i}]`);
+      if (i < cleaned.length - 1) {
+        concatInputs.push('[0:a]');
+      }
+    }
+    const outFile = path.join(tmp, 'merged_ref.wav');
+    const fc = `${filterParts.join(';')};${concatInputs.join('')}concat=n=${concatInputs.length}:v=0:a=1,loudnorm=I=-19:TP=-2.5:LRA=12[out]`;
+    args.push('-filter_complex', fc, '-map', '[out]', '-t', '28', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', outFile);
+    await runFfmpeg(args, 45000);
+
+    const wavBuffer = fs.readFileSync(outFile);
+    const pcmLen = Math.max(0, wavBuffer.length - 44);
+    const durationSec = Math.max(1, Math.round((pcmLen / (24000 * 2)) * 10) / 10);
+    const quality = durationSec >= 12 ? 'otima' : durationSec >= 6 ? 'boa' : 'curta';
+    return {
+      wavBuffer,
+      durationSec,
+      quality,
+      conditioned: true,
+      mimetype: 'audio/wav',
+      sampleCount: cleaned.length,
     };
   } finally {
     cleanupTempDir(tmp);

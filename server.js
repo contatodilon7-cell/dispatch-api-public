@@ -105,6 +105,7 @@ import {
   hasYtDlp,
   humanizeAudioToWhatsAppPtt,
   prepareVoiceReferenceWav,
+  prepareMultiVoiceReferenceWav,
   synthesizeVoiceMessage,
   transcribeSpeechBuffer,
   warmLocalWhisperModel,
@@ -4938,30 +4939,35 @@ app.get('/v1/voices', requireAuth, async (req, res) => {
   }
 });
 
-app.post('/v1/voices/clone', requireAuth, async (req, res) => {
-  try {
-    if (resolvePlanTierLevel(req.ctx) < 2) {
-      return res.status(403).json({
-        ok: false,
-        upgradeRequired: true,
-        minPlan: 'Semanal',
-        error: 'A Clonagem de Voz Neural está disponível a partir do plano Semanal. Faça upgrade na aba Planos.',
-      });
-    }
-    const wsId = req.ctx.workspace.id;
-    const rawB64 = String(req.body?.dataBase64 || '').trim();
-    if (!rawB64) return res.status(400).json({ ok: false, error: 'Envie ou grave um áudio de referência da voz (5s a 30s).' });
-    const decoded = decodeBase64DataPayload(rawB64, req.body?.mimetype || 'audio/ogg');
-    const mimetype = String(req.body?.mimetype || decoded.mimetype || 'audio/ogg').split(';')[0].trim();
+function extractIncomingVoiceSamples(body) {
+  const rawList = Array.isArray(body?.samples) && body.samples.length
+    ? body.samples.slice(0, 5)
+    : (String(body?.dataBase64 || '').trim()
+      ? [{ dataBase64: body.dataBase64, filename: body.filename, mimetype: body.mimetype }]
+      : []);
+  if (!rawList.length) {
+    throw new Error('Envie ou grave de 1 a 5 áudios de referência da voz (5s a 30s).');
+  }
+  const parsed = [];
+  let totalBytes = 0;
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i] || {};
+    const rawB64 = String(item.dataBase64 || '').trim();
+    if (!rawB64) continue;
+    const decoded = decodeBase64DataPayload(rawB64, item.mimetype || 'audio/ogg');
+    const mimetype = String(item.mimetype || decoded.mimetype || 'audio/ogg').split(';')[0].trim();
     const rawBuffer = decoded.buffer;
     if (rawBuffer.length < 512) {
-      return res.status(400).json({ ok: false, error: 'Áudio muito curto ou corrompido.' });
+      throw new Error(`Áudio #${i + 1} muito curto ou corrompido.`);
     }
     if (rawBuffer.length > 18 * 1024 * 1024) {
-      return res.status(413).json({ ok: false, error: 'Arquivo de voz acima do limite de 18 MB.' });
+      throw new Error(`Áudio #${i + 1} acima do limite de 18 MB.`);
     }
-
-    const origName = String(req.body?.filename || 'sample.ogg');
+    totalBytes += rawBuffer.length;
+    if (totalBytes > 26 * 1024 * 1024) {
+      throw new Error('Soma dos áudios acima de 26 MB. Envie até 5 clipes curtos (5s a 15s cada).');
+    }
+    const origName = String(item.filename || `sample_${i + 1}.ogg`);
     const extMatch = /\.[a-z0-9]{2,5}$/i.exec(origName);
     const ext = extMatch
       ? extMatch[0].toLowerCase()
@@ -4974,15 +4980,39 @@ app.post('/v1/voices/clone', requireAuth, async (req, res) => {
             : mimetype.includes('webm')
               ? '.webm'
               : '.ogg';
+    parsed.push({ buffer: rawBuffer, ext, filename: origName, mimetype });
+  }
+  if (!parsed.length) {
+    throw new Error('Nenhum áudio válido encontrado. Envie arquivos .ogg, .mp3, .m4a ou .wav.');
+  }
+  return parsed;
+}
 
-    const conditioned = await prepareVoiceReferenceWav(rawBuffer, ext);
+app.post('/v1/voices/clone', requireAuth, async (req, res) => {
+  try {
+    if (resolvePlanTierLevel(req.ctx) < 2) {
+      return res.status(403).json({
+        ok: false,
+        upgradeRequired: true,
+        minPlan: 'Semanal',
+        error: 'A Clonagem de Voz Neural está disponível a partir do plano Semanal. Faça upgrade na aba Planos.',
+      });
+    }
+    const wsId = req.ctx.workspace.id;
+    const parsedSamples = extractIncomingVoiceSamples(req.body);
+    const conditioned = await prepareMultiVoiceReferenceWav(parsedSamples);
+    const clipCount = Number(conditioned.sampleCount || parsedSamples.length || 1);
+    const rawNotes = String(req.body?.notes || '').trim();
+    const notesWithClips = clipCount > 1
+      ? (rawNotes ? `${rawNotes} · ${clipCount} áudios mesclados` : `${clipCount} áudios mesclados`)
+      : rawNotes;
     const profile = store.createVoiceProfile(wsId, {
       name: req.body?.name || 'Minha Voz',
       gender: req.body?.gender || 'male',
       baseLang: req.body?.baseLang || 'pt-BR',
       defaultStyle: req.body?.defaultStyle || 'natural',
       micProfile: req.body?.micProfile || 'whatsapp_real',
-      notes: req.body?.notes || '',
+      notes: notesWithClips.slice(0, 220),
       wavBuffer: conditioned.wavBuffer,
       mimetype: conditioned.mimetype,
       durationSec: conditioned.durationSec,
@@ -4990,11 +5020,52 @@ app.post('/v1/voices/clone', requireAuth, async (req, res) => {
       externalVoiceId: req.body?.externalVoiceId || '',
     });
 
-    audit(req, 'VOICE_CLONED', profile.name, `AES-256-GCM · ${profile.gender} · ${profile.baseLang} · ${profile.durationSec}s (${profile.quality})`);
+    audit(req, 'VOICE_CLONED', profile.name, `AES-256-GCM · ${clipCount} áudio(s) · ${profile.gender} · ${profile.baseLang} · ${profile.durationSec}s (${profile.quality})`);
     return res.status(201).json({
       ok: true,
       profile,
+      sampleCount: clipCount,
       conditioned: conditioned.conditioned,
+      profiles: store.listVoiceProfiles(wsId),
+    });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+app.post('/v1/voices/:id/append', requireAuth, async (req, res) => {
+  try {
+    if (resolvePlanTierLevel(req.ctx) < 2) {
+      return res.status(403).json({
+        ok: false,
+        upgradeRequired: true,
+        minPlan: 'Semanal',
+        error: 'A Clonagem de Voz Neural está disponível a partir do plano Semanal.',
+      });
+    }
+    const wsId = req.ctx.workspace.id;
+    const existing = store.getVoiceProfile(wsId, req.params.id, { includeBuffer: true, allowShared: false });
+    if (!existing || !existing.buffer) {
+      return res.status(404).json({ ok: false, error: 'Voz não encontrada na sua conta (vozes do catálogo não podem ser editadas).' });
+    }
+    const existingWav = decryptVoiceBuffer(existing.buffer, DATA_DIR);
+    const addedSamples = extractIncomingVoiceSamples(req.body).slice(0, 4);
+    const combined = [
+      { buffer: existingWav, ext: '.wav', filename: 'existing.wav', mimetype: 'audio/wav' },
+      ...addedSamples,
+    ];
+    const conditioned = await prepareMultiVoiceReferenceWav(combined);
+    const profile = store.replaceVoiceProfileSample(wsId, existing.id, {
+      wavBuffer: conditioned.wavBuffer,
+      mimetype: conditioned.mimetype,
+      durationSec: conditioned.durationSec,
+      quality: conditioned.quality,
+    });
+    audit(req, 'VOICE_SAMPLE_APPENDED', profile.name, `+${addedSamples.length} áudio(s) · ${profile.durationSec}s (${profile.quality})`);
+    return res.json({
+      ok: true,
+      profile,
+      addedCount: addedSamples.length,
       profiles: store.listVoiceProfiles(wsId),
     });
   } catch (err) {

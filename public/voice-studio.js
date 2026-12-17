@@ -29,7 +29,9 @@
   let cloneRecTimer = null;
   let cloneRecSec = 0;
   let cloneRecMonitor = null;
-  let pendingCloneData = null; // { dataBase64, filename, mimetype }
+  let pendingCloneClips = []; // [{ dataBase64, filename, mimetype, sizeKb }]
+  let pendingAppendVoiceId = '';
+  let pendingAppendVoiceName = '';
 
   async function refreshMicDevicesList(activeDeviceId = '') {
     const sel = $('vsCloneMicDevice');
@@ -277,12 +279,16 @@
       const badgeHtml = p.shared
         ? '<span class="mini-tag ok">CATÁLOGO REAL BR</span>'
         : (isOwner && p.isShared ? '<span class="mini-tag ok">LIBERADA P/ CLIENTES</span>' : '<span class="mini-tag ok">PRIVADA</span>');
+      const appendBtn = p.shared
+        ? ''
+        : `<button class="btn btn-secondary btn-sm" type="button" data-vs-append="${esc(p.id)}" data-vs-name="${esc(p.name)}" title="Mesclar mais 1 a 4 áudios nesta voz para melhorar fidelidade">+ Áudio</button>`;
       const shareBtn = (isOwner && !p.shared)
         ? `<button class="btn btn-secondary btn-sm" type="button" data-vs-share="${esc(p.id)}" data-vs-next-shared="${p.isShared ? '0' : '1'}" title="Controla se esta voz aparece no catálogo dos clientes">${p.isShared ? 'Tornar privada' : 'Liberar p/ clientes'}</button>`
         : '';
       const delBtn = p.shared
         ? ''
         : `<button class="btn btn-danger btn-sm" type="button" data-vs-del="${esc(p.id)}">Excluir</button>`;
+      const sampleVer = encodeURIComponent(p.updatedAt || p.audioHash || '');
       return `
       <div class="item-row">
         <div class="item-row-main">
@@ -296,11 +302,12 @@
           <div class="item-row-meta">
             ${p.durationSec ? p.durationSec + 's · ' : ''}Estilo padrão: ${esc(p.defaultStyle)} · Filtro: ${esc(p.micProfile)}${p.notes ? ' · ' + esc(p.notes) : ''}
           </div>
-          <audio controls preload="none" src="/v1/voices/${encodeURIComponent(p.id)}/sample" style="height:28px;width:100%;max-width:290px;margin-top:6px"></audio>
+          <audio controls preload="none" src="/v1/voices/${encodeURIComponent(p.id)}/sample?v=${sampleVer}" style="height:28px;width:100%;max-width:290px;margin-top:6px"></audio>
         </div>
         <div class="item-row-actions">
           <button class="btn btn-primary btn-sm" type="button" data-vs-pick="${esc(p.voiceId)}">Usar</button>
           <button class="btn btn-secondary btn-sm" type="button" data-vs-apply-queue="${esc(p.voiceId)}">Na Fila</button>
+          ${appendBtn}
           ${shareBtn}
           ${delBtn}
         </div>
@@ -821,20 +828,105 @@
     });
   }
 
-  $('vsCloneFile')?.addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 18 * 1024 * 1024) {
-      setSt($('vsCloneStatus'), 'Arquivo acima de 18 MB.', 'err');
-      e.target.value = '';
+  function renderPendingCloneClips() {
+    const box = $('vsCloneClipsList');
+    const preview = $('vsClonePreviewAudio');
+    if (!box) return;
+    if (!pendingCloneClips.length) {
+      box.style.display = 'none';
+      box.innerHTML = '';
+      if (preview) { preview.style.display = 'none'; preview.src = ''; }
       return;
     }
-    const dataBase64 = await fileToDataUrl(file);
-    pendingCloneData = { dataBase64, filename: file.name, mimetype: file.type || 'audio/ogg' };
-    setSt($('vsCloneStatus'), `Amostra pronta: ${file.name} (${Math.round(file.size / 1024)} KB). Clique em "Salvar & Criptografar Voz".`, 'ok');
-    if ($('vsClonePreviewAudio')) {
-      $('vsClonePreviewAudio').src = dataBase64;
-      $('vsClonePreviewAudio').style.display = '';
+    box.style.display = '';
+    const hint = pendingCloneClips.length === 1
+      ? 'Pode subir mais 1 ou 2 áudios para melhorar a fidelidade (até 5)'
+      : `${pendingCloneClips.length} áudios prontos · serão limpos e mesclados automaticamente`;
+    box.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+        <span class="mini-tag ok">${pendingCloneClips.length}/5 áudios</span>
+        <span class="field-meta" style="flex:1">${esc(hint)}</span>
+        <button class="link-btn" type="button" data-vs-clip-clear="1">Limpar fila</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px">
+        ${pendingCloneClips.map((c, idx) => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:rgba(255,255,255,0.03);font-size:0.78rem">
+            <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">#${idx + 1} · ${esc(c.filename)} (${c.sizeKb || 1} KB)</span>
+            <span style="display:inline-flex;gap:6px;flex-shrink:0">
+              <button class="link-btn is-accent" type="button" data-vs-clip-play="${idx}">Ouvir</button>
+              <button class="link-btn" type="button" data-vs-clip-rm="${idx}" title="Remover áudio">&times;</button>
+            </span>
+          </div>
+        `).join('')}
+      </div>
+    `;
+    const last = pendingCloneClips[pendingCloneClips.length - 1];
+    if (preview && last?.dataBase64) {
+      preview.src = last.dataBase64;
+      preview.style.display = '';
+    }
+  }
+
+  $('vsCloneClipsList')?.addEventListener('click', (e) => {
+    const clr = e.target.closest('[data-vs-clip-clear]');
+    if (clr) {
+      pendingCloneClips = [];
+      renderPendingCloneClips();
+      setSt($('vsCloneStatus'), 'Fila de amostras limpa.', '');
+      return;
+    }
+    const playBtn = e.target.closest('[data-vs-clip-play]');
+    if (playBtn) {
+      const idx = Number(playBtn.dataset.vsClipPlay);
+      const clip = pendingCloneClips[idx];
+      if (clip && $('vsClonePreviewAudio')) {
+        $('vsClonePreviewAudio').src = clip.dataBase64;
+        $('vsClonePreviewAudio').style.display = '';
+        $('vsClonePreviewAudio').play().catch(() => {});
+      }
+      return;
+    }
+    const rmBtn = e.target.closest('[data-vs-clip-rm]');
+    if (rmBtn) {
+      const idx = Number(rmBtn.dataset.vsClipRm);
+      if (Number.isInteger(idx) && idx >= 0 && idx < pendingCloneClips.length) {
+        pendingCloneClips.splice(idx, 1);
+        renderPendingCloneClips();
+        setSt($('vsCloneStatus'), pendingCloneClips.length ? `${pendingCloneClips.length}/5 áudio(s) na fila.` : '', '');
+      }
+    }
+  });
+
+  $('vsCloneFile')?.addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    let added = 0;
+    for (const file of files) {
+      if (pendingCloneClips.length >= 5) {
+        setSt($('vsCloneStatus'), 'Limite de 5 áudios atingido (remova algum se quiser trocar).', 'warn');
+        break;
+      }
+      if (file.size > 18 * 1024 * 1024) {
+        setSt($('vsCloneStatus'), `Arquivo "${file.name}" acima de 18 MB (ignorado).`, 'err');
+        continue;
+      }
+      const dataBase64 = await fileToDataUrl(file);
+      pendingCloneClips.push({
+        dataBase64,
+        filename: file.name,
+        mimetype: file.type || 'audio/ogg',
+        sizeKb: Math.max(1, Math.round(file.size / 1024)),
+      });
+      added++;
+    }
+    e.target.value = '';
+    renderPendingCloneClips();
+    if (added > 0) {
+      setSt(
+        $('vsCloneStatus'),
+        `${pendingCloneClips.length}/5 áudio(s) prontos. Você pode subir mais áudios ou clicar em "Salvar Minha Voz".`,
+        'ok',
+      );
     }
   });
 
@@ -888,20 +980,19 @@
           return;
         }
         const dataBase64 = await fileToDataUrl(blob);
-        pendingCloneData = {
+        if (pendingCloneClips.length >= 5) pendingCloneClips.shift();
+        pendingCloneClips.push({
           dataBase64,
           filename: `gravacao-${Math.max(1, cloneRecSec)}s.${ext}`,
           mimetype: effectiveMime,
-        };
+          sizeKb: Math.max(1, Math.round(blob.size / 1024)),
+        });
+        renderPendingCloneClips();
         if (summary && !summary.hadSpeech) {
           setSt($('vsCloneStatus'), `Gravado (${cloneRecSec}s), mas quase sem som captado (${summary.peakDb} dB). Teste no player abaixo ou troque o microfone ao lado.`, 'err');
         } else {
           const sigNote = summary ? ` · voz captada (${summary.peakDb} dB)` : '';
-          setSt($('vsCloneStatus'), `Gravação pronta (${cloneRecSec}s${sigNote}). Ouça abaixo e clique em "Salvar & Criptografar Voz".`, 'ok');
-        }
-        if ($('vsClonePreviewAudio')) {
-          $('vsClonePreviewAudio').src = dataBase64;
-          $('vsClonePreviewAudio').style.display = '';
+          setSt($('vsCloneStatus'), `Gravação adicionada (${pendingCloneClips.length}/5 · ${cloneRecSec}s${sigNote}). Grave/suba mais ou clique em "Salvar Minha Voz".`, 'ok');
         }
       };
       cloneRecInstance.start(250);
@@ -934,13 +1025,14 @@
       setSt($('vsCloneStatus'), 'Clique em "Parar gravação" primeiro para finalizar o áudio.', 'warn');
       return;
     }
-    if (!pendingCloneData?.dataBase64) {
-      setSt($('vsCloneStatus'), 'Suba um áudio de referência (.ogg/.mp3/.wav/.m4a) ou grave uma amostra primeiro.', 'err');
+    if (!pendingCloneClips.length) {
+      setSt($('vsCloneStatus'), 'Suba de 1 a 5 áudios de referência (.ogg/.mp3/.wav/.m4a) ou grave uma amostra primeiro.', 'err');
       return;
     }
     const btn = $('btnVsSaveClone');
     btn.disabled = true;
-    setSt($('vsCloneStatus'), 'Preparando e protegendo sua amostra de voz...', 'warn');
+    const nClips = pendingCloneClips.length;
+    setSt($('vsCloneStatus'), nClips > 1 ? `Limpando e mesclando ${nClips} áudios em 1 amostra neural...` : 'Preparando e protegendo sua amostra de voz...', 'warn');
     try {
       const { res, data } = await apiFetch('/v1/voices/clone', {
         method: 'POST',
@@ -951,20 +1043,22 @@
           defaultStyle: $('vsCloneStyle')?.value || 'natural',
           micProfile: $('vsCloneMic')?.value || 'whatsapp_real',
           notes: ($('vsCloneNotes')?.value || '').trim(),
-          dataBase64: pendingCloneData.dataBase64,
-          filename: pendingCloneData.filename,
-          mimetype: pendingCloneData.mimetype,
+          samples: pendingCloneClips.map((c) => ({
+            dataBase64: c.dataBase64,
+            filename: c.filename,
+            mimetype: c.mimetype,
+          })),
         }),
       });
       if (!res.ok || !data.ok) {
         setSt($('vsCloneStatus'), data.error || 'Falha ao salvar voz clonada.', 'err');
         return;
       }
-      pendingCloneData = null;
+      pendingCloneClips = [];
       if ($('vsCloneName')) $('vsCloneName').value = '';
       if ($('vsCloneNotes')) $('vsCloneNotes').value = '';
       if ($('vsCloneFile')) $('vsCloneFile').value = '';
-      if ($('vsClonePreviewAudio')) { $('vsClonePreviewAudio').style.display = 'none'; $('vsClonePreviewAudio').src = ''; }
+      renderPendingCloneClips();
       voiceState.profiles = data.profiles || [];
       populateAllVoiceSelects();
       renderClonedProfilesList();
@@ -975,7 +1069,8 @@
         $('vsVoiceSelect').value = data.profile.voiceId;
         updateActiveVoiceBanner();
       }
-      setSt($('vsCloneStatus'), `Voz "${data.profile.name}" criptografada e pronta (${data.profile.durationSec}s · ${data.profile.quality})! Vá em "Gerar & Testar" ou clique em "Usar" abaixo.`, 'ok');
+      const mergedNote = Number(data.sampleCount || 1) > 1 ? ` · ${data.sampleCount} áudios mesclados` : '';
+      setSt($('vsCloneStatus'), `Voz "${data.profile.name}" pronta (${data.profile.durationSec}s · ${data.profile.quality}${mergedNote})! Vá em "Gerar & Testar" ou clique em "Usar" abaixo.`, 'ok');
       toast(`Voz clonada "${data.profile.name}" salva e selecionada no estúdio!`, 'ok');
     } catch {
       setSt($('vsCloneStatus'), 'Erro de rede ao salvar voz.', 'err');
@@ -1003,6 +1098,17 @@
       core()?.switchTab('fila');
       return;
     }
+    const appBtn = e.target.closest('[data-vs-append]');
+    if (appBtn) {
+      pendingAppendVoiceId = appBtn.dataset.vsAppend || '';
+      pendingAppendVoiceName = appBtn.dataset.vsName || 'Voz';
+      const inp = $('vsAppendAudioInput');
+      if (inp && pendingAppendVoiceId) {
+        inp.value = '';
+        inp.click();
+      }
+      return;
+    }
     const sh = e.target.closest('[data-vs-share]');
     if (sh) {
       const nextShared = sh.dataset.vsNextShared === '1';
@@ -1028,6 +1134,39 @@
         renderClonedProfilesList();
         toast('Voz removida.', 'ok');
       }
+    }
+  });
+
+  $('vsAppendAudioInput')?.addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []).slice(0, 4);
+    e.target.value = '';
+    const targetId = pendingAppendVoiceId;
+    const targetName = pendingAppendVoiceName || 'Voz';
+    pendingAppendVoiceId = '';
+    pendingAppendVoiceName = '';
+    if (!files.length || !targetId) return;
+    const samples = [];
+    for (const file of files) {
+      if (file.size > 18 * 1024 * 1024) {
+        toast(`"${file.name}" acima de 18 MB (ignorado).`, 'err');
+        continue;
+      }
+      const dataBase64 = await fileToDataUrl(file);
+      samples.push({ dataBase64, filename: file.name, mimetype: file.type || 'audio/ogg' });
+    }
+    if (!samples.length) return;
+    toast(`Mesclando +${samples.length} áudio(s) em "${targetName}"...`, 'ok');
+    const { res, data } = await apiFetch(`/v1/voices/${encodeURIComponent(targetId)}/append`, {
+      method: 'POST',
+      body: JSON.stringify({ samples }),
+    });
+    if (res.ok && data.ok) {
+      voiceState.profiles = data.profiles || [];
+      populateAllVoiceSelects();
+      renderClonedProfilesList();
+      toast(`Voz "${targetName}" reforçada (${data.profile?.durationSec || 0}s · ${data.profile?.quality || 'ok'})!`, 'ok');
+    } else {
+      toast(data.error || 'Falha ao mesclar áudios na voz.', 'err');
     }
   });
 
@@ -1441,7 +1580,10 @@
     reset() {
       voiceState.profiles = [];
       voiceState.loaded = false;
-      pendingCloneData = null;
+      pendingCloneClips = [];
+      pendingAppendVoiceId = '';
+      pendingAppendVoiceName = '';
+      try { renderPendingCloneClips(); } catch {}
       try { renderClonedProfilesList(); } catch {}
       try { populateAllVoiceSelects(); } catch {}
     },

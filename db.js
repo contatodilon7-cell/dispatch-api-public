@@ -4782,6 +4782,41 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return getVoiceProfile(workspaceId, cleanId, { includeBuffer: false, allowShared: false });
   }
 
+  function replaceVoiceProfileSample(workspaceId, idOrVoiceId, { wavBuffer, mimetype = 'audio/wav', durationSec = 0, quality = 'boa' }) {
+    const cleanId = String(idOrVoiceId || '').replace(/^clone:/, '').trim();
+    const row = db
+      .prepare('SELECT id, rel_path FROM voice_profiles WHERE workspace_id = ? AND id = ?')
+      .get(workspaceId, cleanId);
+    if (!row) throw new Error('Voz não encontrada ou somente leitura.');
+    if (!Buffer.isBuffer(wavBuffer) || wavBuffer.length < 512) {
+      throw new Error('Amostra combinada vazia ou muito curta.');
+    }
+    if (wavBuffer.length > 18 * 1024 * 1024) {
+      throw new Error('Amostra combinada acima do limite de 18 MB.');
+    }
+    const now = new Date().toISOString();
+    const audioHash = crypto.createHash('sha256').update(wavBuffer).digest('hex').slice(0, 24);
+    const encBuf = encryptVoiceBuffer(wavBuffer, dataDir);
+    const absPath = path.join(dataDir, row.rel_path);
+    fs.mkdirSync(path.dirname(absPath), { recursive: true });
+    fs.writeFileSync(absPath, encBuf, { mode: 0o600 });
+    db.prepare(`
+      UPDATE voice_profiles
+      SET mimetype = ?, duration_sec = ?, quality = ?, size_bytes = ?, audio_hash = ?, encrypted = 1, updated_at = ?
+      WHERE workspace_id = ? AND id = ?
+    `).run(
+      String(mimetype || 'audio/wav').slice(0, 60),
+      Number(durationSec || 0),
+      String(quality || 'boa').slice(0, 24),
+      wavBuffer.length,
+      audioHash,
+      now,
+      workspaceId,
+      cleanId
+    );
+    return getVoiceProfile(workspaceId, cleanId, { includeBuffer: false, allowShared: false });
+  }
+
   function deleteVoiceProfile(workspaceId, idOrVoiceId) {
     const cleanId = String(idOrVoiceId || '').replace(/^clone:/, '').trim();
     const row = db
@@ -4946,6 +4981,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     listVoiceProfiles,
     getVoiceProfile,
     updateVoiceProfile,
+    replaceVoiceProfileSample,
     deleteVoiceProfile,
     createPasswordReset(userId, workspaceId, email, ttlMinutes = 30) {
       const id = 'pwr_' + crypto.randomBytes(6).toString('hex');
