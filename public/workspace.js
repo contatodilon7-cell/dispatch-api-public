@@ -284,15 +284,21 @@
   const isUnlimitedChips = (n) => Number(n) === 0 || Number(n) >= 999;
 
   const PLAN_PRESETS = {
-    teste: { planName: 'Teste', planCycle: 'weekly', days: 3, monthlySendLimit: 100, maxChannels: 1, aiMonthlyQuota: 30 },
-    semanal: { planName: 'Semanal', planCycle: 'weekly', days: 7, monthlySendLimit: 250, maxChannels: 3, aiMonthlyQuota: 100 },
-    mensal: { planName: 'Mensal', planCycle: 'monthly', days: 30, monthlySendLimit: 800, maxChannels: 5, aiMonthlyQuota: 350 },
-    pro: { planName: 'Pro', planCycle: 'monthly', days: 30, monthlySendLimit: 2500, maxChannels: 999, aiMonthlyQuota: 1000 },
+    teste: { planName: 'Teste', planCycle: 'daily', days: 3, monthlySendLimit: 150, maxChannels: 1, aiMonthlyQuota: 30 },
+    semanal: { planName: 'Semanal', planCycle: 'daily', days: 7, monthlySendLimit: 500, maxChannels: 3, aiMonthlyQuota: 100 },
+    mensal: { planName: 'Mensal', planCycle: 'daily', days: 30, monthlySendLimit: 2500, maxChannels: 5, aiMonthlyQuota: 350 },
+    pro: { planName: 'Pro', planCycle: 'daily', days: 30, monthlySendLimit: 10000, maxChannels: 999, aiMonthlyQuota: 1000 },
   };
+
+  function cycleLabelShort(c) {
+    if (c === 'daily') return 'diário';
+    if (c === 'weekly') return 'semanal';
+    return 'mensal';
+  }
 
   function quotaLine(sq, ws) {
     const plano = sq?.planName || ws?.planName || 'Plano';
-    const ciclo = (sq?.cycle || ws?.planCycle) === 'weekly' ? 'semanal' : 'mensal';
+    const ciclo = cycleLabelShort(sq?.cycle || ws?.planCycle);
     const cred = Number(sq?.credits ?? ws?.creditBalance ?? 0);
     if (!sq || sq.unlimited) return `${plano} · envios sem limite`;
     return `${plano} · ${ciclo} ${sq.used || 0}/${sq.limit || 0} · crédito ${cred}`;
@@ -344,7 +350,10 @@
     const rawWsChips = Number(btn.dataset.wsChips || 1);
     if ($('editPlanChips')) $('editPlanChips').value = isUnlimitedChips(rawWsChips) ? '0' : String(rawWsChips);
     if ($('editPlanExpires')) $('editPlanExpires').value = btn.dataset.wsExp || '';
-    if ($('editPlanCycle')) $('editPlanCycle').value = btn.dataset.wsCycle === 'weekly' ? 'weekly' : 'monthly';
+    if ($('editPlanCycle')) {
+      const cycVal = btn.dataset.wsCycle;
+      $('editPlanCycle').value = ['daily', 'weekly', 'monthly'].includes(cycVal) ? cycVal : 'daily';
+    }
     if ($('editPlanCredit')) $('editPlanCredit').value = '0';
     if ($('editPlanCreditNow')) $('editPlanCreditNow').textContent = String(btn.dataset.wsCredits || '0');
     const name = String(btn.dataset.wsPlan || '').toLowerCase();
@@ -1758,7 +1767,7 @@
     if ($('ovKpiOptouts')) $('ovKpiOptouts').textContent = `${data.optoutsCount || 0} auto opt-out`;
     if ($('ovKpiQuota')) {
       const sq = data.sendQuota || {};
-      const ciclo = sq.cycle === 'weekly' ? 'na semana' : 'no mês';
+      const ciclo = sq.cycle === 'daily' ? 'hoje' : (sq.cycle === 'weekly' ? 'na semana' : 'no mês');
       if ($('ovKpiQuotaLabel')) $('ovKpiQuotaLabel').textContent = sq.unlimited ? 'Plano' : `Restam ${ciclo}`;
       $('ovKpiQuota').textContent = sq.unlimited ? '∞' : String(sq.totalRemaining ?? sq.remaining ?? 0);
       if ($('ovKpiToday')) {
@@ -2437,7 +2446,7 @@
       const aiTxt = w.aiMode === 'included'
         ? (w.aiMonthlyQuota === 0 ? 'IA inclusa ∞' : `IA ${w.aiUsedCount}/${w.aiMonthlyQuota}`)
         : w.aiMode === 'byok' ? 'BYOK' : 'Sem IA';
-      const ciclo = w.planCycle === 'weekly' ? 'Semana' : 'Mês';
+      const ciclo = w.planCycle === 'daily' ? 'Hoje' : (w.planCycle === 'weekly' ? 'Semana' : 'Mês');
       const sendTxt = isReview
         ? 'Aguardando decisão'
         : isRefused
@@ -2553,7 +2562,7 @@
       body: JSON.stringify({
         status: 'active',
         planName: level === 'manual' ? 'Manual' : (preset?.planName || planEditName || 'Manual'),
-        planCycle: $('editPlanCycle')?.value === 'monthly' ? 'monthly' : 'weekly',
+        planCycle: ['daily', 'weekly', 'monthly'].includes($('editPlanCycle')?.value) ? $('editPlanCycle').value : 'daily',
         monthlySendLimit: Number($('editPlanLimit')?.value || 0),
         aiMonthlyQuota: preset ? preset.aiMonthlyQuota : undefined,
         maxChannels: (() => {
@@ -2586,7 +2595,7 @@
     const planLevel = $('newCliPlan')?.value || 'teste';
     const preset = PLAN_PRESETS[planLevel];
     const planName = preset?.planName || 'Manual';
-    const planCycle = $('newCliPlanCycle')?.value === 'monthly' ? 'monthly' : 'weekly';
+    const planCycle = ['daily', 'weekly', 'monthly'].includes($('newCliPlanCycle')?.value) ? $('newCliPlanCycle').value : 'daily';
     const creditBalance = Math.max(0, Number($('newCliCredit')?.value || 0));
     setSt($('createClientStatus'), 'Criando conta...', 'warn');
     const { res, data } = await apiFetch('/v1/admin/workspaces', {
@@ -2693,13 +2702,13 @@
       const wsName = chkBtn.dataset.wsName || 'Conta';
       const choice = prompt(
         `Gerar Pix QR Code Mercado Pago para "${wsName}":\n` +
-        `1 = Mensal (30d · 800 · R$ 697)\n` +
-        `2 = Semanal (7d · 250 · R$ 297)\n` +
-        `3 = Pro (30d · 2.500 · R$ 1.497)\n` +
-        `4 = Teste (3d · 100 · R$ 97)\n` +
-        `5 = Start (+500 · R$ 197)\n` +
-        `6 = Turbo (+1.300 · R$ 397)\n` +
-        `7 = Escala (+3.300 · R$ 797)\n` +
+        `1 = Mensal (30d · 2.500/dia · 75k/mês · R$ 497)\n` +
+        `2 = Semanal (7d · 500/dia · 3.500/sem · R$ 147)\n` +
+        `3 = Pro (30d · 10.000/dia · 300k/mês · R$ 997)\n` +
+        `4 = Teste (3d · 150/dia · 450/3d · R$ 67)\n` +
+        `5 = Start (+1.000 créditos · R$ 147)\n` +
+        `6 = Turbo (+3.000 créditos · R$ 297)\n` +
+        `7 = Escala (+7.500 créditos · R$ 597)\n` +
         `(Ou digite S1/S2/S3 para link Stripe)`,
         '1'
       );
@@ -3236,7 +3245,8 @@
 
     const credBal = Number(sq.credits ?? ws.creditBalance ?? 0);
     const planRem = Number(sq.planRemaining ?? sq.remaining ?? 0);
-    const cyc = (sq.cycle || ws.planCycle) === 'weekly' ? 'Semanal' : 'Mensal';
+    const cycRaw = sq.cycle || ws.planCycle;
+    const cyc = cycRaw === 'daily' ? 'Diário' : (cycRaw === 'weekly' ? 'Semanal' : 'Mensal');
     const isAdminOwner = authState.user?.role === 'admin' && !authState.impersonating?.active;
     const tier = resolveAccountTier(ws, sq, isAdminOwner);
     syncPlanFeatureGates(tier);
@@ -3331,7 +3341,7 @@
             <ul class="plan-card-specs">
               ${Array.isArray(p.features) && p.features.length
                 ? p.features.map((f) => `<li class="${f.included === false ? 'spec-locked' : ''}">${f.text}</li>`).join('')
-                : `<li><strong>${Number(p.sendLimit || 0).toLocaleString('pt-BR')}</strong> disparos no ciclo</li>
+                : `<li><strong>${Number(p.sendLimit || 0).toLocaleString('pt-BR')}</strong> disparos/${p.cycle === 'daily' ? 'dia' : 'ciclo'}${p.cycle === 'daily' && p.days > 1 ? ` (até <strong>${(Number(p.sendLimit || 0) * Number(p.days || 1)).toLocaleString('pt-BR')}</strong> em ${p.days} dias)` : ''}</li>
                    ${(p.unlimitedChannels || isUnlimitedChips(p.maxChannels))
                      ? '<li><strong>Chips ilimitados</strong> WhatsApp</li>'
                      : `<li>Até <strong>${p.maxChannels}</strong> chip${p.maxChannels > 1 ? 's' : ''} WhatsApp</li>`}

@@ -1239,7 +1239,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       planExpiresAt: r.plan_expires_at || '',
       autoPauseExpired: r.auto_pause_expired === undefined ? true : Boolean(r.auto_pause_expired),
       planName: r.plan_name || 'Teste',
-      planCycle: r.plan_cycle === 'weekly' ? 'weekly' : 'monthly',
+      planCycle: normalizePlanCycle(r.plan_cycle, 'monthly'),
       creditBalance: Math.max(0, Math.round(Number(r.credit_balance || 0))),
       maxChannels: Number(r.max_channels) === 0 ? 999 : Math.max(1, Number(r.max_channels || 1)),
       webhookAutoEnabled: Boolean(r.webhook_auto_enabled),
@@ -1371,8 +1371,18 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     return dt.toISOString().slice(0, 10);
   }
 
+  function normalizePlanCycle(raw, fallback = 'daily') {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s === 'daily' || s === 'diario' || s === 'diário') return 'daily';
+    if (s === 'weekly' || s === 'semanal') return 'weekly';
+    if (s === 'monthly' || s === 'mensal') return 'monthly';
+    return fallback;
+  }
+
   function periodKeyForCycle(cycle, date = new Date()) {
-    if (cycle !== 'weekly') return currentMonthKey(date);
+    const norm = normalizePlanCycle(cycle, 'monthly');
+    if (norm === 'daily') return todayKeyBr(date);
+    if (norm !== 'weekly') return currentMonthKey(date);
     const [y, m, d] = todayKeyBr(date).split('-').map(Number);
     const utc = new Date(Date.UTC(y, m - 1, d));
     const day = utc.getUTCDay() || 7;
@@ -1395,16 +1405,16 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     if (!p) return null;
     const exp = (days) => addDaysYmd(todayKeyBr(), days);
     if (p === 'teste' || p === 'test') {
-      return { planName: 'Teste', planCycle: 'weekly', monthlySendLimit: 100, maxChannels: 1, aiMonthlyQuota: 30, aiMode: 'included', planExpiresAt: exp(3) };
+      return { planName: 'Teste', planCycle: 'daily', monthlySendLimit: 150, maxChannels: 1, aiMonthlyQuota: 30, aiMode: 'included', planExpiresAt: exp(3) };
     }
     if (p === 'semanal' || p === 'weekly') {
-      return { planName: 'Semanal', planCycle: 'weekly', monthlySendLimit: 250, maxChannels: 3, aiMonthlyQuota: 100, aiMode: 'included', planExpiresAt: exp(7) };
+      return { planName: 'Semanal', planCycle: 'daily', monthlySendLimit: 500, maxChannels: 3, aiMonthlyQuota: 100, aiMode: 'included', planExpiresAt: exp(7) };
     }
     if (p === 'mensal' || p === 'monthly') {
-      return { planName: 'Mensal', planCycle: 'monthly', monthlySendLimit: 800, maxChannels: 5, aiMonthlyQuota: 350, aiMode: 'included', planExpiresAt: exp(30) };
+      return { planName: 'Mensal', planCycle: 'daily', monthlySendLimit: 2500, maxChannels: 5, aiMonthlyQuota: 350, aiMode: 'included', planExpiresAt: exp(30) };
     }
     if (p === 'pro') {
-      return { planName: 'Pro', planCycle: 'monthly', monthlySendLimit: 2500, maxChannels: 999, aiMonthlyQuota: 1000, aiMode: 'included', planExpiresAt: exp(30) };
+      return { planName: 'Pro', planCycle: 'daily', monthlySendLimit: 10000, maxChannels: 999, aiMonthlyQuota: 1000, aiMode: 'included', planExpiresAt: exp(30) };
     }
     return null;
   }
@@ -1412,7 +1422,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
   // ---- Send quota: period allowance first, then credits that do not reset ----
   function getSendQuotaState(workspaceId) {
     const ws = getWorkspaceById(workspaceId);
-    const cycle = ws?.planCycle === 'weekly' ? 'weekly' : 'monthly';
+    const cycle = normalizePlanCycle(ws?.planCycle, 'monthly');
     const period = periodKeyForCycle(cycle);
     if (!ws) {
       return {
@@ -1446,7 +1456,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         lockMessage = planCheck.reason || 'Escolha um plano ou um pacote de créditos para disparar.';
       } else {
         lockReason = 'no_balance';
-        lockMessage = 'A cota do plano acabou e não há créditos. Escolha um plano ou um pacote para voltar a disparar.';
+        lockMessage = cycle === 'daily'
+          ? 'A cota diária de hoje acabou e não há créditos extras. Volte amanhã (00:00) ou adicione um pacote de créditos para continuar hoje.'
+          : 'A cota do plano acabou e não há créditos. Escolha um plano ou um pacote para voltar a disparar.';
       }
     }
     return {
@@ -1473,7 +1485,7 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     if (!n) return;
     const ws = getWorkspaceById(workspaceId);
     if (!ws) return;
-    const cycle = ws.planCycle === 'weekly' ? 'weekly' : 'monthly';
+    const cycle = normalizePlanCycle(ws.planCycle, 'monthly');
     const period = periodKeyForCycle(cycle);
     let used = ws.sendUsedMonth === period ? ws.sendUsedCount : 0;
     let credits = Math.max(0, Number(ws.creditBalance || 0));
@@ -1570,11 +1582,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     const expRaw = String(planExpiresAt || '').trim();
     const expClean = /^\d{4}-\d{2}-\d{2}$/.test(expRaw) ? expRaw : (preset?.planExpiresAt || '');
     const cycleAsked = String(planCycle || '').trim().toLowerCase();
-    const cycleClean = cycleAsked === 'weekly' || cycleAsked === 'semanal'
-      ? 'weekly'
-      : cycleAsked === 'monthly' || cycleAsked === 'mensal'
-        ? 'monthly'
-        : (preset?.planCycle || 'monthly');
+    const cycleClean = cycleAsked
+      ? normalizePlanCycle(cycleAsked, preset?.planCycle || 'daily')
+      : (preset?.planCycle || 'daily');
     const planClean = String(planName || preset?.planName || 'Pro').trim().slice(0, 32) || 'Pro';
     const credits = Math.max(0, Math.round(Number(creditBalance) || 0));
     const period = periodKeyForCycle(cycleClean);
@@ -1805,11 +1815,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
         ? String(patch.planName || preset?.planName || 'Pro').trim().slice(0, 32) || 'Pro'
         : (preset?.planName || ws.planName);
     const cycleAsked = patch.planCycle !== undefined ? String(patch.planCycle || '').trim().toLowerCase() : '';
-    const planCycle = cycleAsked === 'weekly' || cycleAsked === 'semanal'
-      ? 'weekly'
-      : cycleAsked === 'monthly' || cycleAsked === 'mensal'
-        ? 'monthly'
-        : (preset?.planCycle || ws.planCycle || 'monthly');
+    const planCycle = cycleAsked
+      ? normalizePlanCycle(cycleAsked, preset?.planCycle || ws.planCycle || 'daily')
+      : (preset?.planCycle || ws.planCycle || 'daily');
     let creditBalance = Math.max(0, Math.round(Number(ws.creditBalance || 0)));
     if (patch.creditBalance !== undefined && patch.creditBalance !== null && String(patch.creditBalance) !== '') {
       creditBalance = Math.max(0, Math.round(Number(patch.creditBalance) || 0));
@@ -5117,9 +5125,9 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
       }
       const nextCredits = Number(ws.creditBalance || 0) + creds;
       const nextPlanName = String(planName || ws.planName || 'Mensal').trim().slice(0, 40);
-      const nextCycle = planCycle === 'weekly' || planCycle === 'monthly'
-        ? planCycle
-        : (days > 0 && days <= 10 ? 'weekly' : (days >= 25 ? 'monthly' : ws.planCycle));
+      const nextCycle = ['daily', 'weekly', 'monthly'].includes(String(planCycle || '').toLowerCase())
+        ? String(planCycle).toLowerCase()
+        : (days > 0 ? 'daily' : normalizePlanCycle(ws.planCycle, 'daily'));
       const nextLimit = Number(monthlySendLimit) > 0 ? Math.round(Number(monthlySendLimit)) : Number(ws.monthlySendLimit || 0);
       const nextMaxCh = maxChannels !== undefined && maxChannels !== null && String(maxChannels) !== ''
         ? normalizeMaxChannels(maxChannels, ws.maxChannels)

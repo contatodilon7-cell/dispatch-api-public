@@ -3673,17 +3673,18 @@
               <div class="field" style="margin-bottom:8px">
                 <label for="newCliPlan">Nível</label>
                 <select id="newCliPlan">
-                  <option value="teste" selected>Teste · 3 dias · 100</option>
-                  <option value="semanal">Semanal · 7 dias · 250</option>
-                  <option value="mensal">Mensal · 30 dias · 800</option>
-                  <option value="pro">Pro · 30 dias · 2500</option>
+                  <option value="teste" selected>Teste · 3 dias · 150/dia (450)</option>
+                  <option value="semanal">Semanal · 7 dias · 500/dia (3.500)</option>
+                  <option value="mensal">Mensal · 30 dias · 2.500/dia (75k)</option>
+                  <option value="pro">Pro · 30 dias · 10.000/dia (300k)</option>
                   <option value="manual">Manual</option>
                 </select>
               </div>
               <div class="field" style="margin-bottom:8px">
-                <label for="newCliPlanCycle">Ciclo</label>
+                <label for="newCliPlanCycle">Ciclo da cota</label>
                 <select id="newCliPlanCycle">
-                  <option value="weekly" selected>Semanal</option>
+                  <option value="daily" selected>Diário (renova todo dia)</option>
+                  <option value="weekly">Semanal</option>
                   <option value="monthly">Mensal</option>
                 </select>
               </div>
@@ -4579,16 +4580,17 @@
         <div class="field" style="margin-bottom:8px">
           <label for="editPlanLevel">Nível</label>
           <select id="editPlanLevel">
-            <option value="teste">Teste · 3 dias · 100</option>
-            <option value="semanal">Semanal · 7 dias · 250</option>
-            <option value="mensal">Mensal · 30 dias · 800</option>
-            <option value="pro">Pro · 30 dias · 2500</option>
+            <option value="teste">Teste · 3 dias · 150/dia (450)</option>
+            <option value="semanal">Semanal · 7 dias · 500/dia (3.500)</option>
+            <option value="mensal">Mensal · 30 dias · 2.500/dia (75k)</option>
+            <option value="pro">Pro · 30 dias · 10.000/dia (300k)</option>
             <option value="manual">Manual</option>
           </select>
         </div>
         <div class="field" style="margin-bottom:8px">
-          <label for="editPlanCycle">Ciclo</label>
+          <label for="editPlanCycle">Ciclo da cota</label>
           <select id="editPlanCycle">
+            <option value="daily">Diário (renova todo dia)</option>
             <option value="weekly">Semanal</option>
             <option value="monthly">Mensal</option>
           </select>
@@ -4596,7 +4598,7 @@
       </div>
       <div class="grid-3">
         <div class="field" style="margin-bottom:8px">
-          <label for="editPlanLimit">Envios no ciclo (0=∞)</label>
+          <label for="editPlanLimit">Envios/dia ou ciclo (0=∞)</label>
           <input id="editPlanLimit" class="mono" type="number" min="0" value="200" />
         </div>
         <div class="field" style="margin-bottom:8px">
@@ -4835,7 +4837,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/app.js?v=80" defer></script>
-  <script src="/workspace.js?v=57" defer></script>
+  <script src="/workspace.js?v=58" defer></script>
   <script src="/voice-studio.js?v=22" defer></script>
 </body>
 </html>
