@@ -852,6 +852,18 @@ export function humanizeScriptForSpeech(text, langId = 'pt-BR') {
       [/\bwpp\b/gi, 'uatisápi'],
       [/\bwhatsapp\b/gi, 'uatisápi'],
       [/\bcheckout\b/gi, 'xecáuti'],
+      [/\bpix\b/gi, 'píquis'],
+      [/\bsite\b/gi, 'sáite'],
+      [/\blink\b/gi, 'linque'],
+      [/\blinks\b/gi, 'linques'],
+      [/\bonline\b/gi, 'onláine'],
+      [/\be-?mail\b/gi, 'imêiu'],
+      [/\blogin\b/gi, 'loguin'],
+      [/\blead\b/gi, 'lídi'],
+      [/\bleads\b/gi, 'lídis'],
+      [/\bapp\b/gi, 'aplicativo'],
+      [/\boff\b/gi, 'ófi'],
+      [/\bok\b/gi, 'oquêi'],
       [/\bobs:\s*/gi, 'olha só, '],
       // Natural Brazilian spoken contractions (kills stiff textbook/robotic phrasing in voice notes)
       [/\bpara o\b/gi, 'pro'],
@@ -862,11 +874,13 @@ export function humanizeScriptForSpeech(text, langId = 'pt-BR') {
       [/\bestou\b/gi, 'tô'],
       [/\bestava\b/gi, 'tava'],
       [/\bestá\b/gi, 'tá'],
+      [/\bestão\b/gi, 'tão'],
       [/\bnão é\b/gi, 'né'],
     ];
     for (const [rx, rep] of ptMap) s = s.replace(rx, rep);
-    // Insert subtle human breath commas on long unpunctuated Brazilian clauses
-    s = s.replace(/([^,.!?…]{42,})\s+(porque|mas|então|porém|só que|e aí)\b/gi, '$1, $2');
+    // Insert subtle human breath commas on long unpunctuated Brazilian clauses for smooth native BR cadence
+    s = s.replace(/([^,.!?…]{36,})\s+(porque|mas|então|porém|só que|e aí|quando|onde)\b/gi, '$1, $2');
+    s = s.replace(/([^,.!?…]{58,})\s+(que|pra|pro|com)\b/gi, '$1, $2');
   }
   // Soften harsh written punctuation into organic human breath pauses
   s = s
@@ -947,7 +961,7 @@ export function normalizeForSpeech(text, langId = 'pt-BR') {
       .replace(/\bqtd\b/gi, 'quantidade')
       .replace(/\bobs\b/gi, 'observação')
       .replace(/\bpra\b/gi, 'pra')
-      .replace(/\bPIX\b/g, 'Pix')
+      .replace(/\bPIX\b/g, 'píquis')
       .replace(/\bSPEI\b/g, 'Espei');
   } else if (isEs) {
     s = s
@@ -2436,7 +2450,7 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '        raise HTTPException(status_code=400, detail="reference_audio required")\n',
           '    safe_temp = max(0.45, min(0.78, float(temperature or 0.62)))\n',
           '    safe_speed = max(0.82, min(1.20, float(speed or 1.0)))\n',
-          '    want_f5 = (f5_ptbr is not None) and (lcode == "pt") and ("qwen" not in req_model)\n',
+          '    want_f5 = (f5_ptbr is not None) and (lcode == "pt") and ("f5" in req_model)\n',
           '    def _infer():\n',
           '        with gpu_lock:\n',
           '            ref = prepare_ref_clip(raw_ref, lcode)\n',
