@@ -12,16 +12,16 @@
   <link id="dynFavicon" rel="icon" type="image/png" href="/assets/mask-br-3d.png?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Cinzel:wght@700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Oxanium:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
   <link rel="preload" as="image" href="/assets/dispatch-art-oficial.webp?v=2" />
   <link rel="stylesheet" href="/styles.css?v=25" />
-  <link rel="stylesheet" href="/hybrid.css?v=81" />
+  <link rel="stylesheet" href="/hybrid.css?v=82" />
 </head>
 <body class="auth-loading">
   <a class="skip-link" href="#consoleMain">Ir para o console</a>
 
   <div class="global-bg" aria-hidden="true">
-    <img id="globalBgImg" class="global-bg-img" alt="" />
+    <img id="globalBgImg" class="global-bg-img" alt="" decoding="async" />
     <script src="/boot-art.js?v=9"></script>
     <div class="global-bg-scrim"></div>
   </div>
@@ -131,7 +131,7 @@
         <div class="stealth-login-title">Workspace Atendimento</div>
         <div class="stealth-login-sub">Entre com suas credenciais corporativas para continuar</div>
       </div>
-      <img class="auth-art-img" src="/assets/dispatch-login-bg.webp?v=2" alt="Dispatch 01 Internacional" draggable="false" />
+      <img class="auth-art-img" src="/assets/dispatch-login-bg.webp?v=2" alt="Dispatch 01 Internacional" decoding="async" draggable="false" />
 
       <div id="loginStatus" class="auth-status-msg" data-status-base="auth-status-msg" role="alert" aria-live="assertive"></div>
 
@@ -384,7 +384,7 @@
     <section class="stage-pane" aria-label="Palco visual, checker ao vivo e telemetria">
       <div class="stage-visual-area">
         <div class="stage-canvas">
-          <img id="stageImg" class="stage-img" alt="Arte oficial do painel Dispatch Ordem e Progresso" />
+          <img id="stageImg" class="stage-img" alt="Arte oficial do painel Dispatch Ordem e Progresso" decoding="async" />
           <script src="/boot-art.js?v=9"></script>
           <div class="stage-scrim"></div>
           <div class="stage-empty-badge" id="stageEmptyTitle">DISPATCH</div>
@@ -4373,15 +4373,15 @@
         <div class="art-carousel-wrap">
           <div class="art-grid" data-art-track="client" role="group" aria-label="Artes do cliente">
             <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-duo.webp" aria-pressed="false">
-              <img class="art-thumb" src="/assets/dispatch-art-duo.webp?v=2" alt="Duas máscaras com a bandeira" draggable="false" />
+              <img class="art-thumb" src="/assets/dispatch-art-duo.webp?v=2" alt="Duas máscaras com a bandeira" loading="lazy" decoding="async" draggable="false" />
               <span class="art-caption">Dupla</span>
             </button>
             <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-par.webp" aria-pressed="false">
-              <img class="art-thumb" src="/assets/dispatch-art-par.webp?v=2" alt="Par de máscaras" draggable="false" />
+              <img class="art-thumb" src="/assets/dispatch-art-par.webp?v=2" alt="Par de máscaras" loading="lazy" decoding="async" draggable="false" />
               <span class="art-caption">Par</span>
             </button>
             <button class="art-card" type="button" data-client-bg="/assets/dispatch-art-oficial.webp" aria-pressed="true">
-              <img class="art-thumb" src="/assets/dispatch-art-oficial.webp?v=2" alt="Máscara e bandeira" draggable="false" />
+              <img class="art-thumb" src="/assets/dispatch-art-oficial.webp?v=2" alt="Máscara e bandeira" loading="lazy" decoding="async" draggable="false" />
               <span class="art-caption">Oficial</span>
             </button>
           </div>
@@ -4840,7 +4840,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=81" defer></script>
+  <script src="/app.js?v=82" defer></script>
   <script src="/workspace.js?v=58" defer></script>
   <script src="/voice-studio.js?v=23" defer></script>
 </body>

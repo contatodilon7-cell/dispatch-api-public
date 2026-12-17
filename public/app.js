@@ -714,8 +714,21 @@
     clientThemeSaveTimer = setTimeout(() => { saveClientThemeNow(''); }, 420);
   }
 
+  let optionalFontsLoaded = false;
+  function ensureOptionalFontsLoaded() {
+    if (optionalFontsLoaded) return;
+    optionalFontsLoaded = true;
+    if (document.getElementById('dispatchOptFontsLink')) return;
+    const link = document.createElement('link');
+    link.id = 'dispatchOptFontsLink';
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800&family=Oxanium:wght@600;700;800&family=Syne:wght@700;800&display=swap';
+    document.head.appendChild(link);
+  }
+
   function applyTheme(cfg, persistLocal = true) {
     const prevLayout = themeCfg.layout;
+    if (cfg?.fontPack && cfg.fontPack !== 'tatico') ensureOptionalFontsLoaded();
     const prevWidth = Number(themeCfg.consoleWidth || 0);
     const stored = sanitizeTheme(cfg);
     const view = themeOwner ? stored : clientThemeView(stored);
@@ -1347,6 +1360,7 @@
   })();
 
   function openDrawer() {
+    ensureOptionalFontsLoaded();
     $('drawerScrim').classList.add('open');
     $('customizerDrawer').classList.add('open');
     $('customizerDrawer').setAttribute('aria-hidden', 'false');
@@ -5052,14 +5066,16 @@
   }
 
   async function refreshAll() {
-    await refreshHealth();
-    await refreshWa();
-    await loadMediaLibrary();
-    await loadAiConfig();
-    await loadTemplates();
-    await loadTrackingConfig();
-    await refreshCampaign();
-    await loadLogs();
+    await Promise.allSettled([
+      refreshHealth(),
+      refreshWa(),
+      loadMediaLibrary(),
+      loadAiConfig(),
+      loadTemplates(),
+      loadTrackingConfig(),
+      refreshCampaign(),
+      loadLogs(),
+    ]);
   }
 
   $('btnSend').addEventListener('click', async () => {
@@ -6741,8 +6757,12 @@
 
   setInterval(() => {
     if (sessionAuthed && document.visibilityState === 'visible') refreshHealth();
-  }, 8000);
+  }, 20000);
+  let waPollTick = 0;
   setInterval(() => {
-    if (sessionAuthed && document.visibilityState === 'visible' && !document.body.classList.contains('account-locked')) refreshWa();
-  }, 5000);
+    if (!sessionAuthed || document.visibilityState !== 'visible' || document.body.classList.contains('account-locked')) return;
+    waPollTick++;
+    const canalOpen = $('view-canal')?.classList.contains('active');
+    if (canalOpen || waPollTick % 3 === 0) refreshWa();
+  }, 4000);
 })();

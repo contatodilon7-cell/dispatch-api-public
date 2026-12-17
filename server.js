@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import dns from 'dns/promises';
 import fs from 'fs';
 import path from 'path';
+import zlib from 'zlib';
 import qrcode from 'qrcode';
 import { fileURLToPath } from 'url';
 import {
@@ -3229,13 +3230,72 @@ app.get('/assets/:name', (req, res, next) => {
   return res.send(item.buf);
 });
 
+const PUBLIC_DIR = path.join(ROOT, 'public');
+const STATIC_COMPRESSED_CACHE = new Map();
+const STATIC_TEXT_MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+};
+
+// Zero-dependency Brotli/Gzip pre-compressed RAM cache for static frontend assets (-80% wire size)
+app.get(['/', '/index.html', '/styles.css', '/hybrid.css', '/app.js', '/workspace.js', '/voice-studio.js', '/boot-art.js'], (req, res, next) => {
+  try {
+    const cleanRel = req.path === '/' ? 'index.html' : req.path.replace(/^\/+/, '');
+    const ext = path.extname(cleanRel).toLowerCase();
+    const mime = STATIC_TEXT_MIME[ext];
+    if (!mime) return next();
+    const absPath = path.join(PUBLIC_DIR, cleanRel);
+    if (!fs.existsSync(absPath)) return next();
+    const stat = fs.statSync(absPath);
+    const ae = String(req.headers['accept-encoding'] || '');
+    const enc = /\bbr\b/i.test(ae) ? 'br' : (/\bgzip\b/i.test(ae) ? 'gzip' : 'identity');
+    const cacheKey = `${cleanRel}:${stat.mtimeMs}:${enc}`;
+    let entry = STATIC_COMPRESSED_CACHE.get(cacheKey);
+    if (!entry) {
+      const raw = fs.readFileSync(absPath);
+      const buf = enc === 'br'
+        ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })
+        : enc === 'gzip'
+          ? zlib.gzipSync(raw, { level: 6 })
+          : raw;
+      const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}-${enc}"`;
+      entry = { buf, etag };
+      if (STATIC_COMPRESSED_CACHE.size > 40) STATIC_COMPRESSED_CACHE.clear();
+      STATIC_COMPRESSED_CACHE.set(cacheKey, entry);
+    }
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('ETag', entry.etag);
+    if (ext === '.html') {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    } else if (req.query && req.query.v) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=300');
+    }
+    if (enc !== 'identity') res.setHeader('Content-Encoding', enc);
+    if (req.headers['if-none-match'] === entry.etag) {
+      return res.status(304).end();
+    }
+    res.setHeader('Content-Length', String(entry.buf.length));
+    return res.status(200).send(entry.buf);
+  } catch {
+    return next();
+  }
+});
+
 app.use('/assets', express.static(path.join(ROOT, 'public', 'assets'), { maxAge: '7d', etag: true, dotfiles: 'deny' }));
 app.use(
-  express.static(path.join(ROOT, 'public'), {
+  express.static(PUBLIC_DIR, {
     dotfiles: 'deny',
     setHeaders(res, filePath) {
-      if (/\.(html|css|js)$/i.test(filePath)) {
-        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      if (/\.html$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      } else if (/\.(css|js)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'public, max-age=300');
       }
     },
   })

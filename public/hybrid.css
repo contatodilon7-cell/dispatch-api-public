@@ -9578,3 +9578,103 @@ html[data-stealth="1"] #signupProcessingDesc {
     gap: 4px !important;
   }
 }
+
+/* =====================================================================
+   PERFORMANCE & MOTION LAYER (60/120fps Desktop + Physical Smartphones)
+   Composite-only motion, off-screen paint skipping, mobile blur budget
+   ===================================================================== */
+:root {
+  --ease-ui-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Isolate layout/paint inside active views & cards so 1 update never reflows the page */
+.view.active,
+.panel-box,
+.plan-card,
+.sec-kpi-card {
+  contain: layout style;
+}
+
+/* Skip off-screen rendering for long scrolling feeds & lists */
+#checkerList,
+#logsList,
+#wsList,
+#whEventsList,
+#liveChatConvList,
+#vsProfilesList,
+#vsPresetCatalogList,
+#basesList {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 480px;
+}
+
+/* Crisp GPU-only transitions on frequently tapped controls (under 200ms) */
+.tab-btn,
+.btn,
+.seg-btn,
+.choice-btn,
+.pill-btn,
+.icon-btn {
+  transition: transform 150ms var(--ease-ui-out), opacity 150ms var(--ease-ui-out), background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.btn:active:not(:disabled),
+.tab-btn:active,
+.choice-btn:active {
+  transform: scale(0.975);
+}
+
+/* Prevent sticky hover transforms on touch devices */
+@media (hover: none) and (pointer: coarse) {
+  .btn:hover,
+  .plan-card:hover,
+  .art-card:hover,
+  .item-row:hover {
+    transform: none !important;
+  }
+}
+
+/* Mobile & touch GPU frame-budget: eliminate expensive full-screen backdrop blur repaints */
+@media (max-width: 960px), (hover: none) and (pointer: coarse) {
+  html:not([data-stealth="1"]) .console-panel,
+  html:not([data-stealth="1"]) .topbar,
+  html:not([data-stealth="1"]) .customizer-drawer,
+  html:not([data-stealth="1"]) .drawer,
+  html:not([data-stealth="1"]) .modal-box,
+  html:not([data-stealth="1"]) .modal-backdrop,
+  html:not([data-stealth="1"]) .wide-telemetry,
+  html:not([data-stealth="1"]) .ip18-frame,
+  html:not([data-stealth="1"]) .ip18-topbar,
+  html:not([data-stealth="1"]) .ip18-composer,
+  html:not([data-stealth="1"]) .floating-dock,
+  html:not([data-stealth="1"]) .tab-bar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  html:not([data-stealth="1"]) .console-panel,
+  html:not([data-stealth="1"]) .topbar,
+  html:not([data-stealth="1"]) .customizer-drawer,
+  html:not([data-stealth="1"]) .drawer,
+  html:not([data-stealth="1"]) .modal-box {
+    background-color: rgba(7, 11, 9, 0.94) !important;
+  }
+  .console-body,
+  .ip18-chat-body,
+  .drawer-body,
+  .modal-body,
+  .tab-bar {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Honor reduced-motion: keep opacity/color feedback, pause decorative infinite pulses */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
