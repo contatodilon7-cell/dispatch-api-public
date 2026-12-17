@@ -24,45 +24,45 @@ export const DEFAULT_BILLING_CONFIG = {
   supportWhatsapp: '',
   stripeSecretKey: '',
   stripeWebhookSecret: '',
-  testPriceCents: 9700,
-  weeklyPriceCents: 29700,
-  monthlyPriceCents: 69700,
-  proPriceCents: 149700,
-  creditPack1Amount: 500,
+  testPriceCents: 6700,
+  weeklyPriceCents: 14700,
+  monthlyPriceCents: 49700,
+  proPriceCents: 99700,
+  creditPack1Amount: 1000,
   creditPack1Bonus: 0,
-  creditPack1PriceCents: 19700,
-  creditPack2Amount: 1000,
-  creditPack2Bonus: 300,
-  creditPack2PriceCents: 39700,
-  creditPack3Amount: 2500,
-  creditPack3Bonus: 800,
-  creditPack3PriceCents: 79700,
-  creditPackAmount: 500,
-  creditPackPriceCents: 19700,
+  creditPack1PriceCents: 14700,
+  creditPack2Amount: 2500,
+  creditPack2Bonus: 500,
+  creditPack2PriceCents: 29700,
+  creditPack3Amount: 6000,
+  creditPack3Bonus: 1500,
+  creditPack3PriceCents: 59700,
+  creditPackAmount: 1000,
+  creditPackPriceCents: 14700,
   currency: 'brl',
 };
 
 export function buildBillingCatalog(cfg = {}) {
   const c = { ...DEFAULT_BILLING_CONFIG, ...(cfg || {}) };
-  const testPrice = Math.max(100, Math.round(Number(c.testPriceCents || 9700)));
-  const weeklyPrice = Math.max(100, Math.round(Number(c.weeklyPriceCents || 29700)));
-  const monthlyPrice = Math.max(100, Math.round(Number(c.monthlyPriceCents || 69700)));
-  const proPrice = Math.max(100, Math.round(Number(c.proPriceCents || 149700)));
+  const testPrice = Math.max(100, Math.round(Number(c.testPriceCents || 6700)));
+  const weeklyPrice = Math.max(100, Math.round(Number(c.weeklyPriceCents || 14700)));
+  const monthlyPrice = Math.max(100, Math.round(Number(c.monthlyPriceCents || 49700)));
+  const proPrice = Math.max(100, Math.round(Number(c.proPriceCents || 99700)));
 
-  const p1Amt = Math.max(50, Math.round(Number(c.creditPack1Amount || c.creditPackAmount || 500)));
+  const p1Amt = Math.max(50, Math.round(Number(c.creditPack1Amount || c.creditPackAmount || 1000)));
   const p1Bonus = Math.max(0, Math.round(Number(c.creditPack1Bonus ?? 0) || 0));
   const p1Total = p1Amt + p1Bonus;
-  const p1Price = Math.max(100, Math.round(Number(c.creditPack1PriceCents || c.creditPackPriceCents || 19700)));
+  const p1Price = Math.max(100, Math.round(Number(c.creditPack1PriceCents || c.creditPackPriceCents || 14700)));
 
-  const p2Amt = Math.max(50, Math.round(Number(c.creditPack2Amount || 1000)));
-  const p2Bonus = Math.max(0, Math.round(Number(c.creditPack2Bonus ?? 300) || 0));
+  const p2Amt = Math.max(50, Math.round(Number(c.creditPack2Amount || 2500)));
+  const p2Bonus = Math.max(0, Math.round(Number(c.creditPack2Bonus ?? 500) || 0));
   const p2Total = p2Amt + p2Bonus;
-  const p2Price = Math.max(100, Math.round(Number(c.creditPack2PriceCents || 39700)));
+  const p2Price = Math.max(100, Math.round(Number(c.creditPack2PriceCents || 29700)));
 
-  const p3Amt = Math.max(50, Math.round(Number(c.creditPack3Amount || 2500)));
-  const p3Bonus = Math.max(0, Math.round(Number(c.creditPack3Bonus ?? 800) || 0));
+  const p3Amt = Math.max(50, Math.round(Number(c.creditPack3Amount || 6000)));
+  const p3Bonus = Math.max(0, Math.round(Number(c.creditPack3Bonus ?? 1500) || 0));
   const p3Total = p3Amt + p3Bonus;
-  const p3Price = Math.max(100, Math.round(Number(c.creditPack3PriceCents || 79700)));
+  const p3Price = Math.max(100, Math.round(Number(c.creditPack3PriceCents || 59700)));
 
   const baseUnitCents = p1Total > 0 ? (p1Price / p1Total) : 39.4;
   const p2Anchor = Math.round(p2Total * baseUnitCents);
@@ -86,7 +86,7 @@ export function buildBillingCatalog(cfg = {}) {
       featured: false,
       cycle: 'weekly',
       days: 3,
-      sendLimit: 100,
+      sendLimit: 150,
       maxChannels: 1,
       aiQuota: 30,
       priceCents: testPrice,
@@ -96,7 +96,7 @@ export function buildBillingCatalog(cfg = {}) {
       ctaLabel: 'Começar no Teste',
       desc: 'Valide seu 1º disparo real em 3 dias com 1 chip e modo anti-ban.',
       features: [
-        { text: '<strong>100</strong> disparos no ciclo', included: true },
+        { text: '<strong>150</strong> disparos no ciclo', included: true },
         { text: 'Até <strong>1</strong> chip WhatsApp', included: true },
         { text: 'Disparo direto, Fila e <strong>Modo Chip Novo</strong>', included: true },
         { text: 'Validação automática de WhatsApp', included: true },
@@ -114,7 +114,7 @@ export function buildBillingCatalog(cfg = {}) {
       featured: false,
       cycle: 'weekly',
       days: 7,
-      sendLimit: 250,
+      sendLimit: 500,
       maxChannels: 3,
       aiQuota: 100,
       priceCents: weeklyPrice,
@@ -124,7 +124,7 @@ export function buildBillingCatalog(cfg = {}) {
       ctaLabel: 'Ativar Semanal',
       desc: '7 dias com 3 chips em rodízio, IA Copywriter e Chatbot 24h liberados.',
       features: [
-        { text: '<strong>250</strong> disparos no ciclo', included: true },
+        { text: '<strong>500</strong> disparos no ciclo', included: true },
         { text: 'Até <strong>3</strong> chips WhatsApp com <strong>rodízio automático</strong>', included: true },
         { text: '<strong>Chatbot 24h + Chat ao vivo</strong> no painel', included: true },
         { text: '<strong>IA Copywriter Grátis</strong> (leitor de oferta + spintax)', included: true },
@@ -142,7 +142,7 @@ export function buildBillingCatalog(cfg = {}) {
       featured: true,
       cycle: 'monthly',
       days: 30,
-      sendLimit: 800,
+      sendLimit: 2500,
       maxChannels: 5,
       aiQuota: 350,
       priceCents: monthlyPrice,
@@ -150,13 +150,13 @@ export function buildBillingCatalog(cfg = {}) {
       savingsCents: monthlySavings >= 500 ? monthlySavings : 0,
       dailyCents: Math.round(monthlyPrice / 30),
       ctaLabel: 'Ativar Mensal agora',
-      desc: '5 chips simultâneos, Clonagem de Voz Neural, Webhooks de checkout e custo diário quase metade do semanal.',
+      desc: '5 chips simultâneos, Clonagem de Voz Neural, Webhooks universais (25+ gateways + UTMify) e recuperação 24h.',
       features: [
-        { text: '<strong>800</strong> disparos no ciclo + recargas sob demanda', included: true },
+        { text: '<strong>2.500</strong> disparos no ciclo + recargas sob demanda', included: true },
         { text: 'Até <strong>5</strong> chips simultâneos com <strong>rodízio inteligente</strong>', included: true },
         { text: '<strong>Chatbot 24h + Chat ao vivo</strong> completos', included: true },
         { text: '<strong>Clonagem de Voz Neural</strong> (áudios com voz real)', included: true },
-        { text: '<strong>Webhooks de vendas</strong> (Kiwify, Hotmart, Kirvano, Cakto)', included: true },
+        { text: '<strong>Webhooks universais</strong> (25+ gateways + UTMify)', included: true },
         { text: 'Recuperação automática de Pix, boleto e carrinho', included: true },
       ],
     },
@@ -170,7 +170,7 @@ export function buildBillingCatalog(cfg = {}) {
       featured: false,
       cycle: 'monthly',
       days: 30,
-      sendLimit: 2500,
+      sendLimit: 10000,
       maxChannels: 999,
       unlimitedChannels: true,
       aiQuota: 1000,
@@ -181,7 +181,7 @@ export function buildBillingCatalog(cfg = {}) {
       ctaLabel: 'Subir para Pro',
       desc: 'Escala máxima com chips ilimitados, proxy individual por chip, API/n8n e IA turbinada.',
       features: [
-        { text: '<strong>2.500</strong> disparos no ciclo + prioridade máxima', included: true },
+        { text: '<strong>10.000</strong> disparos no ciclo + prioridade máxima', included: true },
         { text: '<strong>Chips ilimitados</strong> WhatsApp em rodízio paralelo', included: true },
         { text: '<strong>Tudo do Mensal</strong> (Chatbot 24h + Voz Neural + Webhooks)', included: true },
         { text: '<strong>Proxy dedicado por chip</strong> (isolamento anti-bloqueio)', included: true },
