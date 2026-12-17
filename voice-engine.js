@@ -782,13 +782,47 @@ export function resolveLangMeta(targetLang, textSample = '') {
   return VOICE_LANGUAGES.find((l) => l.id === clean) || VOICE_LANGUAGES[1];
 }
 
+function ptNumberToWords(raw) {
+  const n = Math.floor(Math.abs(Number(raw)));
+  if (!Number.isFinite(n) || n > 999999) return String(raw);
+  if (n === 0) return 'zero';
+  const units = ['', 'um', 'dois', 'três', 'quatro', 'cinco', 'seis', 'sete', 'oito', 'nove'];
+  const teens = ['dez', 'onze', 'doze', 'treze', 'quatorze', 'quinze', 'dezesseis', 'dezessete', 'dezoito', 'dezenove'];
+  const tens = ['', '', 'vinte', 'trinta', 'quarenta', 'cinquenta', 'sessenta', 'setenta', 'oitenta', 'noventa'];
+  const hundreds = ['', 'cento', 'duzentos', 'trezentos', 'quatrocentos', 'quinhentos', 'seiscentos', 'setecentos', 'oitocentos', 'novecentos'];
+  const under1000 = (v) => {
+    if (v === 0) return '';
+    if (v === 100) return 'cem';
+    const c = Math.floor(v / 100);
+    const rem = v % 100;
+    const parts = [];
+    if (c > 0) parts.push(hundreds[c]);
+    if (rem >= 10 && rem <= 19) {
+      parts.push(teens[rem - 10]);
+    } else {
+      const t = Math.floor(rem / 10);
+      const u = rem % 10;
+      if (t > 0) parts.push(tens[t]);
+      if (u > 0) parts.push(units[u]);
+    }
+    return parts.join(' e ');
+  };
+  if (n < 1000) return under1000(n);
+  const th = Math.floor(n / 1000);
+  const rest = n % 1000;
+  const thStr = th === 1 ? 'mil' : `${under1000(th)} mil`;
+  if (rest === 0) return thStr;
+  const joiner = (rest < 100 || rest % 100 === 0) ? ' e ' : ' ';
+  return `${thStr}${joiner}${under1000(rest)}`;
+}
+
 // Cinema Human Speech Pre-Processor: converts robotic written WhatsApp text into natural spoken cadence
 export function humanizeScriptForSpeech(text, langId = 'pt-BR') {
   let s = String(text || '').trim();
   if (!s) return '';
   const isPt = !String(langId).startsWith('es') && !String(langId).startsWith('en') && !String(langId).startsWith('fr') && !String(langId).startsWith('it') && !String(langId).startsWith('de');
   if (isPt) {
-    // Expand Brazilian chat abbreviations naturally so neural models don't spell them out robotically
+    // Expand Brazilian chat abbreviations & sales/traffic terms naturally for native BR cadence
     const ptMap = [
       [/\bvc\b/gi, 'você'],
       [/\bvcs\b/gi, 'vocês'],
@@ -802,9 +836,22 @@ export function humanizeScriptForSpeech(text, langId = 'pt-BR') {
       [/\bobgd?\b/gi, 'obrigado'],
       [/\bvlw\b/gi, 'valeu'],
       [/\bblz\b/gi, 'beleza'],
-      [/\bpfv\b/gi, 'por favor'],
+      [/\btmj\b/gi, 'tamo junto'],
+      [/\bflw\b/gi, 'falou'],
+      [/\bpfv?\b/gi, 'por favor'],
       [/\bctz\b/gi, 'certeza'],
       [/\bmds\b/gi, 'meu Deus'],
+      [/\bmt[oa]?\b/gi, 'muito'],
+      [/\bdps\b/gi, 'depois'],
+      [/\bagr\b/gi, 'agora'],
+      [/\bvdd\b/gi, 'verdade'],
+      [/\bcmg\b/gi, 'comigo'],
+      [/\bctg\b/gi, 'contigo'],
+      [/\bq\b/gi, 'que'],
+      [/\bñ\b/gi, 'não'],
+      [/\bwpp\b/gi, 'uatisápi'],
+      [/\bwhatsapp\b/gi, 'uatisápi'],
+      [/\bcheckout\b/gi, 'xecáuti'],
       [/\bobs:\s*/gi, 'olha só, '],
       // Natural Brazilian spoken contractions (kills stiff textbook/robotic phrasing in voice notes)
       [/\bpara o\b/gi, 'pro'],
@@ -818,7 +865,7 @@ export function humanizeScriptForSpeech(text, langId = 'pt-BR') {
       [/\bnão é\b/gi, 'né'],
     ];
     for (const [rx, rep] of ptMap) s = s.replace(rx, rep);
-    // Insert subtle human breath commas on long unpunctuated Brazilian clauses (>90 chars)
+    // Insert subtle human breath commas on long unpunctuated Brazilian clauses
     s = s.replace(/([^,.!?…]{42,})\s+(porque|mas|então|porém|só que|e aí)\b/gi, '$1, $2');
   }
   // Soften harsh written punctuation into organic human breath pauses
@@ -851,11 +898,15 @@ export function normalizeForSpeech(text, langId = 'pt-BR') {
 
   // Currency verbalization (both leading "R$ 197,50" and translated trailing "197,50 R$")
   const fmtBrl = (whole, cents = '00') => {
-    const w = String(whole).replace(/\./g, '');
+    const wNum = Number(String(whole).replace(/\./g, ''));
     const c = Number(cents || 0);
-    if (isEs) return c > 0 ? `${w} reales con ${c} centavos` : `${w} reales`;
-    if (isEn) return c > 0 ? `${w} reais and ${c} cents` : `${w} reais`;
-    return c > 0 ? `${w} reais e ${c} centavos` : `${w} reais`;
+    if (isEs) return c > 0 ? `${wNum} reales con ${c} centavos` : `${wNum} reales`;
+    if (isEn) return c > 0 ? `${wNum} reais and ${c} cents` : `${wNum} reais`;
+    const wTxt = Number.isFinite(wNum) && wNum <= 999999 ? ptNumberToWords(wNum) : String(wNum);
+    const cTxt = Number.isFinite(c) && c > 0 ? ptNumberToWords(c) : '';
+    const rUnit = wNum === 1 ? 'real' : 'reais';
+    const cUnit = c === 1 ? 'centavo' : 'centavos';
+    return c > 0 ? `${wTxt} ${rUnit} e ${cTxt} ${cUnit}` : `${wTxt} ${rUnit}`;
   };
   s = s.replace(/R\$\s*([\d.]+),(\d{2})/gi, (_m, whole, cents) => fmtBrl(whole, cents));
   s = s.replace(/([\d.]+),(\d{2})\s*R\$/gi, (_m, whole, cents) => fmtBrl(whole, cents));
@@ -874,9 +925,19 @@ export function normalizeForSpeech(text, langId = 'pt-BR') {
     return isEn ? `${clean} dollars` : isEs ? `${clean} dólares` : `${clean} dólares`;
   });
 
-  // Expand common WhatsApp abbreviations cleanly
+  // Expand common WhatsApp abbreviations, percentages, shorthand thousands & numbers cleanly
   if (String(langId).startsWith('pt')) {
     s = s
+      .replace(/\b(\d+)\s*k\b/gi, (_m, n) => `${ptNumberToWords(Number(n))} mil`)
+      .replace(/\b(\d+)\s*%/g, (_m, n) => `${ptNumberToWords(Number(n))} por cento`)
+      .replace(/\b(\d+)\s*x\b/gi, (_m, n) => `${ptNumberToWords(Number(n))} vezes`)
+      .replace(/\b(\d+)\s*min\b/gi, (_m, n) => `${ptNumberToWords(Number(n))} minutos`)
+      .replace(/\b(\d+)\s*h\b/gi, (_m, n) => `${ptNumberToWords(Number(n))} horas`)
+      .replace(/\b(\d+)\s*d\b/gi, (_m, n) => `${ptNumberToWords(Number(n))} dias`)
+      .replace(/\b(\d{1,3}(?:\.\d{3})+|\d{1,6})\b/g, (_m, raw) => {
+        const clean = Number(String(raw).replace(/\./g, ''));
+        return Number.isFinite(clean) && clean <= 999999 ? ptNumberToWords(clean) : raw;
+      })
       .replace(/\bvc\b/gi, 'você')
       .replace(/\bvcs\b/gi, 'vocês')
       .replace(/\bpq\b/gi, 'porque')
@@ -886,8 +947,6 @@ export function normalizeForSpeech(text, langId = 'pt-BR') {
       .replace(/\bqtd\b/gi, 'quantidade')
       .replace(/\bobs\b/gi, 'observação')
       .replace(/\bpra\b/gi, 'pra')
-      .replace(/\b(\d+)\s*min\b/gi, '$1 minutos')
-      .replace(/\b(\d+)\s*h\b/gi, '$1 horas')
       .replace(/\bPIX\b/g, 'Pix')
       .replace(/\bSPEI\b/g, 'Espei');
   } else if (isEs) {
@@ -1759,12 +1818,13 @@ async function synthesizeWithSelfHosted({ customUrl, customApiKey, customModel, 
   });
   if (!res.ok) throw new Error(`Self-hosted Clone HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
   const ct = String(res.headers.get('content-type') || '');
+  const workerEng = String(res.headers.get('x-voice-engine') || '').trim();
   return {
     ok: true,
     buffer: Buffer.from(await res.arrayBuffer()),
     ext: ct.includes('mpeg') ? '.mp3' : ct.includes('ogg') ? '.ogg' : '.wav',
     engine: 'self_hosted',
-    engineLabel: 'Servidor Próprio / Colab',
+    engineLabel: workerEng || 'Servidor Próprio / Colab',
   };
 }
 
@@ -2255,9 +2315,9 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           'WORKER_SECRET = "dispatch-cinema-worker"\n',
           '\n',
           '!apt-get -qq update && apt-get -qq install -y sox libsox-fmt-all\n',
-          '!pip -q install --target /opt/qwen3-pkgs --no-deps qwen-tts "transformers==4.57.3" "huggingface-hub==0.36.0" "tokenizers==0.22.1" sox\n',
-          '!pip -q install faster-whisper onnxruntime fastapi uvicorn python-multipart torchaudio soundfile requests demucs\n',
-          '!wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared\n',
+          '!test -d /opt/qwen3-pkgs/qwen_tts || pip -q install --target /opt/qwen3-pkgs --no-deps qwen-tts "transformers==4.57.3" "huggingface-hub==0.36.0" "tokenizers==0.22.1" sox\n',
+          '!pip -q install faster-whisper onnxruntime fastapi uvicorn python-multipart torchaudio soundfile requests demucs num2words f5-tts\n',
+          '!test -x /usr/local/bin/cloudflared || (wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared)\n',
         ],
       },
       {
@@ -2267,33 +2327,47 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
         outputs: [],
         source: [
           'import sys; sys.path.insert(0, "/opt/qwen3-pkgs")\n',
-          'import asyncio, hashlib, inspect, io, os, re, shutil, subprocess, tempfile, threading, time, requests, soundfile as sf, torch, uvicorn\n',
+          'import asyncio, hashlib, inspect, io, os, re, shutil, socket, subprocess, tempfile, threading, time, requests, soundfile as sf, torch, uvicorn\n',
           'from fastapi import FastAPI, File, Form, UploadFile, Header, HTTPException\n',
           'from fastapi.responses import Response\n',
           'from faster_whisper import WhisperModel\n',
+          'from huggingface_hub import hf_hub_download\n',
           'from qwen_tts import Qwen3TTSModel\n',
           '# Optional fallback reference: ChatterboxMultilingualTTS\n',
+          'try:\n',
+          '    from f5_tts.api import F5TTS\n',
+          'except Exception as _f5_imp_err:\n',
+          '    F5TTS = None\n',
+          '    print("[Cinema v6] F5-TTS import skip:", _f5_imp_err)\n',
           '\n',
           'device = "cuda:0" if torch.cuda.is_available() else "cpu"\n',
           'gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"\n',
-          'print(f"[Cinema v5 Qwen3] Carregando Qwen3-TTS 1.7B + Whisper em {device} ({gpu_name})...")\n',
+          'print(f"[Cinema v6 Hybrid] Carregando F5-TTS PT-BR + Qwen3-TTS 1.7B + Whisper em {device} ({gpu_name})...", flush=True)\n',
           'model = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-Base", device_map=device, dtype=torch.float16 if torch.cuda.is_available() else torch.float32)\n',
+          'f5_ptbr = None\n',
+          'if F5TTS is not None:\n',
+          '    try:\n',
+          '        ckpt_pt = hf_hub_download(repo_id="firstpixel/F5-TTS-pt-br", filename="pt-br/model_last.safetensors")\n',
+          '        vocab_pt = hf_hub_download(repo_id="SWivid/F5-TTS", filename="F5TTS_Base/vocab.txt")\n',
+          '        f5_ptbr = F5TTS(model="F5TTS_Base", ckpt_file=ckpt_pt, vocab_file=vocab_pt, device=device)\n',
+          '        print("[Cinema v6 Hybrid] F5-TTS PT-BR carregado com sucesso (sotaque BR nativo)!", flush=True)\n',
+          '    except Exception as _f5_err:\n',
+          '        print("[Cinema v6 Hybrid] F5-TTS PT-BR fallback para Qwen3:", _f5_err, flush=True)\n',
           'whisper_model = WhisperModel("small", device="cpu", compute_type="int8")\n',
           'ref_cache = {}\n',
           'gpu_lock = threading.Lock()\n',
           'LANG_MAP = {"pt": "Portuguese", "es": "Spanish", "en": "English", "fr": "French", "it": "Italian", "de": "German"}\n',
           'GEN_PARAMS = set(inspect.signature(model.generate_voice_clone).parameters.keys())\n',
           'PROMPT_PARAMS = set(inspect.signature(model.create_voice_clone_prompt).parameters.keys()) if hasattr(model, "create_voice_clone_prompt") else set()\n',
-          'app = FastAPI(title="Dispatch Cinema v5 Voice Worker (Qwen3-TTS 1.7B)")\n',
+          'app = FastAPI(title="Dispatch Cinema v6 Hybrid Worker (F5-TTS PT-BR + Qwen3-TTS 1.7B)")\n',
           '\n',
           'def prepare_ref_clip(raw_bytes: bytes, lang_code: str = "pt"):\n',
           '    lcode = (lang_code or "pt").split("-")[0].lower()\n',
           '    h = hashlib.sha256(raw_bytes).hexdigest()[:20] + "_" + lcode\n',
           '    if h in ref_cache and os.path.exists(ref_cache[h]["path"]):\n',
           '        return ref_cache[h]\n',
-          '    raw_p, clean_p, aligned_p, w16 = f"/tmp/q5_{h}_raw.wav", f"/tmp/q5_{h}_clean.wav", f"/tmp/q5_{h}_aligned.wav", f"/tmp/q5_{h}_16k.wav"\n',
+          '    raw_p, clean_p, aligned_p, f5_p, w16 = f"/tmp/q6_{h}_raw.wav", f"/tmp/q6_{h}_clean.wav", f"/tmp/q6_{h}_aligned.wav", f"/tmp/q6_{h}_f5.wav", f"/tmp/q6_{h}_16k.wav"\n',
           '    with open(raw_p, "wb") as f: f.write(raw_bytes)\n',
-          '    # Preserve real vocal harmonics (NO destructive afftdn) and keep up to 22s so multi-clip references are fully used\n',
           '    subprocess.run(["ffmpeg", "-nostdin", "-y", "-i", raw_p, "-af", "highpass=f=65,silenceremove=start_periods=1:start_duration=0.06:start_threshold=-48dB,atrim=0:22.0", "-ac", "1", "-ar", "24000", clean_p], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n',
           '    base_p = clean_p if os.path.exists(clean_p) and os.path.getsize(clean_p) > 4000 else raw_p\n',
           '    subprocess.run(["ffmpeg", "-nostdin", "-y", "-i", base_p, "-ac", "1", "-ar", "16000", w16], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n',
@@ -2301,21 +2375,30 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '    w_lang = lcode if lcode in LANG_MAP else None\n',
           '    raw_segs, _ = whisper_model.transcribe(aud_np, language=w_lang, beam_size=5, vad_filter=True)\n',
           '    segs = list(raw_segs)\n',
-          '    # Cut cleanly at the last COMPLETE sentence/segment <= 20s (never mid-word!)\n',
+          '    # Complete-sentence trim <= 20s for Qwen3 AND clean 6..10s cut for F5-TTS PT-BR\n',
           '    kept, cut_end = [], 0.0\n',
+          '    f5_kept, f5_end = [], 0.0\n',
           '    for s in segs:\n',
           '        if not kept or s.end <= 20.0:\n',
           '            kept.append(s.text.strip())\n',
           '            cut_end = min(20.5, float(s.end) + 0.12)\n',
-          '        else:\n',
-          '            break\n',
+          '        if not f5_kept or s.end <= 10.0:\n',
+          '            f5_kept.append(s.text.strip())\n',
+          '            f5_end = min(10.5, float(s.end) + 0.10)\n',
           '    ref_text = " ".join(t for t in kept if t).strip()\n',
+          '    f5_text = " ".join(t for t in f5_kept if t).strip() or ref_text\n',
           '    use_p = base_p\n',
           '    if cut_end >= 2.5:\n',
           '        fade_st = max(0.0, cut_end - 0.03)\n',
           '        subprocess.run(["ffmpeg", "-nostdin", "-y", "-i", base_p, "-t", f"{cut_end:.3f}", "-af", f"afade=t=out:st={fade_st:.3f}:d=0.03", "-ac", "1", "-ar", "24000", aligned_p], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n',
           '        if os.path.exists(aligned_p) and os.path.getsize(aligned_p) > 4000:\n',
           '            use_p = aligned_p\n',
+          '    use_f5_p = use_p\n',
+          '    if f5_end >= 2.5:\n',
+          '        f5_fade = max(0.0, f5_end - 0.03)\n',
+          '        subprocess.run(["ffmpeg", "-nostdin", "-y", "-i", base_p, "-t", f"{f5_end:.3f}", "-af", f"afade=t=out:st={f5_fade:.3f}:d=0.03", "-ac", "1", "-ar", "24000", f5_p], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n',
+          '        if os.path.exists(f5_p) and os.path.getsize(f5_p) > 4000:\n',
+          '            use_f5_p = f5_p\n',
           '    xvec_only = len(ref_text) < 6\n',
           '    prompt = None\n',
           '    if hasattr(model, "create_voice_clone_prompt"):\n',
@@ -2325,19 +2408,21 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '        else:\n',
           '            p_kw["ref_text"] = ref_text\n',
           '        prompt = model.create_voice_clone_prompt(**p_kw)\n',
-          '    entry = {"path": use_p, "text": ref_text, "prompt": prompt, "xvec_only": xvec_only}\n',
+          '    entry = {"path": use_p, "text": ref_text, "f5_path": use_f5_p, "f5_text": f5_text.lower(), "prompt": prompt, "xvec_only": xvec_only}\n',
           '    ref_cache[h] = entry\n',
           '    return entry\n',
           '\n',
           '@app.get("/health")\n',
           'def health():\n',
-          '    return {"ok": True, "device": "cuda" if torch.cuda.is_available() else "cpu", "gpu": gpu_name, "model": "qwen3-tts-1.7b-cinema-v5"}\n',
+          '    return {"ok": True, "device": "cuda" if torch.cuda.is_available() else "cpu", "gpu": gpu_name, "model": "cinema-v6-hybrid", "f5_ptbr": f5_ptbr is not None}\n',
           '\n',
           '@app.post("/tts")\n',
           'async def tts(\n',
           '    text: str = Form(...),\n',
           '    language: str = Form("pt"),\n',
+          '    model_name: str = Form("", alias="model"),\n',
           '    temperature: float = Form(0.62),\n',
+          '    speed: float = Form(1.0),\n',
           '    reference_audio: UploadFile = File(None),\n',
           '    authorization: str = Header(default=""),\n',
           '):\n',
@@ -2345,13 +2430,32 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '        raise HTTPException(status_code=401, detail="Invalid worker token")\n',
           '    lcode = (language or "pt").split("-")[0].lower()\n',
           '    q_lang = LANG_MAP.get(lcode, "Portuguese")\n',
+          '    req_model = (model_name or "").strip().lower()\n',
           '    raw_ref = await reference_audio.read() if reference_audio is not None else None\n',
           '    if not raw_ref:\n',
           '        raise HTTPException(status_code=400, detail="reference_audio required")\n',
           '    safe_temp = max(0.45, min(0.78, float(temperature or 0.62)))\n',
+          '    safe_speed = max(0.82, min(1.20, float(speed or 1.0)))\n',
+          '    want_f5 = (f5_ptbr is not None) and (lcode == "pt") and ("qwen" not in req_model)\n',
           '    def _infer():\n',
           '        with gpu_lock:\n',
           '            ref = prepare_ref_clip(raw_ref, lcode)\n',
+          '            if want_f5 and len(ref.get("f5_text") or "") >= 4:\n',
+          '                try:\n',
+          '                    wav, sr, _ = f5_ptbr.infer(\n',
+          '                        ref_file=ref["f5_path"],\n',
+          '                        ref_text=ref["f5_text"],\n',
+          '                        gen_text=text.strip().lower(),\n',
+          '                        speed=safe_speed,\n',
+          '                        nfe_step=32,\n',
+          '                        cfg_strength=2.0,\n',
+          '                        remove_silence=False,\n',
+          '                    )\n',
+          '                    buf = io.BytesIO()\n',
+          '                    sf.write(buf, wav, sr, format="WAV", subtype="PCM_16")\n',
+          '                    return Response(content=buf.getvalue(), media_type="audio/wav", headers={"X-Voice-Engine": "F5-TTS PT-BR (GPU T4)"})\n',
+          '                except Exception as _e:\n',
+          '                    print("[F5-TTS PT-BR fallback -> Qwen3]", _e, flush=True)\n',
           '            g_kw = {"text": text.strip(), "language": q_lang}\n',
           '            if "temperature" in GEN_PARAMS: g_kw["temperature"] = safe_temp\n',
           '            if "top_p" in GEN_PARAMS: g_kw["top_p"] = 0.88\n',
@@ -2368,7 +2472,7 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '            wavs, sr = model.generate_voice_clone(**g_kw)\n',
           '            buf = io.BytesIO()\n',
           '            sf.write(buf, wavs[0], sr, format="WAV", subtype="PCM_16")\n',
-          '            return Response(content=buf.getvalue(), media_type="audio/wav")\n',
+          '            return Response(content=buf.getvalue(), media_type="audio/wav", headers={"X-Voice-Engine": "Qwen3-TTS 1.7B (GPU T4)"})\n',
           '    return await asyncio.to_thread(_infer)\n',
           '\n',
           '@app.post("/isolate-vocals")\n',
@@ -2387,15 +2491,23 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '    finally:\n',
           '        shutil.rmtree(tmp_dir, ignore_errors=True)\n',
           '\n',
-          'threading.Thread(target=lambda: uvicorn.run(app, host="0.0.0.0", port=8765, log_level="warning"), daemon=True).start()\n',
+          'def pick_port(start=8766):\n',
+          '    for p in range(start, start + 25):\n',
+          '        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:\n',
+          '            if s.connect_ex(("127.0.0.1", p)) != 0:\n',
+          '                return p\n',
+          '    return start\n',
+          '\n',
+          'PORT = pick_port(8766)\n',
+          'threading.Thread(target=lambda: uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning"), daemon=True).start()\n',
           'time.sleep(2)\n',
-          'proc = subprocess.Popen(["/usr/local/bin/cloudflared", "tunnel", "--protocol", "http2", "--url", "http://127.0.0.1:8765"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n',
+          'proc = subprocess.Popen(["/usr/local/bin/cloudflared", "tunnel", "--protocol", "http2", "--url", f"http://127.0.0.1:{PORT}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n',
           'tunnel_url = ""\n',
           'def register_loop(base_url):\n',
           '    while True:\n',
           '        if DISPATCH_API_KEY and DISPATCH_PANEL_URL:\n',
           '            try:\n',
-          '                r = requests.post(f"{DISPATCH_PANEL_URL}/v1/voices/worker-register", headers={"x-api-key": DISPATCH_API_KEY}, json={"url": base_url + "/tts", "apiKey": WORKER_SECRET, "model": "qwen3-tts-1.7b-cinema-v5", "gpu": "cuda"}, timeout=12)\n',
+          '                r = requests.post(f"{DISPATCH_PANEL_URL}/v1/voices/worker-register", headers={"x-api-key": DISPATCH_API_KEY}, json={"url": base_url + "/tts", "apiKey": WORKER_SECRET, "model": "cinema-v6-hybrid", "gpu": "cuda"}, timeout=12)\n',
           '                print(f"[Auto-Sync Dispatch] HTTP {r.status_code}: {r.text[:120]}")\n',
           '            except Exception as e:\n',
           '                print("[Auto-Sync Erro]", e)\n',
@@ -2406,10 +2518,10 @@ export function buildCinemaGpuNotebookJson({ platform = 'kaggle', panelUrl = 'ht
           '    if m and not tunnel_url:\n',
           '        tunnel_url = m.group(0)\n',
           '        print("\\n=======================================================")\n',
-          '        print("DISPATCH CINEMA v5 ONLINE (QWEN3-TTS 1.7B PT-BR HD)!")\n',
+          '        print("DISPATCH CINEMA v6 HYBRID ONLINE (F5-TTS PT-BR + QWEN3)!")\n',
           '        print("Endpoint URL:", tunnel_url + "/tts")\n',
           '        print("Bearer Key:  ", WORKER_SECRET)\n',
-          '        print("=======================================================\\n")\n',
+          '        print("=======================================================\\n", flush=True)\n',
           '        if DISPATCH_API_KEY:\n',
           '            threading.Thread(target=register_loop, args=(tunnel_url,), daemon=True).start()\n',
         ],
