@@ -4490,6 +4490,7 @@ app.post('/v1/chatbot/conversations/:phone/reply', requireAuth, async (req, res)
               voiceProfile: voiceProfileFull,
               micProfile: req.body?.micProfile || voiceProfileMeta?.micProfile || engineConfig?.defaultMicProfile || 'estudio',
               engineConfig,
+              dataDir: DATA_DIR,
             });
             try { store.incrementVoiceCloneUsage(ws.id, 1); } catch {}
             result = await dispatchForWorkspace(
@@ -5838,6 +5839,7 @@ app.post('/v1/voices/live-record', requireAuth, async (req, res) => {
             voiceProfile,
             micProfile: req.body?.micProfile || voiceProfile?.micProfile || engineConfig.defaultMicProfile || 'estudio',
             engineConfig,
+            dataDir: DATA_DIR,
           });
           synth = {
             ...vc,

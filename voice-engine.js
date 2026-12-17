@@ -1851,6 +1851,7 @@ export async function convertSpeechToVoiceProfile({
   voiceProfile,
   micProfile = 'estudio',
   engineConfig = {},
+  dataDir = '',
   diffusionSteps = 30,
   cfgRate = 0.72,
 }) {
@@ -1874,10 +1875,15 @@ export async function convertSpeechToVoiceProfile({
   const headers = {};
   if (engineConfig?.customApiKey) headers.Authorization = `Bearer ${engineConfig.customApiKey}`;
 
+  const refWavBuffer = decryptVoiceBuffer(voiceProfile.buffer, dataDir);
+  if (!refWavBuffer || refWavBuffer.length < 400) {
+    throw new Error('Falha ao descriptografar amostra da voz clonada no cofre.');
+  }
+
   const safeExt = String(inputExt || '.webm').startsWith('.') ? inputExt : `.${inputExt}`;
   const fd = new FormData();
   fd.append('source_audio', new Blob([sourceBuffer], { type: 'application/octet-stream' }), `source${safeExt}`);
-  fd.append('reference_audio', new Blob([voiceProfile.buffer], { type: 'audio/wav' }), 'ref.wav');
+  fd.append('reference_audio', new Blob([refWavBuffer], { type: 'audio/wav' }), 'ref.wav');
   fd.append('diffusion_steps', String(Math.max(16, Math.min(45, Number(diffusionSteps || 30)))));
   fd.append('cfg_rate', String(Math.max(0.4, Math.min(0.95, Number(cfgRate || 0.72)))));
 
