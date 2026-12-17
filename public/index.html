@@ -583,10 +583,13 @@
           <span class="tab-ico" data-sym="disparo" aria-hidden="true"></span>
           <span>Disparo</span>
         </button>
-        <button class="tab-btn" role="tab" id="tab-automacao" aria-controls="view-automacao" aria-selected="false" data-tab="automacao" type="button" title="Chatbot IA e Webhook (Alt+4)">
+        <button class="tab-btn" role="tab" id="tab-automacao" aria-controls="view-automacao" aria-selected="false" data-tab="automacao" type="button" title="Chatbot IA 24h (Alt+4)">
           <span>Chatbot</span> <span class="tab-dot-alert" id="tabAutoDot"></span>
         </button>
-        <button class="tab-btn" role="tab" id="tab-canal" aria-controls="view-canal" aria-selected="false" data-tab="canal" type="button" title="Conectar WhatsApp / Chips (Alt+5)">
+        <button class="tab-btn" role="tab" id="tab-webhook" aria-controls="view-automacao" aria-selected="false" data-tab="webhook" type="button" title="Webhooks de Gateways, Recuperação e UTMify (Alt+5)">
+          <span>Webhook</span> <span class="tab-dot-alert" id="tabWebhookDot"></span>
+        </button>
+        <button class="tab-btn" role="tab" id="tab-canal" aria-controls="view-canal" aria-selected="false" data-tab="canal" type="button" title="Conectar WhatsApp / Chips (Alt+6)">
           <span class="tab-ico" data-sym="canal" aria-hidden="true"></span>
           <span>Canal</span> <span class="tab-dot-alert" id="tabCanalDot"></span>
         </button>
@@ -2860,10 +2863,11 @@
             </div>
             <div class="section-head" style="margin-top:2px">
               <div class="section-title-wrap">
-                <h2>Webhook Universal</h2>
+                <h2>Webhook &amp; Gateways (UTMify)</h2>
               </div>
               <span class="section-meta" id="whModeSummary">Bandeja manual</span>
             </div>
+            <p class="helper" style="margin:-4px 0 12px 0">Cole a URL abaixo na sua gateway (Kiwify, Hotmart, Kirvano, Cakto, Cartpanda, PerfectPay, Shopify, Mercado Pago, Asaas ou qualquer checkout) para recuperar Pix/carrinhos automaticamente e enviar conversões para a UTMify.</p>
 
           <div class="panel-box">
             <div class="panel-box-head">
@@ -4830,8 +4834,8 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js?v=79" defer></script>
-  <script src="/workspace.js?v=56" defer></script>
+  <script src="/app.js?v=80" defer></script>
+  <script src="/workspace.js?v=57" defer></script>
   <script src="/voice-studio.js?v=22" defer></script>
 </body>
 </html>

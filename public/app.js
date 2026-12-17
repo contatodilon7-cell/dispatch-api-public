@@ -1020,7 +1020,7 @@
       const focusBtn = $('btnLiveChatFocus');
       if (focusBtn) focusBtn.textContent = 'Tela cheia';
     }
-    const viewName = name === 'chat' ? 'automacao' : name;
+    const viewName = (name === 'chat' || name === 'webhook') ? 'automacao' : name;
     let activeTabBtn = null;
     document.querySelectorAll('.tab-btn').forEach((btn) => {
       const isMatch = btn.dataset.tab === name;
@@ -1034,10 +1034,12 @@
       v.classList.toggle('active', v.id === 'view-' + viewName);
     });
     if ($('autoTopSectionHead')) {
-      $('autoTopSectionHead').style.display = name === 'chat' ? 'none' : '';
+      $('autoTopSectionHead').style.display = (name === 'chat' || name === 'webhook') ? 'none' : '';
     }
     if (name === 'chat') {
       window.DispatchWorkspace?.openLiveChat?.();
+    } else if (name === 'webhook') {
+      window.DispatchWorkspace?.openWebhook?.();
     } else if (name === 'automacao') {
       window.DispatchWorkspace?.openAutomationDefault?.();
     } else if (name === 'voz') {
@@ -1085,9 +1087,9 @@
       closeDrawer();
       return;
     }
-    if (e.altKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
+    if (e.altKey && ['1', '2', '3', '4', '5', '6'].includes(e.key)) {
       e.preventDefault();
-      const tabs = ['chat', 'fila', 'disparo', 'automacao', 'canal'];
+      const tabs = ['chat', 'fila', 'disparo', 'automacao', 'webhook', 'canal'];
       switchTab(tabs[Number(e.key) - 1]);
     }
   });

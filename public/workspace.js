@@ -2060,7 +2060,7 @@
     if ($('whMapCents')) $('whMapCents').checked = Boolean(fm.amountInCents);
 
     window.DispatchVoice?.applyWebhookVoiceConfig?.(data.voice);
-    if ($('tabAutoDot')) $('tabAutoDot').classList.toggle('show', !!data.webhookAutoEnabled);
+    if ($('tabWebhookDot')) $('tabWebhookDot').classList.toggle('show', !!data.webhookAutoEnabled);
     renderPlatformGuides();
   }
 
@@ -4932,7 +4932,17 @@
   }
 
   document.querySelectorAll('[data-auto-pane]').forEach((btn) => {
-    btn.addEventListener('click', () => switchAutoPane(btn.dataset.autoPane));
+    btn.addEventListener('click', () => {
+      const p = btn.dataset.autoPane;
+      if (p === 'livechat') {
+        core()?.switchTab?.('chat');
+      } else if (p === 'webhook') {
+        core()?.switchTab?.('webhook');
+      } else {
+        core()?.switchTab?.('automacao');
+        switchAutoPane('chatbot');
+      }
+    });
   });
   $('btnOpenLiveChatShortcut')?.addEventListener('click', () => core()?.switchTab?.('chat'));
   $('btnLiveChatGoBot')?.addEventListener('click', () => {
@@ -4953,8 +4963,13 @@
       if (shell && !shell.dataset.mobPane) shell.dataset.mobPane = 'list';
       switchAutoPane('livechat');
     },
+    openWebhook() {
+      switchAutoPane('webhook');
+      loadWebhookConfig().catch(() => {});
+      loadWebhookEvents().catch(() => {});
+    },
     openAutomationDefault() {
-      if (activeAutoPane === 'livechat') switchAutoPane('chatbot');
+      if (activeAutoPane !== 'chatbot') switchAutoPane('chatbot');
     },
     getCampaignRotationConfig() {
       if (channelsCache.length <= 1) {
