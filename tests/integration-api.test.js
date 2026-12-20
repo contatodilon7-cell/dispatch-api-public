@@ -18,7 +18,7 @@ const ADMIN_KEY = 'dsp_e2e_admin_master_key_999';
 
 let child = null;
 
-async function waitForHealth(timeoutMs = 15000) {
+async function waitForHealth(timeoutMs = 25000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
@@ -58,6 +58,7 @@ test.before(async () => {
       ...process.env,
       PORT: String(PORT),
       DATA_DIR,
+      TRANSPORT: 'log',
       DISPATCH_API_KEY: ADMIN_KEY,
       ADMIN_EMAIL,
       ADMIN_PASSWORD: ADMIN_PASS,

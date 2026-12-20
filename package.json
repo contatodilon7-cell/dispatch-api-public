@@ -1,6 +1,6 @@
 {
   "name": "dispatch-api",
-  "version": "4.8.0",
+  "version": "4.8.1",
   "private": true,
   "type": "module",
   "description": "API propria de disparo com canal WhatsApp (QR)",
@@ -17,9 +17,12 @@
     "@huggingface/transformers": "^4.3.2",
     "@whiskeysockets/baileys": "^7.2.1",
     "express": "^4.21.2",
+    "express-rate-limit": "^8.7.6",
     "https-proxy-agent": "^9.1.0",
     "pino": "^9.6.0",
     "qrcode": "^1.5.4",
-    "socks-proxy-agent": "^10.1.0"
+    "socks-proxy-agent": "^10.1.0",
+    "stripe": "^18.5.0",
+    "zod": "^4.6.7"
   }
 }

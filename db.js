@@ -652,6 +652,17 @@ export function createDatabase({ dataDir, legacyConfig = {} }) {
     addColIfMissing('incoming_replies', 'media_file', "media_file TEXT NOT NULL DEFAULT ''");
     addColIfMissing('incoming_replies', 'payment_claim', 'payment_claim INTEGER NOT NULL DEFAULT 0');
     addColIfMissing('voice_profiles', 'is_shared', 'is_shared INTEGER NOT NULL DEFAULT 0');
+
+    try {
+      db.prepare(`
+        UPDATE channels
+           SET consecutive_fails = 0,
+               paused_until = '',
+               last_error_reason = ''
+         WHERE consecutive_fails > 0
+           AND (last_error_reason LIKE '%QR%' OR last_error_reason LIKE '%conectado%' OR last_error_reason LIKE '%conecte%' OR last_error_reason = '')
+      `).run();
+    } catch {}
   }
 
   function kvGet(workspaceId, key) {

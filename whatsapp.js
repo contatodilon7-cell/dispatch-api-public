@@ -115,19 +115,25 @@ function extractMessageText(messageObj) {
   return '';
 }
 
+function isNonPrivateJid(jid) {
+  const s = String(jid || '').trim().toLowerCase();
+  return !s || s.endsWith('@g.us') || s.endsWith('@newsletter') || s.endsWith('@broadcast') || s === 'status@broadcast';
+}
+
 function extractSenderDigits(msg) {
   const key = msg?.key || {};
+  if (key.remoteJid && isNonPrivateJid(key.remoteJid)) return '';
   const candidates = [key.remoteJidAlt, key.participantAlt, key.remoteJid, key.participant];
   for (const c of candidates) {
     const s = String(c || '');
-    if (!s || s.endsWith('@g.us') || s === 'status@broadcast') continue;
+    if (isNonPrivateJid(s)) continue;
     if (s.endsWith('@s.whatsapp.net') || s.endsWith('@c.us')) {
       const digits = s.split(':')[0].split('@')[0].replace(/\D/g, '');
-      if (digits.length >= 8) return digits;
+      if (digits.length >= 8 && digits.length <= 15) return digits;
     }
   }
   const raw = String(key.remoteJid || '').split(':')[0].split('@')[0].replace(/\D/g, '');
-  return raw.length >= 8 ? raw : '';
+  return raw.length >= 8 && raw.length <= 15 ? raw : '';
 }
 
 function pickBrowserTupleForTag(tag = '') {
@@ -533,7 +539,7 @@ export function createWhatsAppChannel({
             }
             for (const c of chats) {
               const id = String(c?.id || '');
-              if (id && !id.endsWith('@g.us') && id !== 'status@broadcast') privChats += 1;
+              if (id && !isNonPrivateJid(id)) privChats += 1;
               if (id && c?.name && !contactNames.has(id)) contactNames.set(id, String(c.name).trim());
               const ts = Number(c?.conversationTimestamp?.low || c?.conversationTimestamp || 0);
               if (ts > minValidSec && (!oldestSec || ts < oldestSec)) oldestSec = ts;
@@ -543,7 +549,7 @@ export function createWhatsAppChannel({
               const ts = Number(m?.messageTimestamp?.low || m?.messageTimestamp || 0);
               if (ts > minValidSec && (!oldestSec || ts < oldestSec)) oldestSec = ts;
               const rjid = String(m?.key?.remoteJid || '');
-              if (!rjid || rjid.endsWith('@g.us') || rjid === 'status@broadcast') continue;
+              if (isNonPrivateJid(rjid)) continue;
               const phone = extractSenderDigits(m);
               if (!phone || !m?.message) continue;
               const text = extractMessageText(m.message).trim();
@@ -604,7 +610,7 @@ export function createWhatsAppChannel({
             try {
               if (!msg || !msg.key || !msg.message) continue;
               const rjid = String(msg.key.remoteJid || '');
-              if (!rjid || rjid.endsWith('@g.us') || rjid === 'status@broadcast') continue;
+              if (isNonPrivateJid(rjid)) continue;
 
               const text = extractMessageText(msg.message).trim();
               const mediaType = detectIncomingMediaType(msg.message);

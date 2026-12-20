@@ -247,6 +247,7 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onHum
         },
         onConnectionChange: (ev) => {
           if (ev.status === 'ready') {
+            try { store.recordChannelSendOutcome?.(ch.id, true, ''); } catch {}
             setTimeout(() => {
               const cur = instances.get(ch.id);
               const st = cur?.getStatus?.();
@@ -494,8 +495,8 @@ export function createWhatsAppManager({ dataDir, store, onIncomingMessage, onHum
       });
     }
 
-    // Update chip circuit-breaker health (ignore status 400 user input errors like sending to own number)
-    if (store.recordChannelSendOutcome && result.status !== 400) {
+    // Update chip circuit-breaker health (ignore status 400 user input errors and 503 disconnected QR errors)
+    if (store.recordChannelSendOutcome && result.status !== 400 && result.status !== 503) {
       try {
         const outcome = store.recordChannelSendOutcome(picked.ch.id, Boolean(result.ok), result.ok ? '' : String(result.response || ''));
         if (outcome?.tripped && onChannelAlert) {

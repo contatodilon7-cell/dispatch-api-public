@@ -1454,23 +1454,36 @@ async function synthesizeWithEdgeNeural({ text, presetVoiceId, gender, langMeta,
 // ---- Provider 4B (Managed / Optional): Fish Audio Neural Cloning (S2.1 / S3 Pro) ----
 async function synthesizeWithFishAudio({ apiKey, text, refWavBuffer, voiceName = 'default', model = '' }) {
   if (!apiKey) throw new Error('Chave Fish Audio não configurada.');
-  const fishModel = String(model || process.env.FISH_AUDIO_MODEL || 's2-pro').trim() || 's2-pro';
+  const fishModel = String(model || process.env.FISH_AUDIO_MODEL || 's1').trim() || 's1';
   const refB64 = refWavBuffer ? refWavBuffer.toString('base64') : '';
-  const res = await fetch('https://api.fish.audio/v1/tts', {
+  const bodyPayload = JSON.stringify({
+    text,
+    format: 'wav',
+    normalize: true,
+    references: refB64 ? [{ audio: refB64, text: '' }] : undefined,
+  });
+  let res = await fetch('https://api.fish.audio/v1/tts', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
       model: fishModel,
     },
-    body: JSON.stringify({
-      text,
-      format: 'wav',
-      normalize: true,
-      references: refB64 ? [{ audio: refB64, text: '' }] : undefined,
-    }),
+    body: bodyPayload,
     signal: AbortSignal.timeout(40000),
   });
+  if (res.status === 400 && fishModel !== 'speech-1.6') {
+    res = await fetch('https://api.fish.audio/v1/tts', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        model: 'speech-1.6',
+      },
+      body: bodyPayload,
+      signal: AbortSignal.timeout(40000),
+    });
+  }
   if (!res.ok) throw new Error(`Fish Audio HTTP ${res.status}: ${(await res.text()).slice(0, 160)}`);
   return {
     ok: true,
@@ -1814,6 +1827,15 @@ async function synthesizeWithSelfHosted({ customUrl, customApiKey, customModel, 
   }
 
   // Generic multipart voice-cloning server (Cinema v2: F5-TTS PT-BR + Chatterbox FastAPI)
+  try {
+    const healthUrl = `${new URL(url).origin}/health`;
+    const hr = await fetch(healthUrl, { signal: AbortSignal.timeout(3500) });
+    if (!hr.ok || hr.status >= 400) {
+      throw new Error(`HTTP ${hr.status}`);
+    }
+  } catch {
+    throw new Error('Worker GPU offline no preflight /health');
+  }
   const fd = new FormData();
   fd.append('text', text);
   fd.append('language', langMeta?.chatterbox || 'pt');

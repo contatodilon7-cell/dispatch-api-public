@@ -200,6 +200,7 @@ async function handleIncomingWhatsAppReply({
   workspaceId,
   channel,
   phone,
+  jid = '',
   pushName = '',
   text = '',
   mediaType = '',
@@ -211,10 +212,14 @@ async function handleIncomingWhatsAppReply({
   at,
 }) {
   try {
+    const jidLower = String(jid || '').trim().toLowerCase();
+    if (jidLower.endsWith('@newsletter') || jidLower.endsWith('@broadcast') || jidLower.endsWith('@g.us')) {
+      return { actionTaken: 'ignored', canceled: 0, paymentClaim: false };
+    }
     const ws = store.getWorkspaceById(workspaceId);
     if (!ws) return { actionTaken: 'ignored', canceled: 0, paymentClaim: false };
     const cleanPhone = normalizePhone(phone, ws.phonePrefix || '55') || String(phone || '').replace(/\D/g, '');
-    if (!cleanPhone) return { actionTaken: 'ignored', canceled: 0, paymentClaim: false };
+    if (!cleanPhone || cleanPhone.length > 15) return { actionTaken: 'ignored', canceled: 0, paymentClaim: false };
     const keys = phoneMatchKeys(cleanPhone);
 
     const splitCfg = store.getSplitConfig(ws.id);
@@ -7421,6 +7426,9 @@ app.post('/v1/messages', requireAuth, async (req, res) => {
   }
   const phone = cfg.transport === 'telegram' ? phoneRaw : normalizePhone(phoneRaw, ws.phonePrefix || cfg.phoneCountryPrefix);
   if (!phone) return res.status(400).json({ ok: false, error: 'destino invalido' });
+  if (cfg.transport !== 'telegram' && String(phone).replace(/\D/g, '').length > 15) {
+    return res.status(400).json({ ok: false, error: 'destino invalido (JID de canal/newsletter nao permitido)' });
+  }
 
   if (!allowSelf && !req.body?.ignoreBlacklist && store.isBlacklisted(ws.id, phone, phoneMatchKeys)) {
     return res.status(403).json({ ok: false, error: 'Este número está na Blacklist (opt-out). Remova da blacklist para enviar.' });
